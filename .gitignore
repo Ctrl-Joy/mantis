@@ -8,3 +8,5 @@ docs/research/raw/
 
 # throwaway test keys are generated locally, never committed
 crates/mantis-integrations/tests/fixtures/*.pem
+deploy/.env
+deploy/secrets/

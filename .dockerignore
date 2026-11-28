@@ -1,0 +1,10 @@
+target/
+web/node_modules/
+web/dist/
+.local/
+data/
+docs/research/raw/
+**/*.pem
+deploy/.env
+deploy/secrets/
+.git/
