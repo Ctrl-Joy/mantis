@@ -11,7 +11,7 @@
 use crate::{
     config::AuthMode,
     crypto::{ct_eq, random_token, sha256_hex},
-    error::{ApiError, ApiResult, JsonBody, Q},
+    error::{ApiError, ApiResult, OptJson, Q},
     state::AppState,
 };
 use axum::{
@@ -175,11 +175,11 @@ pub struct DevLoginBody {
 
 /// Dev mode only: log in as a local user (default `dev`) in the default org (`local`).
 /// The first user of the default org becomes its owner; later dev users join as members.
-pub async fn dev_login(State(state): State<AppState>, body: Option<JsonBody<DevLoginBody>>) -> ApiResult<Response> {
+pub async fn dev_login(State(state): State<AppState>, OptJson(body): OptJson<DevLoginBody>) -> ApiResult<Response> {
     if state.cfg.auth_mode != AuthMode::Dev {
         return Err(ApiError::forbidden("dev login is disabled (MANTIS_AUTH_MODE is not 'dev')"));
     }
-    let body = body.map(|b| b.0).unwrap_or_default();
+    let body = body.unwrap_or_default();
     let login = body.login.unwrap_or_else(|| "dev".into());
     if login.is_empty() || login.len() > 64 || !login.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
         return Err(ApiError::invalid("login must be 1-64 characters of [A-Za-z0-9_-]"));

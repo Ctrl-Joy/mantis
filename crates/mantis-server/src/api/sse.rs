@@ -7,7 +7,6 @@ use axum::{
     extract::{Path, State},
     response::sse::{Event, KeepAlive, Sse},
 };
-use futures::Stream;
 use serde_json::{json, Value};
 use std::convert::Infallible;
 use std::time::Duration;
@@ -15,11 +14,11 @@ use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 use uuid::Uuid;
 
-type SseStream = Sse<std::pin::Pin<Box<dyn Stream<Item = Result<Event, Infallible>> + Send>>>;
+type SseStream = axum::response::Response;
 
 fn sse_from(rx: mpsc::Receiver<Event>) -> SseStream {
     let s = futures::StreamExt::map(ReceiverStream::new(rx), Ok::<_, Infallible>);
-    Sse::new(Box::pin(s) as std::pin::Pin<Box<dyn Stream<Item = _> + Send>>).keep_alive(KeepAlive::default())
+    axum::response::IntoResponse::into_response(Sse::new(s).keep_alive(KeepAlive::default()))
 }
 
 fn ev(name: &str, data: &Value) -> Event {

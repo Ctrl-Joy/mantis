@@ -42,6 +42,9 @@ pub struct FindingListRow {
     pub pr_number: i32,
     pub pr_title: String,
     pub repo_full_name: String,
+    pub repo_provider: String,
+    pub repo_owner: String,
+    pub repo_name: String,
     pub upvotes: i64,
     pub downvotes: i64,
 }
@@ -203,6 +206,7 @@ impl Db {
         let q = f.q.as_deref().map(str::trim).filter(|s| !s.is_empty());
         sqlx::query_as::<_, FindingListRow>(
             "SELECT fi.*, p.number AS pr_number, p.title AS pr_title, r.owner || '/' || r.name AS repo_full_name,
+                    r.provider AS repo_provider, r.owner AS repo_owner, r.name AS repo_name,
                     (SELECT count(*) FROM finding_feedback fb WHERE fb.finding_id=fi.id AND fb.kind='upvote') AS upvotes,
                     (SELECT count(*) FROM finding_feedback fb WHERE fb.finding_id=fi.id AND fb.kind='downvote') AS downvotes
              FROM findings fi
@@ -437,4 +441,44 @@ async fn increment_learning_tx(
     .await
     .map_err(db_err)?;
     Ok(())
+}
+
+/// Per-finding vote totals plus the given user's own vote.
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+pub struct VoteCounts {
+    pub finding_id: Uuid,
+    pub upvotes: i64,
+    pub downvotes: i64,
+    pub mine: Option<String>,
+}
+
+impl Db {
+    pub async fn vote_counts(&self, finding_ids: &[Uuid], user_id: Option<Uuid>) -> Result<Vec<VoteCounts>> {
+        sqlx::query_as::<_, VoteCounts>(
+            "SELECT f.id AS finding_id,
+                    count(fb.*) FILTER (WHERE fb.kind='upvote') AS upvotes,
+                    count(fb.*) FILTER (WHERE fb.kind='downvote') AS downvotes,
+                    (SELECT kind FROM finding_feedback m WHERE m.finding_id=f.id AND m.user_id=$2
+                       AND m.kind IN ('upvote','downvote') ORDER BY created_at DESC LIMIT 1) AS mine
+             FROM findings f LEFT JOIN finding_feedback fb ON fb.finding_id=f.id
+             WHERE f.id = ANY($1) GROUP BY f.id",
+        )
+        .bind(finding_ids)
+        .bind(user_id)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db_err)
+    }
+
+    /// (review_id, severity, count) of non-rejected findings.
+    pub async fn finding_counts(&self, review_ids: &[Uuid]) -> Result<Vec<(Uuid, String, i64)>> {
+        sqlx::query_as(
+            "SELECT review_id, severity, count(*) FROM findings
+             WHERE review_id = ANY($1) AND status <> 'rejected' GROUP BY 1, 2",
+        )
+        .bind(review_ids)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db_err)
+    }
 }

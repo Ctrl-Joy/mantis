@@ -109,3 +109,21 @@ where
         }
     }
 }
+
+/// Optional JSON body: empty body → `None`; malformed → 400.
+pub struct OptJson<T>(pub Option<T>);
+
+impl<S, T> axum::extract::FromRequest<S> for OptJson<T>
+where
+    T: serde::de::DeserializeOwned,
+    S: Send + Sync,
+{
+    type Rejection = ApiError;
+    async fn from_request(req: axum::extract::Request, state: &S) -> Result<Self, Self::Rejection> {
+        let bytes = axum::body::Bytes::from_request(req, state).await.map_err(|e| ApiError::invalid(e.body_text()))?;
+        if bytes.iter().all(|b| b.is_ascii_whitespace()) {
+            return Ok(OptJson(None));
+        }
+        serde_json::from_slice(&bytes).map(|v| OptJson(Some(v))).map_err(|e| ApiError::invalid(format!("invalid JSON body: {e}")))
+    }
+}

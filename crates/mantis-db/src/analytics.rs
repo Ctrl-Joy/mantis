@@ -255,3 +255,40 @@ impl Db {
             .map_err(db_err)
     }
 }
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct KeyedPoint {
+    pub day: NaiveDate,
+    pub key: String,
+    pub value: f64,
+}
+
+impl Db {
+    /// Daily values grouped by a key: `findings` → severity; `feedback` → upvotes/downvotes;
+    /// `addressed_rate` → "value" = resolved/live findings created that day.
+    pub async fn analytics_daily_keyed(&self, s: Scope, metric: &str) -> Result<Vec<KeyedPoint>> {
+        let sql = match metric {
+            "findings" => "SELECT f.created_at::date AS day, f.severity AS key, count(*)::float8 AS value
+                 FROM findings f JOIN repositories r ON r.id=f.repo_id
+                 WHERE r.org_id=$1 AND ($2::uuid IS NULL OR f.repo_id=$2) AND f.superseded_by IS NULL
+                   AND f.status<>'rejected' AND f.created_at >= now() - make_interval(days => $3) GROUP BY 1,2",
+            "feedback" => "SELECT fb.created_at::date AS day, fb.kind || 's' AS key, count(*)::float8 AS value
+                 FROM finding_feedback fb JOIN findings f ON f.id=fb.finding_id JOIN repositories r ON r.id=f.repo_id
+                 WHERE r.org_id=$1 AND ($2::uuid IS NULL OR f.repo_id=$2) AND fb.kind IN ('upvote','downvote')
+                   AND fb.created_at >= now() - make_interval(days => $3) GROUP BY 1,2",
+            "addressed_rate" => "SELECT f.created_at::date AS day, 'value' AS key,
+                   (count(*) FILTER (WHERE f.status='resolved'))::float8 / NULLIF(count(*) FILTER (WHERE f.status IN ('open','resolved','dismissed')),0)::float8 AS value
+                 FROM findings f JOIN repositories r ON r.id=f.repo_id
+                 WHERE r.org_id=$1 AND ($2::uuid IS NULL OR f.repo_id=$2) AND f.superseded_by IS NULL
+                   AND f.created_at >= now() - make_interval(days => $3) GROUP BY 1 HAVING count(*) FILTER (WHERE f.status IN ('open','resolved','dismissed')) > 0",
+            other => return Err(MantisError::Invalid(format!("unknown keyed metric '{other}'"))),
+        };
+        sqlx::query_as::<_, KeyedPoint>(sql)
+            .bind(s.org_id)
+            .bind(s.repo_id)
+            .bind(s.days.max(1))
+            .fetch_all(&self.pool)
+            .await
+            .map_err(db_err)
+    }
+}
