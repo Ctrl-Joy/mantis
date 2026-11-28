@@ -224,6 +224,7 @@ export interface ReviewStats {
   rejected_by_validation: number;
   runtime_reproduced: number;
   llm_requests: number;
+  llm_failed?: number;
   input_tokens: number;
   output_tokens: number;
   duration_ms: number;
