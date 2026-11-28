@@ -138,16 +138,16 @@ async fn job_queue_dedupe_claim_retry_reap_cancel() {
     // retryable failure re-queues with backoff in the future
     let st = db.fail(j1.id, "boom", true, Backoff { base: Duration::from_secs(60), max: Duration::from_secs(60) }).await.unwrap();
     assert_eq!(st, "queued");
-    assert!(db.claim("w1", &[kind.clone()], 5).await.unwrap().is_empty(), "not due yet");
+    assert!(db.claim("w1", &kinds, 5).await.unwrap().is_empty(), "not due yet");
     sqlx::query("UPDATE jobs SET run_at = now() WHERE id=$1").bind(j1.id).execute(&db.pool).await.unwrap();
-    let c = db.claim("w1", &[kind.clone()], 5).await.unwrap();
+    let c = db.claim("w1", &kinds, 5).await.unwrap();
     assert_eq!(c[0].attempts, 2);
 
     // stale lock reaping
     sqlx::query("UPDATE jobs SET locked_at = now() - interval '1 hour' WHERE id=$1").bind(j1.id).execute(&db.pool).await.unwrap();
-    assert_eq!(db.reap_stale(Duration::from_secs(600)).await.unwrap() >= 1, true);
+    assert!(db.reap_stale(Duration::from_secs(600)).await.unwrap() >= 1);
     assert_eq!(db.get_job(j1.id).await.unwrap().status, "queued");
-    let c = db.claim("w1", &[kind.clone()], 5).await.unwrap();
+    let c = db.claim("w1", &kinds, 5).await.unwrap();
     assert_eq!(c[0].attempts, 3);
     // out of attempts -> failed
     assert_eq!(db.fail(j1.id, "boom", true, Backoff::default()).await.unwrap(), "failed");
@@ -161,7 +161,7 @@ async fn job_queue_dedupe_claim_retry_reap_cancel() {
 
     // complete
     let (j4, _) = db.enqueue(&NewJob::new(&kind, serde_json::json!({})).priority(5)).await.unwrap();
-    let c = db.claim("w9", &[kind.clone()], 1).await.unwrap();
+    let c = db.claim("w9", &kinds, 1).await.unwrap();
     assert_eq!(c[0].id, j4.id);
     db.complete(j4.id).await.unwrap();
     assert_eq!(db.get_job(j4.id).await.unwrap().status, "succeeded");
