@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 /// (text, finish_reason, input_tokens, output_tokens, model_version)
 pub type GeminiPiece = (String, Option<String>, Option<u64>, Option<u64>, Option<String>);
 
-pub const DEFAULT_GEMINI_MODEL: &str = "gemini-2.5-pro";
+pub const DEFAULT_GEMINI_MODEL: &str = "gemini-3.8-flash";
 pub const DEFAULT_GEMINI_BASE_URL: &str = "https://generativelanguage.googleapis.com";
 const ID: &str = "gemini";
 
