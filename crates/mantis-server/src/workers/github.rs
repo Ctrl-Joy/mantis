@@ -1,0 +1,220 @@
+//! GitHub-facing job handlers: post review, installation sync, reaction polling,
+//! command replies, and reviews requested by PR number (`@mantis review`).
+
+use crate::{jobs, pipeline, repo_access, review_config, state::AppState};
+use mantis_core::{MantisError, MergeScore, Result};
+use mantis_db::{pulls::UpsertPullRequest, repos::NewRepo, NewJob, RepoRow};
+use mantis_integrations::{
+    render::{self, SummaryInput, SUMMARY_MARKER},
+    CheckRun, GitHubProvider, ReactionTarget, RepoRef, ReviewPost, ScmProvider,
+};
+use serde_json::json;
+use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
+
+async fn provider_for(state: &AppState, repo: &RepoRow) -> Result<GitHubProvider> {
+    let app = state.github_app.as_ref().ok_or_else(|| MantisError::Integration("GitHub App is not configured".into()))?;
+    let inst = repo_access::installation_id(state, repo)
+        .await?
+        .ok_or_else(|| MantisError::Integration(format!("{} has no GitHub installation", repo.full_name())))?;
+    Ok(app.provider(inst))
+}
+
+fn rref(repo: &RepoRow) -> RepoRef {
+    RepoRef::new(&repo.owner, &repo.name)
+}
+
+pub async fn review_by_number(state: &AppState, p: jobs::ReviewByNumberPayload, cancel: CancellationToken) -> Result<()> {
+    let repo = state.db.get_repo(p.repo_id).await?;
+    let gh = provider_for(state, &repo).await?;
+    let m = gh.get_pull_request(&rref(&repo), p.pr_number as u64).await?;
+    let pr = state
+        .db
+        .upsert_pull_request(&UpsertPullRequest {
+            repo_id: repo.id,
+            number: Some(p.pr_number),
+            title: m.title,
+            body: m.body,
+            author: m.author,
+            base_ref: m.base_ref,
+            head_ref: m.head_ref,
+            base_sha: m.base_sha,
+            head_sha: m.head_sha.clone(),
+            state: m.state,
+            draft: m.draft,
+            url: Some(m.url),
+            labels: m.labels,
+            additions: m.additions as i32,
+            deletions: m.deletions as i32,
+            changed_files: m.changed_files as i32,
+            merged_at: m.merged_at,
+            closed_at: m.closed_at,
+        })
+        .await?;
+    if !p.force {
+        let done = state.db.list_reviews_for_pr(pr.id).await?;
+        if done.iter().any(|r| r.head_sha == pr.head_sha && r.status == "succeeded") {
+            tracing::info!("head already reviewed; use `re-review` to force");
+            return Ok(());
+        }
+    }
+    let review = state.db.create_review(pr.id, repo.id, &pr.head_sha, &pr.base_sha, &p.trigger).await?;
+    pipeline::review::run(state, review.id, cancel).await
+}
+
+pub async fn post_review(state: &AppState, review_id: Uuid) -> Result<()> {
+    let review = state.db.get_review(review_id).await?;
+    let pr = state.db.get_pull_request(review.pr_id).await?;
+    let repo = state.db.get_repo(review.repo_id).await?;
+    let org = state.db.get_org(repo.org_id).await?;
+    let cfg = review_config::effective(&[&org.settings, &repo.settings])?;
+    let gh = provider_for(state, &repo).await?;
+    let r = rref(&repo);
+    let number = pr.number as u64;
+
+    let rows = state.db.review_findings(review_id).await?;
+    let findings: Vec<mantis_core::Finding> =
+        rows.iter().filter(|f| f.status == "open").map(|f| f.clone().into_finding()).collect::<Result<_>>()?;
+    let git = repo_access::sync_repo(state, &repo).await?;
+    let changes = pipeline::review::change_set(&git, &review.base_sha, &review.head_sha, &[])?;
+    let (mut inline, summary_only) = render::partition_findings(&findings, &changes);
+    // Don't re-post inline comments for fingerprints already commented on this PR.
+    let already = state.db.posted_fingerprints(pr.id).await?;
+    inline.retain(|c| c.fingerprint.as_ref().is_none_or(|fp| !already.contains(fp)));
+    inline.truncate(cfg.max_comments as usize);
+
+    let count = state.db.count_reviews_for_pr(pr.id).await?.max(1) as u32;
+    let details = format!("{}/reviews/{}", state.cfg.web_origin, review.id);
+    let summary = render::render_summary(&SummaryInput {
+        summary: review.summary.as_deref().unwrap_or(""),
+        merge_score: MergeScore(review.merge_score.unwrap_or(3).clamp(1, 5) as u8),
+        findings: &findings,
+        summary_only: &summary_only,
+        diagram: if cfg.include_diagram { review.diagram.as_deref() } else { None },
+        review_count: count,
+        reviewed_sha: &review.head_sha,
+        providers: &review.providers,
+        details_url: Some(&details),
+        bot_handle: &state.cfg.bot_handle,
+    });
+
+    if cfg.post_summary {
+        let existing = match (&pr.summary_comment_id, cfg.update_existing_summary) {
+            (Some(id), true) => Some(id.clone()),
+            (None, true) => gh.find_issue_comment(&r, number, SUMMARY_MARKER).await?,
+            _ => None,
+        };
+        let id = gh.upsert_issue_comment(&r, number, existing.as_deref(), &summary).await?;
+        state.db.set_summary_comment_id(pr.id, &id).await?;
+    }
+    if !inline.is_empty() {
+        let body = format!("MANTIS found {} issue(s) on lines in this diff. See the summary comment for details.", inline.len());
+        let posted = gh.post_review(&r, number, &ReviewPost { commit_sha: review.head_sha.clone(), body, comments: inline }).await?;
+        for (fp, cid) in posted.comment_ids {
+            if let Some(f) = rows.iter().find(|f| f.fingerprint == fp && f.status == "open") {
+                state.db.set_finding_comment_id(f.id, &cid).await?;
+            }
+        }
+    }
+    let score = review.merge_score.unwrap_or(3);
+    let conclusion = if score >= 4 { "success" } else if score == 3 { "neutral" } else { "failure" };
+    let check = CheckRun {
+        id: None,
+        name: "MANTIS review".into(),
+        head_sha: review.head_sha.clone(),
+        status: "completed".into(),
+        conclusion: Some(conclusion.into()),
+        title: format!("Merge confidence {score}/5 · {} finding(s)", findings.len()),
+        summary,
+        details_url: Some(details),
+    };
+    if let Err(e) = gh.upsert_check_run(&r, &check).await {
+        tracing::warn!(error = %e, "check run not created (missing checks:write permission?)");
+    }
+    state.db.mark_review_posted(review_id).await
+}
+
+pub async fn sync_installation(state: &AppState, integration_id: Uuid) -> Result<()> {
+    let i = state.db.get_integration(integration_id).await?;
+    let app = state.github_app.as_ref().ok_or_else(|| MantisError::Integration("GitHub App is not configured".into()))?;
+    let inst: i64 = i.external_id.as_deref().and_then(|s| s.parse().ok()).ok_or_else(|| MantisError::Invalid("no installation id".into()))?;
+    let repos = app.provider(inst).list_installation_repos().await?;
+    let mut seen = Vec::new();
+    for r in repos {
+        let row = state
+            .db
+            .upsert_repo(&NewRepo {
+                org_id: i.org_id,
+                integration_id: Some(i.id),
+                provider: "github".into(),
+                owner: r.owner,
+                name: r.name,
+                clone_url: r.clone_url,
+                default_branch: r.default_branch,
+                external_id: Some(r.external_id),
+                private: r.private,
+            })
+            .await?;
+        seen.push(row.id);
+        if row.last_indexed_sha.is_none() {
+            jobs::enqueue_index(state, row.id, None).await?;
+        }
+    }
+    for r in state.db.list_integration_repos(i.id).await? {
+        if !seen.contains(&r.id) {
+            state.db.set_repo_status(r.id, "disabled").await?;
+        }
+    }
+    Ok(())
+}
+
+pub async fn schedule_reaction_polls(state: &AppState) {
+    let Ok(repos) = state.db.repos_by_provider("github").await else { return };
+    for r in repos {
+        let _ = state
+            .db
+            .enqueue(&NewJob::new(jobs::POLL_REACTIONS, json!({"repo_id": r.id})).dedupe(format!("reactions:{}", r.id)).priority(-5))
+            .await;
+    }
+}
+
+/// Reactions are not webhooks: poll 👍/👎 on posted inline comments into feedback.
+pub async fn poll_reactions(state: &AppState, repo_id: Uuid) -> Result<()> {
+    let repo = state.db.get_repo(repo_id).await?;
+    let gh = provider_for(state, &repo).await?;
+    let r = rref(&repo);
+    for f in state.db.posted_findings(repo_id, 200).await? {
+        let Some(cid) = &f.posted_comment_id else { continue };
+        let reactions = match gh.list_reactions(&r, &ReactionTarget::ReviewComment(cid.clone())).await {
+            Ok(x) => x,
+            Err(MantisError::NotFound(_)) => continue,
+            Err(e) => return Err(e),
+        };
+        let existing = state.db.list_feedback(f.id).await?;
+        for re in reactions {
+            let kind = match re.content.as_str() {
+                "+1" => "upvote",
+                "-1" => "downvote",
+                _ => continue,
+            };
+            let dup = existing.iter().any(|e| e.external_user.as_deref() == Some(&re.user) && e.kind == kind);
+            if !dup {
+                state.db.add_feedback(f.id, None, Some(&re.user), kind, None).await?;
+            }
+        }
+    }
+    Ok(())
+}
+
+pub async fn reply(state: &AppState, p: jobs::ReplyPayload) -> Result<()> {
+    let repo = state.db.get_repo(p.repo_id).await?;
+    let gh = provider_for(state, &repo).await?;
+    let r = rref(&repo);
+    if let Some(cid) = p.comment_id {
+        let _ = gh.add_reaction(&r, &ReactionTarget::IssueComment(cid.to_string()), "eyes").await;
+    }
+    if !p.body.is_empty() {
+        gh.upsert_issue_comment(&r, p.pr_number as u64, None, &p.body).await?;
+    }
+    Ok(())
+}

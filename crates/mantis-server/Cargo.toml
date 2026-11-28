@@ -1,0 +1,54 @@
+[package]
+name = "mantis-server"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "mantis"
+path = "src/main.rs"
+
+[features]
+default = ["review-pipeline"]
+# Review pipeline (mantis-ai + mantis-agents). Enabled by default
+# once those crates expose their APIs; see src/pipeline/review.rs.
+review-pipeline = ["dep:mantis-ai", "dep:mantis-agents"]
+
+[dependencies]
+mantis-core.workspace = true
+mantis-db.workspace = true
+mantis-integrations.workspace = true
+mantis-sandbox.workspace = true
+mantis-git.workspace = true
+mantis-intel.workspace = true
+mantis-ai = { workspace = true, optional = true }
+mantis-agents = { workspace = true, optional = true }
+
+axum.workspace = true
+tower.workspace = true
+tower-http.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tokio-stream = { version = "0.1", features = ["sync"] }
+futures.workspace = true
+async-trait.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uuid = { workspace = true, features = ["v5"] }
+chrono.workspace = true
+sha2.workspace = true
+hex.workspace = true
+anyhow.workspace = true
+aes-gcm = "0.10"
+rand = "0.8"
+base64 = "0.22"
+redis = { version = "0.27", default-features = false, features = ["tokio-comp", "aio", "connection-manager"] }
+dotenvy = "0.15"
+
+[dev-dependencies]
+tempfile = "3"
+http-body-util = "0.1"

@@ -1,0 +1,10 @@
+.local/
+target/
+node_modules/
+web/dist/
+.env
+/data/
+docs/research/raw/
+
+# throwaway test keys are generated locally, never committed
+crates/mantis-integrations/tests/fixtures/*.pem

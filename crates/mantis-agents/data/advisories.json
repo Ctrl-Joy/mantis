@@ -1,0 +1,18 @@
+{
+  "_notice": "SAMPLE advisory list for offline matching. It is deliberately small and NOT a complete vulnerability database. A full OSV (osv.dev) lookup is a planned integration; absence of a match here means nothing.",
+  "advisories": [
+    {"id": "GHSA-35jh-r3h4-6jhm", "aliases": ["CVE-2021-23337"], "ecosystem": "npm", "package": "lodash", "vulnerable": ["<4.17.21"], "severity": "high", "summary": "Command injection via template()"},
+    {"id": "GHSA-xvch-5gv4-984h", "aliases": ["CVE-2021-44906"], "ecosystem": "npm", "package": "minimist", "vulnerable": ["<1.2.6"], "severity": "critical", "summary": "Prototype pollution"},
+    {"id": "GHSA-wf5p-g6vw-rhxx", "aliases": ["CVE-2023-45857"], "ecosystem": "npm", "package": "axios", "vulnerable": [">=0.8.1,<1.6.0"], "severity": "medium", "summary": "XSRF-TOKEN leaked to third-party hosts"},
+    {"id": "GHSA-27h2-hvpr-p74q", "aliases": ["CVE-2022-23529"], "ecosystem": "npm", "package": "jsonwebtoken", "vulnerable": ["<9.0.0"], "severity": "high", "summary": "Insecure key handling in jwt.verify"},
+    {"id": "GHSA-r683-j2x4-v87g", "aliases": ["CVE-2022-0235"], "ecosystem": "npm", "package": "node-fetch", "vulnerable": ["<2.6.7", ">=3.0.0,<3.1.1"], "severity": "high", "summary": "Exposure of sensitive headers on redirect"},
+    {"id": "GHSA-j8r2-6x86-q33q", "aliases": ["CVE-2023-32681"], "ecosystem": "pypi", "package": "requests", "vulnerable": [">=2.3.0,<2.31.0"], "severity": "medium", "summary": "Proxy-Authorization header leaked on redirect"},
+    {"id": "GHSA-8q59-q68h-6hv4", "aliases": ["CVE-2020-14343"], "ecosystem": "pypi", "package": "pyyaml", "vulnerable": ["<5.4"], "severity": "critical", "summary": "Arbitrary code execution in full_load / FullLoader"},
+    {"id": "GHSA-h5c8-rqwp-cp95", "aliases": ["CVE-2024-22195"], "ecosystem": "pypi", "package": "jinja2", "vulnerable": ["<3.1.3"], "severity": "medium", "summary": "XSS via the xmlattr filter"},
+    {"id": "GHSA-g4mx-q9vg-27p4", "aliases": ["CVE-2023-45803"], "ecosystem": "pypi", "package": "urllib3", "vulnerable": ["<1.26.18", ">=2.0.0,<2.0.7"], "severity": "medium", "summary": "Request body not stripped on 303 redirect"},
+    {"id": "RUSTSEC-2020-0071", "aliases": ["CVE-2020-26235"], "ecosystem": "crates.io", "package": "time", "vulnerable": [">=0.2.0,<0.2.23"], "severity": "medium", "summary": "Potential segfault via localtime_r"},
+    {"id": "RUSTSEC-2023-0044", "aliases": [], "ecosystem": "crates.io", "package": "openssl", "vulnerable": [">=0.10.0,<0.10.55"], "severity": "high", "summary": "X509VerifyParamRef::set_host buffer over-read"},
+    {"id": "GHSA-w73w-5m7g-f7qc", "aliases": ["CVE-2020-26160"], "ecosystem": "go", "package": "github.com/dgrijalva/jwt-go", "vulnerable": ["<4.0.0"], "severity": "high", "summary": "Audience claim bypass; module is unmaintained (use golang-jwt/jwt)"},
+    {"id": "GHSA-jfh8-c2jp-5v3q", "aliases": ["CVE-2021-44228"], "ecosystem": "maven", "package": "org.apache.logging.log4j:log4j-core", "vulnerable": [">=2.0.0,<2.15.0"], "severity": "critical", "summary": "Log4Shell: JNDI lookup remote code execution"}
+  ]
+}

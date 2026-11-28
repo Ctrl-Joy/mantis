@@ -1,0 +1,357 @@
+use super::repo_for;
+use crate::{
+    auth::{Auth, Role},
+    error::{ApiError, ApiResult, JsonBody, Q},
+    jobs, pipeline, repo_access, review_config,
+    state::AppState,
+};
+use axum::{
+    extract::{Path, State},
+    http::StatusCode,
+    Json,
+};
+use mantis_db::{knowledge::NewKnowledgeDoc, pulls::UpsertPullRequest, repos::NewRepo, PgSearch, RepoRow};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
+use uuid::Uuid;
+
+pub async fn list_repos(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<Value>> {
+    Ok(Json(json!({"repos": state.db.list_repos(auth.org_id()).await?})))
+}
+
+#[derive(Deserialize)]
+pub struct CreateRepo {
+    provider: String,
+    path: Option<String>,
+    owner: Option<String>,
+    name: Option<String>,
+}
+
+pub async fn create_repo(State(state): State<AppState>, auth: Auth, JsonBody(b): JsonBody<CreateRepo>) -> ApiResult<(StatusCode, Json<Value>)> {
+    auth.require(Role::Member)?;
+    let repo = match b.provider.as_str() {
+        "local" => {
+            let path = b.path.as_deref().ok_or_else(|| ApiError::invalid("`path` is required for provider local"))?;
+            let canon = repo_access::validate_local_path(&state.cfg.local_repo_roots, path)?;
+            let git = mantis_git::GitRepo::open(&canon)?;
+            let default_branch = git.default_branch().unwrap_or_else(|_| "main".into());
+            let name = b.name.clone().unwrap_or_else(|| {
+                canon.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "repo".into())
+            });
+            let clone_url = canon.to_string_lossy().into_owned();
+            if state.db.list_repos(auth.org_id()).await?.iter().any(|r| r.provider == "local" && r.clone_url == clone_url) {
+                return Err(ApiError::conflict(format!("{clone_url} is already connected")));
+            }
+            // owner = parent directory name keeps (provider, owner, name) unique for distinct paths.
+            let owner = canon.parent().and_then(|p| p.file_name()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "local".into());
+            state
+                .db
+                .create_repo(&NewRepo {
+                    org_id: auth.org_id(),
+                    integration_id: None,
+                    provider: "local".into(),
+                    owner,
+                    name,
+                    clone_url,
+                    default_branch,
+                    external_id: None,
+                    private: true,
+                })
+                .await?
+        }
+        "github" => {
+            let (owner, name) = match (b.owner.as_deref(), b.name.as_deref()) {
+                (Some(o), Some(n)) => (o, n),
+                _ => return Err(ApiError::invalid("`owner` and `name` are required for provider github")),
+            };
+            let r = state.db.find_repo("github", owner, name).await?.filter(|r| r.org_id == auth.org_id()).ok_or_else(|| {
+                ApiError::invalid(format!("{owner}/{name} is not accessible: install the MANTIS GitHub App on it first"))
+            })?;
+            if r.status == "disabled" {
+                state.db.set_repo_status(r.id, "pending").await?;
+            }
+            r
+        }
+        "gitlab" | "bitbucket" => return Err(ApiError(mantis_core::MantisError::Integration(format!("{} is not yet supported", b.provider)))),
+        other => return Err(ApiError::invalid(format!("unknown provider '{other}'"))),
+    };
+    let (job, _) = jobs::enqueue_index(&state, repo.id, None).await?;
+    state.db.audit(Some(auth.org_id()), Some(auth.user.id), "repo.connect", Some(&repo.full_name()), None).await?;
+    Ok((StatusCode::CREATED, Json(json!({"repo": repo, "index_job": job.id}))))
+}
+
+pub async fn get_repo(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
+    let repo = repo_for(&state, &auth, id).await?;
+    let runs = state.db.list_index_runs(id, 1).await?;
+    let effective = review_config::effective(&[&auth.org.settings, &repo.settings])?;
+    let learning = state.db.learning_stats(id).await?;
+    let suppressed = state.db.suppressed_categories(id).await?;
+    Ok(Json(json!({"repo": repo, "latest_index_run": runs.first(), "effective_settings": effective,
+                   "learning": learning, "suppressed_categories": suppressed})))
+}
+
+pub async fn delete_repo(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
+    auth.require(Role::Admin)?;
+    let repo = repo_for(&state, &auth, id).await?;
+    state.db.delete_repo(id).await?;
+    if repo.provider != "local" {
+        let _ = tokio::fs::remove_dir_all(repo_access::clone_dir(&state, id)).await;
+    }
+    state.db.audit(Some(auth.org_id()), Some(auth.user.id), "repo.delete", Some(&repo.full_name()), None).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn patch_repo_settings(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>, JsonBody(b): JsonBody<Value>) -> ApiResult<Json<Value>> {
+    auth.require(Role::Admin)?;
+    let repo = repo_for(&state, &auth, id).await?;
+    let merged = review_config::apply_patch(&repo.settings, &b)?;
+    let repo = state.db.update_repo_settings(id, &merged).await?;
+    state.db.audit(Some(auth.org_id()), Some(auth.user.id), "repo.settings", Some(&repo.full_name()), Some(b)).await?;
+    let effective = review_config::effective(&[&auth.org.settings, &repo.settings])?;
+    Ok(Json(json!({"repo": repo, "effective_settings": effective})))
+}
+
+#[derive(Deserialize, Default)]
+pub struct IndexBody {
+    mode: Option<String>,
+}
+
+pub async fn start_index(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>, body: Option<JsonBody<IndexBody>>) -> ApiResult<(StatusCode, Json<Value>)> {
+    auth.require(Role::Member)?;
+    repo_for(&state, &auth, id).await?;
+    let mode = body.and_then(|b| b.0.mode);
+    if let Some(m) = &mode {
+        if m != "full" && m != "incremental" {
+            return Err(ApiError::invalid("mode must be 'full' or 'incremental'"));
+        }
+    }
+    let (job, inserted) = jobs::enqueue_index(&state, id, mode.as_deref()).await?;
+    Ok((StatusCode::ACCEPTED, Json(json!({"job": job, "already_queued": !inserted}))))
+}
+
+pub async fn index_runs(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
+    repo_for(&state, &auth, id).await?;
+    Ok(Json(json!({"index_runs": state.db.list_index_runs(id, 50).await?})))
+}
+
+/// Revision to browse: explicit ref, else indexed sha, else default branch head.
+fn browse_sha(git: &mantis_git::GitRepo, repo: &RepoRow, r#ref: Option<&str>) -> ApiResult<String> {
+    if let Some(r) = r#ref.filter(|r| !r.is_empty()) {
+        return Ok(pipeline::resolve_branch(git, r)?);
+    }
+    if let Some(s) = &repo.last_indexed_sha {
+        return Ok(s.clone());
+    }
+    Ok(pipeline::resolve_branch(git, &repo.default_branch)?)
+}
+
+#[derive(Deserialize)]
+pub struct RefQuery {
+    r#ref: Option<String>,
+    path: Option<String>,
+}
+
+pub async fn tree(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>, Q(q): Q<RefQuery>) -> ApiResult<Json<Value>> {
+    let repo = repo_for(&state, &auth, id).await?;
+    let git = repo_access::open_repo(&state, &repo)?;
+    let sha = browse_sha(&git, &repo, q.r#ref.as_deref())?;
+    let (g, s) = (git.clone(), sha.clone());
+    let entries = tokio::task::spawn_blocking(move || g.list_files(&s)).await.map_err(|e| ApiError::internal(e.to_string()))??;
+    let meta: HashMap<String, mantis_db::FileMetaRow> = state.db.list_files(id).await?.into_iter().map(|f| (f.path.clone(), f)).collect();
+    let files: Vec<Value> = entries
+        .into_iter()
+        .map(|e| {
+            let m = meta.get(&e.path);
+            json!({
+                "path": e.path, "size": e.size,
+                "language": m.map(|m| m.language.clone()).unwrap_or_else(|| mantis_core::Language::from_path(&e.path).as_str().into()),
+                "indexed": m.is_some(), "line_count": m.map(|m| m.line_count),
+            })
+        })
+        .collect();
+    Ok(Json(json!({"sha": sha, "files": files})))
+}
+
+pub async fn file(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>, Q(q): Q<RefQuery>) -> ApiResult<Json<Value>> {
+    let repo = repo_for(&state, &auth, id).await?;
+    let path = q.path.clone().ok_or_else(|| ApiError::invalid("`path` is required"))?;
+    let git = repo_access::open_repo(&state, &repo)?;
+    let sha = browse_sha(&git, &repo, q.r#ref.as_deref())?;
+    let bytes = git.read_file(&sha, &path)?.ok_or_else(|| ApiError::not_found(format!("{path} at {sha}")))?;
+    let size = bytes.len();
+    let (content, binary) = match String::from_utf8(bytes) {
+        Ok(s) if !s.contains('\0') => (Some(s), false),
+        _ => (None, true),
+    };
+    let truncated = content.as_ref().is_some_and(|c| c.len() > 2 * 1024 * 1024);
+    let content = content.map(|c| if truncated { c.chars().take(2 * 1024 * 1024).collect() } else { c });
+    let symbols = state.db.list_symbols(id, None, Some(&path), 2000).await?;
+    Ok(Json(json!({
+        "path": path, "sha": sha, "size": size, "binary": binary, "truncated": truncated,
+        "language": mantis_core::Language::from_path(&path).as_str(), "content": content, "symbols": symbols,
+    })))
+}
+
+#[derive(Deserialize)]
+pub struct SymbolsQuery {
+    q: Option<String>,
+    path: Option<String>,
+    limit: Option<i64>,
+}
+
+pub async fn symbols(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>, Q(q): Q<SymbolsQuery>) -> ApiResult<Json<Value>> {
+    repo_for(&state, &auth, id).await?;
+    let rows = state.db.list_symbols(id, q.q.as_deref(), q.path.as_deref(), q.limit.unwrap_or(200).clamp(1, 2000)).await?;
+    Ok(Json(json!({"symbols": rows})))
+}
+
+#[derive(Deserialize)]
+pub struct GraphQuery {
+    path: Option<String>,
+    symbol: Option<String>,
+    depth: Option<u32>,
+}
+
+const GRAPH_NODE_CAP: usize = 300;
+
+pub async fn graph(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>, Q(q): Q<GraphQuery>) -> ApiResult<Json<Value>> {
+    repo_for(&state, &auth, id).await?;
+    let depth = q.depth.unwrap_or(1).clamp(1, 3);
+    let mut frontier: Vec<String> = match (&q.symbol, &q.path) {
+        (Some(s), _) => vec![s.clone()],
+        (None, Some(p)) => {
+            let mut v: Vec<String> = state.db.list_symbols(id, None, Some(p), 100).await?.into_iter().map(|s| s.symbol_key).collect();
+            v.push(p.clone());
+            v
+        }
+        _ => return Err(ApiError::invalid("`path` or `symbol` is required")),
+    };
+    let mut seen: HashSet<String> = frontier.iter().cloned().collect();
+    let mut edges = Vec::new();
+    let mut edge_set = HashSet::new();
+    for _ in 0..depth {
+        if frontier.is_empty() || seen.len() >= GRAPH_NODE_CAP {
+            break;
+        }
+        let found = state.db.edges_touching(id, &frontier, 2000).await?;
+        let mut next = Vec::new();
+        for e in found {
+            for k in [&e.from_key, &e.to_key] {
+                if seen.len() < GRAPH_NODE_CAP && seen.insert(k.clone()) {
+                    next.push(k.clone());
+                }
+            }
+            if seen.contains(&e.from_key) && seen.contains(&e.to_key) && edge_set.insert((e.from_key.clone(), e.to_key.clone(), e.kind.clone())) {
+                edges.push(e);
+            }
+        }
+        frontier = next;
+    }
+    let keys: Vec<String> = seen.into_iter().collect();
+    let syms = state.db.get_symbols(id, &keys).await?;
+    let known: HashSet<&str> = syms.iter().map(|s| s.symbol_key.as_str()).collect();
+    let mut nodes: Vec<Value> = syms.iter().map(|s| json!({"id": s.symbol_key, "type": "symbol", "symbol": s})).collect();
+    nodes.extend(keys.iter().filter(|k| !known.contains(k.as_str())).map(|k| json!({"id": k, "type": "file", "path": k})));
+    Ok(Json(json!({"nodes": nodes, "edges": edges, "truncated": nodes.len() >= GRAPH_NODE_CAP})))
+}
+
+#[derive(Deserialize)]
+pub struct SearchQuery {
+    q: String,
+    limit: Option<usize>,
+}
+
+pub async fn search(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>, Q(q): Q<SearchQuery>) -> ApiResult<Json<Value>> {
+    let repo = repo_for(&state, &auth, id).await?;
+    let hits = PgSearch::new(state.db.clone()).search_chunks(repo.repo_id(), &q.q, q.limit.unwrap_or(30)).await?;
+    Ok(Json(json!({"hits": hits})))
+}
+
+pub async fn branches(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
+    let repo = repo_for(&state, &auth, id).await?;
+    let git = repo_access::open_repo(&state, &repo)?;
+    let list: Vec<Value> = git.branches()?.into_iter().map(|b| json!({"name": b.name, "sha": b.sha, "is_head": b.is_head})).collect();
+    Ok(Json(json!({"branches": list, "default_branch": repo.default_branch})))
+}
+
+#[derive(Deserialize)]
+pub struct LocalPull {
+    base: String,
+    head: String,
+    title: Option<String>,
+    body: Option<String>,
+}
+
+pub async fn create_local_pull(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>, JsonBody(b): JsonBody<LocalPull>) -> ApiResult<(StatusCode, Json<Value>)> {
+    auth.require(Role::Member)?;
+    let repo = repo_for(&state, &auth, id).await?;
+    if repo.provider != "local" {
+        return Err(ApiError::invalid("local pull requests are only available for provider=local repositories"));
+    }
+    let git = repo_access::open_repo(&state, &repo)?;
+    let base_sha = pipeline::resolve_branch(&git, &b.base).map_err(|_| ApiError::invalid(format!("unknown base branch '{}'", b.base)))?;
+    let head_sha = pipeline::resolve_branch(&git, &b.head).map_err(|_| ApiError::invalid(format!("unknown head branch '{}'", b.head)))?;
+    if base_sha == head_sha {
+        return Err(ApiError::invalid("base and head point to the same commit; nothing to review"));
+    }
+    let cs = pipeline::review::change_set(&git, &base_sha, &head_sha, &[])?;
+    let pr = state
+        .db
+        .upsert_pull_request(&UpsertPullRequest {
+            repo_id: id,
+            number: None,
+            title: b.title.filter(|t| !t.trim().is_empty()).unwrap_or_else(|| format!("{} → {}", b.head, b.base)),
+            body: b.body.unwrap_or_default(),
+            author: auth.user.login.clone(),
+            base_ref: b.base,
+            head_ref: b.head,
+            base_sha,
+            head_sha,
+            state: "open".into(),
+            additions: cs.files.iter().map(|f| f.additions as i32).sum(),
+            deletions: cs.files.iter().map(|f| f.deletions as i32).sum(),
+            changed_files: cs.files.len() as i32,
+            ..Default::default()
+        })
+        .await?;
+    let (review, job, _) = jobs::enqueue_review(&state, Some(auth.org_id()), &pr, "manual").await?;
+    Ok((StatusCode::CREATED, Json(json!({"pull_request": pr, "review": review, "job": job.id}))))
+}
+
+pub async fn list_knowledge(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
+    repo_for(&state, &auth, id).await?;
+    Ok(Json(json!({"docs": state.db.list_knowledge(id).await?})))
+}
+
+pub async fn get_knowledge(State(state): State<AppState>, auth: Auth, Path((id, slug)): Path<(Uuid, String)>) -> ApiResult<Json<Value>> {
+    repo_for(&state, &auth, id).await?;
+    Ok(Json(json!({"doc": state.db.get_knowledge(id, &slug).await?})))
+}
+
+#[derive(Deserialize)]
+pub struct PutDoc {
+    title: Option<String>,
+    content: String,
+    kind: Option<String>,
+}
+
+pub async fn put_knowledge(State(state): State<AppState>, auth: Auth, Path((id, slug)): Path<(Uuid, String)>, JsonBody(b): JsonBody<PutDoc>) -> ApiResult<Json<Value>> {
+    auth.require(Role::Member)?;
+    repo_for(&state, &auth, id).await?;
+    let existing = state.db.get_knowledge(id, &slug).await.ok();
+    let kind = b.kind.or_else(|| existing.as_ref().map(|d| d.kind.clone())).unwrap_or_else(|| "module".into());
+    let title = b.title.or_else(|| existing.as_ref().map(|d| d.title.clone())).unwrap_or_else(|| slug.clone());
+    let doc = state
+        .db
+        .upsert_knowledge(id, &NewKnowledgeDoc { slug, kind, title, content: b.content, generated_by: "user".into(), source_sha: None }, Some(auth.user.id), true)
+        .await?;
+    Ok(Json(json!({"doc": doc})))
+}
+
+pub async fn rebuild_knowledge(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>) -> ApiResult<(StatusCode, Json<Value>)> {
+    auth.require(Role::Member)?;
+    repo_for(&state, &auth, id).await?;
+    let (job, _) = jobs::enqueue_knowledge(&state, id).await?;
+    Ok((StatusCode::ACCEPTED, Json(json!({"job": job}))))
+}
