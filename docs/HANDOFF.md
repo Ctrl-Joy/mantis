@@ -22,6 +22,11 @@ fixtures/make-demo-repo.sh                                # ~/mantis-demo with s
 Run (`.env.example` lists all vars): `DATABASE_URL=postgres://postgres@localhost:5432/mantis MANTIS_AUTH_MODE=dev MANTIS_SECRET_KEY=$(openssl rand -hex 32) MANTIS_WEB_DIST=web/dist MANTIS_LOCAL_REPO_ROOTS=/root:/tmp:/home/user MANTIS_AI_ROUTING=config/ai-routing.example.toml GEMINI_API_KEY=proxy-injected-placeholder ./target/debug/mantis all-in-one`
 API flow used for E2E (curl with cookie jar + `origin: http://localhost:8080` header): `POST /api/auth/dev-login` → `POST /api/repos {provider:"local",path}` → wait `status=ready` → `PATCH /api/repos/:id/settings {"runtimeValidation":true}` → `POST /api/repos/:id/pulls/local {base:"main",head:"feature/discounts",title}` → poll `GET /api/pulls/:id/reviews`, `GET /api/reviews/:id`.
 
+## Phase 9 status (end of first session)
+- Gemini path works end to end (TLS via system CA store fixed), but the key's free-tier **daily** quota was exhausted by 3 review runs; quality with real models is still unmeasured. See `docs/e2e-report.md` → Phase 9.
+- Robustness verified: when every model call fails, reviews keep all static findings and say "Analysis degraded".
+- Phase 10 partly done: `deploy/` (Dockerfile, compose, .env.example) + `docs/deploy.md`; web + Rust image stages build, release binary verified in a container. Runtime stage not built in the cloud container (Debian mirror blocked there).
+
 ## Phase 9 — next steps
 1. **Verify the Anthropic adapter against current docs before the first real call** (invoke the `claude-api` skill): `crates/mantis-ai/src/ai_providers/anthropic.rs` pins `anthropic-version: 2026-10-21`, uses `output_config.format` json_schema for structured output and never sends `temperature`; default model `claude-opus-5-5`. Fix whatever the docs contradict.
 2. Smoke-test both providers with one tiny request each, then run the demo review with real models. Baseline to beat (mock): 5/5 seeded defects, 0 false positives, regression runtime-reproduced.

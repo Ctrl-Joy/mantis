@@ -58,3 +58,16 @@ Review of commit range `5a11650..6f576db` (27 files changed; the code compiles a
 | Total reported | 25 | 8 (all Low) |
 
 The demo-repo review was re-run after the fix: still 5/5 seeded defects, regression still runtime-reproduced.
+
+## Phase 9 — first real-provider runs (Gemini, free-tier key)
+
+Key verified (`gemini-3.8-flash`, `gemini-3-flash-preview` answer; Pro models and `gemini-2.5-*` unavailable to this key). Three real runs of the demo review surfaced three platform defects, all fixed:
+
+| Run | What happened | Fix |
+|---|---|---|
+| 1 | All 32 model calls failed with a transport error while `curl` worked: the Rust TLS client only trusted its bundled roots, not the proxy/corporate CA in the system store | reqwest `rustls-tls-native-roots` (`cb60c10`) |
+| 1 | Review still reported "succeeded" with no sign the model never ran | `llm_failed` stat + "Analysis degraded" summary notice (`cb60c10`) |
+| 2 | Provider overloaded (503/429): Security task hit its 300 s timeout and its static SQL-injection + token findings were discarded | Static candidates stashed before model steps and recovered on timeout/failure; dependents run on partial input (`c8f4a2f`, scenario test g) |
+| 3 | 33/33 calls rejected (429): free-tier **daily** request quota (`GenerateRequestsPerDayPerProjectPerModel-FreeTier`) exhausted | Throttled to 2 concurrent / 8 rpm (`29692be`). Result still 5/5 seeded defects, regression runtime-reproduced, summary flagged *Analysis degraded: 33 of 33 model call(s) failed* |
+
+A demo review issues ~33 model calls, so a free-tier Gemini key supports only a few reviews per day. Real-model review quality is **not yet measured** — needs a paid-tier Gemini key or the Anthropic key (new session on the `mantis` environment).
