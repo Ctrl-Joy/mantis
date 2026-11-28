@@ -66,40 +66,70 @@ impl Agent for TestingAgent {
     }
 }
 
+/// Untested symbols of one file: `(name, first added line, "new"|"changed")` and whether any is exported.
+type UntestedFile = (Vec<(String, u32, &'static str)>, bool);
+
 async fn coverage(input: &AgentInput) -> Result<AgentOutput> {
     let ws = &input.ws;
-    let mut findings = vec![];
+    let mut per_file: std::collections::BTreeMap<String, UntestedFile> = Default::default();
     for cs in ws.analysis.changed_symbols.iter().filter(|c| c.change != SymbolChange::Removed && c.is_callable()) {
         let path = &cs.symbol.location.path;
         let Some(fc) = ws.analysis.file(path) else { continue };
         if fc.is_test || !fc.is_code() {
             continue;
         }
+        let name = &cs.symbol.name;
+        if inline_test_mentions(&fc.head_lines(), fc.language, name) {
+            continue;
+        }
         let related = input.tools.related_tests(path).await.unwrap_or_default();
         let referenced = input
             .tools
-            .search(&cs.symbol.name, 30)
+            .search(name, 30)
             .await
             .unwrap_or_default()
             .iter()
-            .any(|h| is_test_path(&h.location.path) && crate::util::find_word(&h.snippet, &cs.symbol.name).is_some());
+            .any(|h| is_test_path(&h.location.path) && crate::util::find_word(&h.snippet, name).is_some());
         if !related.is_empty() || referenced {
             continue;
         }
         let r = cs.symbol.location.lines;
         let Some(line) = fc.added_lines.iter().copied().find(|l| r.contains(*l)) else { continue };
+        let verb = if cs.change == SymbolChange::Added { "new" } else { "changed" };
+        let e = per_file.entry(path.clone()).or_default();
+        e.0.push((name.clone(), line, verb));
+        e.1 |= cs.symbol.exported;
+    }
+    let mut findings = vec![];
+    for (path, (syms, exported)) in per_file {
+        let Some(fc) = ws.analysis.file(&path) else { continue };
+        let line = syms[0].1;
         let loc = CodeLocation { path: path.clone(), lines: LineRange::single(line) };
         let snippet = fc.head_lines().get(line as usize - 1).copied().unwrap_or("").to_string();
-        let verb = if cs.change == SymbolChange::Added { "New" } else { "Changed" };
-        let mut f = new_finding(AgentKind::Testing, &format!("{verb} function `{}` has no related tests", cs.symbol.name),
-            &format!("No test file is associated with `{path}` and no test references `{}`. Add a test covering the new behaviour.", cs.symbol.name),
-            FindingCategory::MissingTests, if cs.symbol.exported { Severity::Low } else { Severity::Info }, 0.6, FindingSource::Static, loc.clone(),
-            vec![Evidence::Code { location: loc, snippet }, Evidence::Rule { rule_id: "testing/no-related-tests".into(), detail: format!("related_tests({path}) is empty and no test file mentions `{}`", cs.symbol.name) }]);
+        let names: Vec<String> = syms.iter().map(|(n, l, v)| format!("`{n}` ({v}, line {l})")).collect();
+        let title = if syms.len() == 1 {
+            format!("{} function `{}` has no related tests", if syms[0].2 == "new" { "New" } else { "Changed" }, syms[0].0)
+        } else {
+            format!("{} changed functions in `{}` have no related tests", syms.len(), path.rsplit('/').next().unwrap_or(&path))
+        };
+        let mut f = new_finding(AgentKind::Testing, &title,
+            &format!("No test file is associated with `{path}` and no test references: {}. Add tests covering the changed behaviour.", names.join(", ")),
+            FindingCategory::MissingTests, if exported { Severity::Low } else { Severity::Info }, 0.6, FindingSource::Static, loc.clone(),
+            vec![Evidence::Code { location: loc, snippet }, Evidence::Rule { rule_id: "testing/no-related-tests".into(), detail: format!("related_tests({path}) is empty and no test file mentions these functions") }]);
         f.rule_id = Some("testing/no-related-tests".into());
         findings.push(f);
     }
     input.emitter.emit(AgentStep::Analyze { analyzer: "missing_tests".into(), candidates: findings.len() as u32 }).await;
     Ok(AgentOutput { findings, notes: vec![] })
+}
+
+/// Same-file tests: Rust `#[cfg(test)]` modules that mention `name`.
+fn inline_test_mentions(lines: &[&str], lang: mantis_core::Language, name: &str) -> bool {
+    if lang != mantis_core::Language::Rust {
+        return false;
+    }
+    let Some(start) = lines.iter().position(|l| l.trim_start().starts_with("#[cfg(test)]")) else { return false };
+    lines[start..].iter().any(|l| crate::util::find_word(l, name).is_some())
 }
 
 async fn blocked(input: &AgentInput, targets: &[Finding], reason: &str) -> Result<AgentOutput> {

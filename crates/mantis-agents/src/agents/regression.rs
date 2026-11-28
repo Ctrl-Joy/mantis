@@ -16,7 +16,7 @@ use crate::util::{call_arg_count, find_word};
 use async_trait::async_trait;
 use mantis_core::{
     AgentKind, AgentNote, AgentStep, CodeLocation, EdgeKind, Evidence, Finding, FindingCategory, FindingSource, Language, LineRange,
-    Result, Severity, TaskScope,
+    Result, Severity, SymbolKind, TaskScope,
 };
 
 pub struct RegressionAgent;
@@ -85,6 +85,16 @@ impl Agent for RegressionAgent {
                     let Some(text) = input.tools.read_lines(&site.path, LineRange::new(site.lines.start, site.lines.start + 4)).await? else { continue };
                     let first = text.lines().next().unwrap_or("").to_string();
                     context.push_str(&format!("- {} at {}:{}: {}\n", e.from, site.path, site.lines.start, first.trim()));
+                    // Only a genuine signature change can break callers; a mismatch on an
+                    // unchanged arity is either pre-existing or a mis-resolved call.
+                    if !cs.arity_changed() {
+                        continue;
+                    }
+                    // Name-based resolution can link `obj.get(x)` to an unrelated free
+                    // function `get`: require the call shape to match the symbol kind.
+                    if !call_shape_matches(&first, &name, cs.symbol.kind, cs.symbol.parent.is_some()) {
+                        continue;
+                    }
                     let (Some(new), Some(n)) = (cs.new_arity, call_arg_count(&text, &name)) else { continue };
                     if !new.accepts(n) && find_word(&first, &name).is_some() {
                         broken.push((CodeLocation { path: site.path.clone(), lines: LineRange::single(site.lines.start) }, first, e.from.clone(), n));
@@ -173,5 +183,43 @@ impl Agent for RegressionAgent {
         let mut all = judged;
         all.extend(extra);
         Ok(AgentOutput { findings: all, notes })
+    }
+}
+
+/// Does the call on `line` have a shape compatible with the changed symbol?
+/// - a free function (no enclosing type) is never called as `recv.name(..)`;
+/// - a method is called as `recv.name(..)` or `Type::name(..)`, never bare `name(..)`.
+///
+/// Unknown shapes (name not found) are treated as compatible.
+fn call_shape_matches(line: &str, name: &str, kind: SymbolKind, has_parent: bool) -> bool {
+    let Some(pos) = find_word(line, name) else { return true };
+    let before = line[..pos].trim_end();
+    let method_call = before.ends_with('.') || before.ends_with("?.");
+    let path_call = before.ends_with("::");
+    let is_method = kind == SymbolKind::Method || (has_parent && kind == SymbolKind::Function);
+    if is_method {
+        method_call || path_call
+    } else {
+        !method_call
+    }
+}
+
+#[cfg(test)]
+mod shape_tests {
+    use super::call_shape_matches;
+    use mantis_core::SymbolKind;
+
+    #[test]
+    fn method_calls_do_not_match_free_functions() {
+        assert!(!call_shape_matches("let r = state.db.get_review(id).await?;", "get_review", SymbolKind::Function, false));
+        assert!(call_shape_matches("return applyDiscount(price, pct);", "applyDiscount", SymbolKind::Function, false));
+        assert!(call_shape_matches("let x = billing::apply(a);", "apply", SymbolKind::Function, false));
+    }
+
+    #[test]
+    fn methods_need_a_receiver_or_path() {
+        assert!(call_shape_matches("self.pool.get(id)", "get", SymbolKind::Method, true));
+        assert!(call_shape_matches("Pool::get(&p, id)", "get", SymbolKind::Method, true));
+        assert!(!call_shape_matches("get(id)", "get", SymbolKind::Method, true));
     }
 }
