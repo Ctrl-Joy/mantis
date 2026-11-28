@@ -136,6 +136,7 @@ impl Orchestrator {
             executor: self.executor.clone(),
             sandbox_workdir,
             config: self.cfg.clone(),
+            provisional: Default::default(),
         });
 
         let enabled: Vec<Arc<dyn Agent>> = self.agents.iter().filter(|a| req.config.enabled_agents.contains(&a.kind())).cloned().collect();
@@ -159,12 +160,18 @@ impl Orchestrator {
         s.tasks_failed = results.iter().filter(|r| matches!(r.status, mantis_core::TaskStatus::Failed | mantis_core::TaskStatus::TimedOut)).count() as u32;
         s.llm_requests = calls.len() as u32;
         s.llm_failed = calls.iter().filter(|c| !c.ok).count() as u32;
-        if s.llm_failed > 0 {
-            // Never let a review that silently lost its model analysis look like a full review.
+        if s.llm_failed > 0 || s.tasks_failed > 0 {
+            // Never let a review that lost part of its analysis look like a full review.
+            let mut parts = vec![];
+            if s.llm_failed > 0 {
+                parts.push(format!("{} of {} model call(s) failed after retries and fallbacks", s.llm_failed, s.llm_requests));
+            }
+            if s.tasks_failed > 0 {
+                parts.push(format!("{} of {} agent task(s) timed out or failed (their static findings were kept, unjudged)", s.tasks_failed, s.agent_tasks));
+            }
             let notice = format!(
-                "> **Model analysis degraded:** {} of {} model call(s) failed after retries and fallbacks. \
-                 The affected steps used MANTIS's deterministic analysis only; check provider configuration and connectivity.\n\n",
-                s.llm_failed, s.llm_requests
+                "> **Analysis degraded:** {}. Affected steps used MANTIS's deterministic analysis only; check provider configuration, quotas and connectivity.\n\n",
+                parts.join("; ")
             );
             outcome.summary = format!("{notice}{}", outcome.summary);
         }

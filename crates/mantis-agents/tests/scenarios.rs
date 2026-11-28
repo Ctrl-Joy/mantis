@@ -248,3 +248,39 @@ async fn f_failed_dependency_skips_dependents() {
     assert_eq!(coverage.status, TaskStatus::Succeeded);
     assert!(sink.finished.lock().unwrap().iter().any(|r| r.status == TaskStatus::Skipped));
 }
+
+/// Provider that never answers (an overloaded model).
+struct Hang;
+#[async_trait]
+impl LlmProvider for Hang {
+    fn id(&self) -> &str {
+        "hang"
+    }
+    async fn complete(&self, _: &CompletionRequest) -> Result<CompletionResponse> {
+        tokio::time::sleep(Duration::from_secs(3600)).await;
+        Err(MantisError::Timeout("never".into()))
+    }
+    async fn stream(&self, _: &CompletionRequest) -> Result<BoxStream<'static, Result<StreamChunk>>> {
+        Err(MantisError::Internal("unused".into()))
+    }
+}
+
+#[tokio::test]
+async fn g_static_findings_survive_a_hanging_model() {
+    let router = ProviderRouter::builder()
+        .provider("hang", Arc::new(Hang), "hang-1", ProviderLimits::default())
+        .role("security", vec![RoleTarget::new("hang", "hang-1")])
+        .build();
+    let orch = Orchestrator::new(Arc::new(router), None, OrchestratorConfig { task_timeout: Duration::from_secs(2), max_retries: 0, ..Default::default() });
+    let (rep, _) = run(&orch, ctx(), ReviewConfig::default(), None).await;
+    let sec: Vec<_> = rep.task_results.iter().filter(|r| r.agent == AgentKind::Security).collect();
+    assert!(sec.iter().all(|r| r.status == TaskStatus::TimedOut), "security should time out: {sec:#?}");
+    let o = &rep.outcome;
+    for cat in [FindingCategory::Injection, FindingCategory::SecretExposure] {
+        let f = o.findings.iter().find(|f| f.category == cat).unwrap_or_else(|| panic!("{cat:?} lost: {:#?}", o.findings));
+        assert_eq!(f.source, FindingSource::Static);
+        assert!(f.body.contains("Not model-reviewed"), "{}", f.body);
+    }
+    assert!(o.summary.contains("Analysis degraded"), "{}", o.summary);
+    assert!(o.stats.tasks_failed >= 1);
+}
