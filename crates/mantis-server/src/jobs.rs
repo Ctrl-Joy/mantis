@@ -1,0 +1,128 @@
+//! Job kinds, payloads and enqueue helpers shared by the API, webhooks and workers.
+
+use crate::{events, state::AppState};
+use mantis_core::{ProgressEvent, Result};
+use mantis_db::{Job, NewJob, PullRequestRow, ReviewRow};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use uuid::Uuid;
+
+pub const INDEX_REPO: &str = "index_repo";
+pub const REVIEW_PR: &str = "review_pr";
+pub const POST_REVIEW: &str = "post_review";
+pub const SYNC_INSTALLATION: &str = "sync_installation";
+pub const REBUILD_KNOWLEDGE: &str = "rebuild_knowledge";
+pub const POLL_REACTIONS: &str = "poll_reactions";
+pub const REPLY_COMMAND: &str = "reply_command";
+
+pub const ALL_KINDS: [&str; 7] =
+    [INDEX_REPO, REVIEW_PR, POST_REVIEW, SYNC_INSTALLATION, REBUILD_KNOWLEDGE, POLL_REACTIONS, REPLY_COMMAND];
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct IndexPayload {
+    pub repo_id: Uuid,
+    /// "full" | "incremental" (default: incremental when a previous index exists).
+    #[serde(default)]
+    pub mode: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReviewPayload {
+    pub review_id: Uuid,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReviewByNumberPayload {
+    pub repo_id: Uuid,
+    pub pr_number: i32,
+    pub trigger: String,
+    /// Re-review even if this head sha already has a successful review.
+    #[serde(default)]
+    pub force: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PostPayload {
+    pub review_id: Uuid,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SyncInstallationPayload {
+    pub integration_id: Uuid,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RepoPayload {
+    pub repo_id: Uuid,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReplyPayload {
+    pub repo_id: Uuid,
+    pub pr_number: i32,
+    pub comment_id: Option<i64>,
+    pub body: String,
+}
+
+pub async fn enqueue_index(state: &AppState, repo_id: Uuid, mode: Option<&str>) -> Result<(Job, bool)> {
+    let payload = serde_json::to_value(IndexPayload { repo_id, mode: mode.map(str::to_string) }).expect("json");
+    state.db.enqueue(&NewJob::new(INDEX_REPO, payload).dedupe(format!("index:{repo_id}")).priority(5)).await
+}
+
+pub async fn enqueue_knowledge(state: &AppState, repo_id: Uuid) -> Result<(Job, bool)> {
+    state
+        .db
+        .enqueue(&NewJob::new(REBUILD_KNOWLEDGE, json!({"repo_id": repo_id})).dedupe(format!("knowledge:{repo_id}")))
+        .await
+}
+
+/// Create a queued review for the PR's current head and enqueue it. If a review of
+/// the same head is already queued/running, returns that one instead.
+pub async fn enqueue_review(state: &AppState, org_id: Option<Uuid>, pr: &PullRequestRow, trigger: &str) -> Result<(ReviewRow, Job, bool)> {
+    let review = state.db.create_review(pr.id, pr.repo_id, &pr.head_sha, &pr.base_sha, trigger).await?;
+    let payload = serde_json::to_value(ReviewPayload { review_id: review.id }).expect("json");
+    let (job, inserted) = state
+        .db
+        .enqueue(&NewJob::new(REVIEW_PR, payload).dedupe(format!("review:{}:{}", pr.id, pr.head_sha)).priority(10))
+        .await?;
+    if !inserted {
+        state.db.delete_review(review.id).await?;
+        let existing_id: Uuid = serde_json::from_value(job.payload["review_id"].clone())
+            .map_err(|_| mantis_core::MantisError::Internal("job payload missing review_id".into()))?;
+        let existing = state.db.get_review(existing_id).await?;
+        return Ok((existing, job, false));
+    }
+    let ev = ProgressEvent::Stage { stage: "queued".into(), message: format!("Review queued ({trigger})") };
+    state.events.publish(&events::review_channel(review.id), org_id, "review", review.id, &ev).await;
+    Ok((review, job, true))
+}
+
+pub async fn enqueue_review_by_number(state: &AppState, repo_id: Uuid, pr_number: i32, trigger: &str, force: bool) -> Result<(Job, bool)> {
+    let payload = serde_json::to_value(ReviewByNumberPayload { repo_id, pr_number, trigger: trigger.into(), force }).expect("json");
+    state
+        .db
+        .enqueue(&NewJob::new(REVIEW_PR, payload).dedupe(format!("review-num:{repo_id}:{pr_number}")).priority(10))
+        .await
+}
+
+pub async fn enqueue_post(state: &AppState, review_id: Uuid) -> Result<(Job, bool)> {
+    state
+        .db
+        .enqueue(&NewJob::new(POST_REVIEW, json!({"review_id": review_id})).dedupe(format!("post:{review_id}")).priority(8))
+        .await
+}
+
+pub async fn enqueue_sync_installation(state: &AppState, integration_id: Uuid) -> Result<(Job, bool)> {
+    state
+        .db
+        .enqueue(
+            &NewJob::new(SYNC_INSTALLATION, json!({"integration_id": integration_id}))
+                .dedupe(format!("sync:{integration_id}"))
+                .priority(6),
+        )
+        .await
+}
+
+pub async fn enqueue_reply(state: &AppState, p: ReplyPayload) -> Result<(Job, bool)> {
+    state.db.enqueue(&NewJob::new(REPLY_COMMAND, serde_json::to_value(p).expect("json")).priority(7)).await
+}

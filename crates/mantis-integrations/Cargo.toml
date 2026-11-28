@@ -1,0 +1,22 @@
+[package]
+name = "mantis-integrations"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+mantis-core.workspace = true
+async-trait.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+hmac.workspace = true
+sha2.workspace = true
+hex.workspace = true
+jsonwebtoken = "9"
+
+[dev-dependencies]
+axum.workspace = true
+uuid.workspace = true

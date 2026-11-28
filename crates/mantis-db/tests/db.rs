@@ -1,0 +1,423 @@
+//! Integration tests against a real Postgres (`MANTIS_TEST_DATABASE_URL`,
+//! default postgres://postgres@localhost:5432/mantis_test). Tests use unique
+//! names so they can run concurrently on a shared database.
+
+use mantis_core::*;
+use mantis_db::{
+    analytics::Scope,
+    findings::FindingFilter,
+    index::FileInput,
+    jobs::Backoff,
+    pulls::UpsertPullRequest,
+    repos::NewRepo,
+    rules::{NewRule, RulePatch},
+    Db, NewChunk, NewJob, PgSearch,
+};
+use std::time::Duration;
+use uuid::Uuid;
+
+async fn db() -> Db {
+    let url = std::env::var("MANTIS_TEST_DATABASE_URL")
+        .unwrap_or_else(|_| "postgres://postgres@localhost:5432/mantis_test".into());
+    let db = Db::connect(&url, 5).await.expect("connect test db");
+    db.migrate().await.expect("migrate");
+    db
+}
+
+fn uniq(p: &str) -> String {
+    format!("{p}-{}", &Uuid::new_v4().simple().to_string()[..10])
+}
+
+async fn org_repo(db: &Db) -> (Uuid, mantis_db::RepoRow) {
+    let org = db.create_org("Test", &uniq("org")).await.unwrap();
+    let repo = db
+        .create_repo(&NewRepo {
+            org_id: org.id,
+            integration_id: None,
+            provider: "local".into(),
+            owner: "local".into(),
+            name: uniq("repo"),
+            clone_url: "/tmp/x".into(),
+            default_branch: "main".into(),
+            external_id: None,
+            private: true,
+        })
+        .await
+        .unwrap();
+    (org.id, repo)
+}
+
+async fn pr(db: &Db, repo: Uuid) -> mantis_db::PullRequestRow {
+    db.upsert_pull_request(&UpsertPullRequest {
+        repo_id: repo,
+        number: None,
+        title: "Add thing".into(),
+        author: "dev".into(),
+        base_ref: "main".into(),
+        head_ref: "feature".into(),
+        base_sha: "a".repeat(40),
+        head_sha: "b".repeat(40),
+        state: "open".into(),
+        ..Default::default()
+    })
+    .await
+    .unwrap()
+}
+
+fn finding(title: &str, cat: FindingCategory, sev: Severity, status: FindingStatus) -> Finding {
+    Finding {
+        id: FindingId::new(),
+        title: title.into(),
+        body: "body".into(),
+        category: cat,
+        severity: sev,
+        confidence: Confidence::new(0.9),
+        source: FindingSource::Static,
+        location: CodeLocation { path: "src/lib.rs".into(), lines: LineRange::new(3, 4) },
+        related: vec![],
+        evidence: vec![Evidence::Code {
+            location: CodeLocation { path: "src/lib.rs".into(), lines: LineRange::single(3) },
+            snippet: "x.unwrap()".into(),
+        }],
+        suggested_fix: Some(SuggestedFix {
+            description: "handle it".into(),
+            replacement: Some("x?".into()),
+            location: CodeLocation { path: "src/lib.rs".into(), lines: LineRange::single(3) },
+        }),
+        agents: vec![AgentKind::Logic],
+        provider: Some("mock:deterministic".into()),
+        rule_id: None,
+        fingerprint: Finding::compute_fingerprint(cat, "src/lib.rs", title),
+        status,
+        validation: None,
+    }
+}
+
+#[tokio::test]
+async fn orgs_users_sessions() {
+    let db = db().await;
+    let org = db.create_org("Acme", &uniq("acme")).await.unwrap();
+    let u = db
+        .upsert_user(&mantis_db::orgs::UpsertUser { login: uniq("alice"), ..Default::default() })
+        .await
+        .unwrap();
+    db.add_member(org.id, u.id, "owner").await.unwrap();
+    assert_eq!(db.get_role(org.id, u.id).await.unwrap().as_deref(), Some("owner"));
+    assert!(db.add_member(org.id, u.id, "god").await.is_err());
+    assert_eq!(db.list_members(org.id).await.unwrap().len(), 1);
+    assert_eq!(db.user_orgs(u.id).await.unwrap()[0].1, "owner");
+
+    let h = uniq("hash");
+    db.create_session(&h, u.id, Some(org.id), chrono::Utc::now() + chrono::Duration::hours(1)).await.unwrap();
+    assert_eq!(db.get_session(&h).await.unwrap().unwrap().user_id, u.id);
+    db.delete_session(&h).await.unwrap();
+    assert!(db.get_session(&h).await.unwrap().is_none());
+
+    // duplicate slug is a conflict
+    let dup = db.create_org("Acme2", &org.slug).await;
+    assert!(matches!(dup, Err(MantisError::Conflict(_))));
+}
+
+#[tokio::test]
+async fn job_queue_dedupe_claim_retry_reap_cancel() {
+    let db = db().await;
+    let kind = uniq("kind");
+    let key = uniq("dedupe");
+    let (j1, ins1) = db.enqueue(&NewJob::new(&kind, serde_json::json!({"a":1})).dedupe(&key)).await.unwrap();
+    let (j2, ins2) = db.enqueue(&NewJob::new(&kind, serde_json::json!({"a":2})).dedupe(&key)).await.unwrap();
+    assert!(ins1 && !ins2);
+    assert_eq!(j1.id, j2.id);
+
+    // concurrent claims never return the same job
+    let kinds = vec![kind.clone()];
+    let (a, b) = tokio::join!(db.claim("w1", &kinds, 5), db.claim("w2", &kinds, 5));
+    let claimed: Vec<_> = a.unwrap().into_iter().chain(b.unwrap()).collect();
+    assert_eq!(claimed.len(), 1);
+    assert_eq!(claimed[0].attempts, 1);
+
+    // retryable failure re-queues with backoff in the future
+    let st = db.fail(j1.id, "boom", true, Backoff { base: Duration::from_secs(60), max: Duration::from_secs(60) }).await.unwrap();
+    assert_eq!(st, "queued");
+    assert!(db.claim("w1", &[kind.clone()], 5).await.unwrap().is_empty(), "not due yet");
+    sqlx::query("UPDATE jobs SET run_at = now() WHERE id=$1").bind(j1.id).execute(&db.pool).await.unwrap();
+    let c = db.claim("w1", &[kind.clone()], 5).await.unwrap();
+    assert_eq!(c[0].attempts, 2);
+
+    // stale lock reaping
+    sqlx::query("UPDATE jobs SET locked_at = now() - interval '1 hour' WHERE id=$1").bind(j1.id).execute(&db.pool).await.unwrap();
+    assert_eq!(db.reap_stale(Duration::from_secs(600)).await.unwrap() >= 1, true);
+    assert_eq!(db.get_job(j1.id).await.unwrap().status, "queued");
+    let c = db.claim("w1", &[kind.clone()], 5).await.unwrap();
+    assert_eq!(c[0].attempts, 3);
+    // out of attempts -> failed
+    assert_eq!(db.fail(j1.id, "boom", true, Backoff::default()).await.unwrap(), "failed");
+
+    // dedupe key is free again after terminal state
+    let (j3, ins3) = db.enqueue(&NewJob::new(&kind, serde_json::json!({})).dedupe(&key)).await.unwrap();
+    assert!(ins3 && j3.id != j1.id);
+    assert!(db.cancel(j3.id).await.unwrap());
+    assert!(!db.cancel(j3.id).await.unwrap());
+    assert_eq!(db.heartbeat(j3.id, "w1").await.unwrap(), "cancelled");
+
+    // complete
+    let (j4, _) = db.enqueue(&NewJob::new(&kind, serde_json::json!({})).priority(5)).await.unwrap();
+    let c = db.claim("w9", &[kind.clone()], 1).await.unwrap();
+    assert_eq!(c[0].id, j4.id);
+    db.complete(j4.id).await.unwrap();
+    assert_eq!(db.get_job(j4.id).await.unwrap().status, "succeeded");
+}
+
+#[tokio::test]
+async fn index_files_graph_chunks_search() {
+    let db = db().await;
+    let (_, repo) = org_repo(&db).await;
+    let sym = |name: &str, line: u32| Symbol {
+        id: format!("src/user.rs::{name}"),
+        name: name.into(),
+        qualified_name: name.into(),
+        kind: SymbolKind::Function,
+        language: Language::Rust,
+        location: CodeLocation { path: "src/user.rs".into(), lines: LineRange::new(line, line + 3) },
+        signature: Some(format!("fn {name}()")),
+        doc: None,
+        parent: None,
+        exported: true,
+    };
+    let parsed = ParsedFile {
+        path: "src/user.rs".into(),
+        language: Language::Rust,
+        content_hash: "h1".into(),
+        line_count: 10,
+        symbols: vec![sym("get_user_by_id", 1), sym("delete_account", 6)],
+        imports: vec![],
+        calls: vec![CallSite { callee_name: "get_user_by_id".into(), caller: Some("src/user.rs::delete_account".into()), line: 7 }],
+        parse_errors: 0,
+    };
+    db.upsert_files(repo.id, &[FileInput { parsed: parsed.clone(), size_bytes: 100, summary: None }]).await.unwrap();
+    let mut p2 = parsed.clone();
+    p2.path = "src/old.rs".into();
+    p2.symbols.clear();
+    db.upsert_files(repo.id, &[FileInput { parsed: p2, size_bytes: 5, summary: None }]).await.unwrap();
+    assert_eq!(db.load_parsed_files(repo.id).await.unwrap().len(), 2);
+    assert_eq!(db.delete_files(repo.id, &["src/old.rs".into()]).await.unwrap(), 1);
+    let loaded = db.load_parsed_files(repo.id).await.unwrap();
+    assert_eq!(loaded, vec![parsed.clone()]);
+    assert_eq!(db.file_hashes(repo.id).await.unwrap()["src/user.rs"], "h1");
+
+    let edges = vec![Edge {
+        from: "src/user.rs::delete_account".into(),
+        to: "src/user.rs::get_user_by_id".into(),
+        kind: EdgeKind::Calls,
+        site: Some(CodeLocation { path: "src/user.rs".into(), lines: LineRange::single(7) }),
+        resolved: true,
+    }];
+    db.replace_graph(repo.id, &parsed.symbols, &edges).await.unwrap();
+    db.replace_graph(repo.id, &parsed.symbols, &edges).await.unwrap(); // idempotent replace
+    assert_eq!(db.count_graph(repo.id).await.unwrap(), (2, 1));
+    let syms = db.list_symbols(repo.id, Some("user"), None, 10).await.unwrap();
+    assert_eq!(syms[0].name, "get_user_by_id");
+    assert_eq!(syms[0].clone().into_symbol().unwrap(), parsed.symbols[0]);
+    let e = db.edges_touching(repo.id, &["src/user.rs::get_user_by_id".into()], 10).await.unwrap();
+    assert_eq!(e[0].clone().into_edge().unwrap(), edges[0]);
+
+    db.replace_chunks(
+        repo.id,
+        &["src/user.rs".into()],
+        &[
+            NewChunk { path: "src/user.rs".into(), start_line: 1, end_line: 4, symbol_key: Some("src/user.rs::get_user_by_id".into()), content: "fn get_user_by_id(id: u64) -> User { db.users.find(id) }".into() },
+            NewChunk { path: "src/user.rs".into(), start_line: 6, end_line: 9, symbol_key: Some("src/user.rs::delete_account".into()), content: "fn delete_account() { let u = get_user_by_id(1); self.audit.log(u) }".into() },
+        ],
+    )
+    .await
+    .unwrap();
+    let search = PgSearch::new(db.clone());
+    let hits = search.search_chunks(repo.repo_id(), "get_user_by_id", 10).await.unwrap();
+    assert!(hits.len() >= 2);
+    assert_eq!(hits[0].location.lines.start, 1, "definition ranks first: {hits:?}");
+    let hits = search.search_chunks(repo.repo_id(), "audit", 10).await.unwrap();
+    assert_eq!(hits.len(), 1, "dotted member access is tokenized");
+    assert_eq!(hits[0].location.lines.start, 6);
+    assert!(search.search_chunks(repo.repo_id(), "nothingmatches", 10).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn findings_lifecycle_learning_and_filters() {
+    let db = db().await;
+    let (org, repo) = org_repo(&db).await;
+    let pr = pr(&db, repo.id).await;
+    assert_eq!(pr.number, 1);
+    let pr2 = pr_second(&db, repo.id).await;
+    assert_eq!(pr2.number, 2, "local PR numbers auto-increment");
+
+    let r1 = db.create_review(pr.id, repo.id, &pr.head_sha, &pr.base_sha, "manual").await.unwrap();
+    let a = finding("Unchecked unwrap", FindingCategory::NullReference, Severity::High, FindingStatus::Open);
+    let b = finding("Naming nit", FindingCategory::Style, Severity::Low, FindingStatus::Open);
+    let rej = finding("Bogus", FindingCategory::LogicError, Severity::Medium, FindingStatus::Rejected);
+    db.insert_findings(r1.id, pr.id, repo.id, &[a.clone(), b.clone(), rej]).await.unwrap();
+    let rows = db.review_findings(r1.id).await.unwrap();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0].severity, "high");
+    let back = db.get_finding(a.id.0).await.unwrap().into_finding().unwrap();
+    assert_eq!(back, a);
+
+    // second review: `a` still present (supersedes old row), `b` gone (resolved)
+    let r2 = db.create_review(pr.id, repo.id, &pr.head_sha, &pr.base_sha, "pushed").await.unwrap();
+    let mut a2 = a.clone();
+    a2.id = FindingId::new();
+    db.insert_findings(r2.id, pr.id, repo.id, &[a2.clone()]).await.unwrap();
+    let n = db.resolve_missing_fingerprints(pr.id, r2.id, &[a2.fingerprint.clone()]).await.unwrap();
+    assert_eq!(n, 1);
+    assert_eq!(db.get_finding(b.id.0).await.unwrap().status, "resolved");
+    assert_eq!(db.get_finding(a.id.0).await.unwrap().superseded_by, Some(a2.id.0));
+    assert_eq!(db.open_fingerprints(pr.id).await.unwrap(), vec![a2.fingerprint.clone()]);
+
+    let all = db.list_findings(&FindingFilter { org_id: Some(org), ..Default::default() }).await.unwrap();
+    assert_eq!(all.len(), 3, "superseded row hidden: {:?}", all.iter().map(|f| &f.finding.title).collect::<Vec<_>>());
+    let high = db.list_findings(&FindingFilter { org_id: Some(org), severity: Some("high".into()), ..Default::default() }).await.unwrap();
+    assert_eq!(high.len(), 1);
+    let q = db.list_findings(&FindingFilter { org_id: Some(org), q: Some("naming".into()), ..Default::default() }).await.unwrap();
+    assert_eq!(q.len(), 1);
+    let open = db.list_findings(&FindingFilter { repo_id: Some(repo.id), status: Some("open".into()), ..Default::default() }).await.unwrap();
+    assert_eq!(open.len(), 1);
+
+    // feedback + learning
+    let u = db.upsert_user(&mantis_db::orgs::UpsertUser { login: uniq("bob"), ..Default::default() }).await.unwrap();
+    db.add_feedback(a2.id.0, Some(u.id), None, "upvote", None).await.unwrap();
+    db.add_feedback(a2.id.0, Some(u.id), None, "downvote", None).await.unwrap(); // replaces vote
+    let stats = db.learning_stats(repo.id).await.unwrap();
+    let nr = stats.iter().find(|s| s.category == "null_reference").unwrap();
+    assert_eq!((nr.made, nr.upvotes, nr.downvotes), (1, 0, 1));
+    let style = stats.iter().find(|s| s.category == "style").unwrap();
+    assert_eq!((style.made, style.addressed), (1, 1));
+
+    db.increment_learning(repo.id, "style", 10, 0, 0, 5).await.unwrap();
+    db.increment_learning(repo.id, "security_never", 0, 0, 0, 0).await.unwrap();
+    db.increment_learning(repo.id, "injection", 50, 0, 0, 50).await.unwrap();
+    let sup = db.suppressed_categories(repo.id).await.unwrap();
+    assert_eq!(sup, vec![FindingCategory::Style], "security categories are never suppressed");
+
+    let upd = db.update_finding_status(a2.id.0, FindingStatus::Dismissed).await.unwrap();
+    assert_eq!(upd.status, "dismissed");
+    assert!(db.update_finding_status(a2.id.0, FindingStatus::Rejected).await.is_err());
+
+    // analytics smoke
+    db.complete_review(r2.id, &ReviewOutcome {
+        summary: "s".into(), file_summaries: vec![], merge_score: MergeScore(4), diagram: None,
+        findings: vec![], rejected: vec![], stats: ReviewStats::default(),
+    }, &["mock:deterministic".into()]).await.unwrap();
+    let ov = db.analytics_overview(Scope { org_id: org, repo_id: None, days: 30 }).await.unwrap();
+    assert_eq!(ov.reviews, 1);
+    assert_eq!(ov.mock_reviews, 1);
+    assert_eq!(ov.prs_reviewed, 1);
+    assert_eq!(ov.findings_total, 2);
+    assert_eq!(ov.downvotes, 1);
+    let ts = db.analytics_timeseries(Scope { org_id: org, repo_id: Some(repo.id), days: 7 }, "findings").await.unwrap();
+    assert_eq!(ts.len(), 7);
+    assert_eq!(ts.last().unwrap().value, 2.0);
+    for by in ["category", "source", "status"] {
+        db.findings_breakdown(Scope { org_id: org, repo_id: None, days: 30 }, by).await.unwrap();
+    }
+    assert_eq!(db.repo_breakdown(Scope { org_id: org, repo_id: None, days: 30 }).await.unwrap()[0].reviews, 1);
+    db.comment_ratings(Scope { org_id: org, repo_id: None, days: 30 }).await.unwrap();
+    for m in mantis_db::analytics::METRICS {
+        db.analytics_timeseries(Scope { org_id: org, repo_id: None, days: 3 }, m).await.unwrap();
+    }
+}
+
+async fn pr_second(db: &Db, repo: Uuid) -> mantis_db::PullRequestRow {
+    pr(db, repo).await
+}
+
+#[tokio::test]
+async fn rules_webhooks_tasks_testruns() {
+    let db = db().await;
+    let (org, repo) = org_repo(&db).await;
+    let r = db
+        .create_rule(&NewRule {
+            org_id: org,
+            repo_id: None,
+            text: "No println in libs".into(),
+            scope: vec!["src/**".into()],
+            severity: Severity::Low,
+            enabled: true,
+            origin: "user".into(),
+            created_by: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(db.enabled_rules_for_repo(org, repo.id).await.unwrap().len(), 1);
+    let up = db.update_rule(r.id, &RulePatch { enabled: Some(false), ..Default::default() }).await.unwrap();
+    assert!(!up.enabled);
+    assert!(db.enabled_rules_for_repo(org, repo.id).await.unwrap().is_empty());
+    assert_eq!(up.into_rule().unwrap().severity, Severity::Low);
+    db.delete_rule(r.id).await.unwrap();
+    assert!(matches!(db.delete_rule(r.id).await, Err(MantisError::NotFound(_))));
+
+    let d = uniq("delivery");
+    assert!(db.record_webhook_delivery(&d, "github", "ping", None, None, &serde_json::json!({})).await.unwrap());
+    assert!(!db.record_webhook_delivery(&d, "github", "ping", None, None, &serde_json::json!({})).await.unwrap());
+
+    let pr = pr(&db, repo.id).await;
+    let rv = db.create_review(pr.id, repo.id, "h", "b", "api").await.unwrap();
+    let task = AgentTask {
+        id: TaskId::new(),
+        agent: AgentKind::Security,
+        scope: TaskScope::Files { paths: vec!["a.rs".into()] },
+        objective: "check".into(),
+        depends_on: vec![],
+        priority: 1,
+        attempt: 1,
+    };
+    db.insert_agent_task(rv.id, &task).await.unwrap();
+    db.mark_agent_task_started(rv.id, &task).await.unwrap();
+    db.insert_agent_event(&AgentEvent {
+        task_id: task.id,
+        agent: AgentKind::Security,
+        at: chrono::Utc::now(),
+        step: AgentStep::Note { message: "hi".into() },
+    })
+    .await
+    .unwrap();
+    db.finish_agent_task(&AgentResult {
+        task_id: task.id,
+        agent: AgentKind::Security,
+        status: TaskStatus::Succeeded,
+        findings: vec![],
+        notes: vec![],
+        steps: vec![],
+        error: None,
+        duration_ms: 12,
+    })
+    .await
+    .unwrap();
+    let tasks = db.list_agent_tasks(rv.id).await.unwrap();
+    assert_eq!(tasks[0].status, "succeeded");
+    assert_eq!(db.list_agent_events(rv.id, task.id.0).await.unwrap().len(), 1);
+
+    let tr = db.create_test_run(Some(rv.id), repo.id, TestRunKind::ExistingSuite, "alpine", "true", None, None).await.unwrap();
+    db.finish_test_run(tr.id, &TestExecution {
+        outcome: TestOutcome::Blocked, exit_code: None, stdout: String::new(), stderr: String::new(),
+        duration_ms: 0, blocker: Some("docker unavailable".into()), image: "alpine".into(), command: "true".into(),
+    }).await.unwrap();
+    let tr = db.get_test_run(tr.id).await.unwrap();
+    assert_eq!((tr.status.as_str(), tr.blocker.as_deref()), ("blocked", Some("docker unavailable")));
+
+    assert!(db.cancel_review(rv.id).await.unwrap());
+    assert_eq!(db.review_status(rv.id).await.unwrap(), "cancelled");
+
+    db.upsert_knowledge(repo.id, &mantis_db::knowledge::NewKnowledgeDoc {
+        slug: "index".into(), kind: "index".into(), title: "Overview".into(), content: "# x".into(),
+        generated_by: "static".into(), source_sha: None,
+    }, None, false).await.unwrap();
+    // user edit is preserved against regeneration
+    db.upsert_knowledge(repo.id, &mantis_db::knowledge::NewKnowledgeDoc {
+        slug: "index".into(), kind: "index".into(), title: "Overview".into(), content: "# mine".into(),
+        generated_by: "user".into(), source_sha: None,
+    }, None, true).await.unwrap();
+    let skipped = db.upsert_knowledge(repo.id, &mantis_db::knowledge::NewKnowledgeDoc {
+        slug: "index".into(), kind: "index".into(), title: "Overview".into(), content: "# regenerated".into(),
+        generated_by: "static".into(), source_sha: None,
+    }, None, false).await.unwrap();
+    assert!(skipped.is_none());
+    assert_eq!(db.get_knowledge(repo.id, "index").await.unwrap().content, "# mine");
+}

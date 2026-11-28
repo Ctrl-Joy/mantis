@@ -1,0 +1,15 @@
+[package]
+name = "mantis-sandbox"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+mantis-core.workspace = true
+tokio.workspace = true
+async-trait.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+tempfile = "3"
+
+[dev-dependencies]
+tokio.workspace = true

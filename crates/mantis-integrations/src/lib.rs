@@ -1,0 +1,158 @@
+//! Source-control integrations. [`ScmProvider`] is the extension point:
+//! GitHub is implemented (GitHub App + REST), GitLab/Bitbucket are stubs that
+//! return `Integration("not yet supported")`.
+
+pub mod github;
+pub mod render;
+pub mod stubs;
+pub mod webhook;
+
+pub use github::{GitHubApp, GitHubConfig, GitHubOAuth, GitHubProvider};
+pub use stubs::{BitbucketProvider, GitLabProvider};
+
+use async_trait::async_trait;
+use chrono::{DateTime, Utc};
+use mantis_core::Result;
+use serde::{Deserialize, Serialize};
+
+/// `owner/name` of a repository at the SCM.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct RepoRef {
+    pub owner: String,
+    pub name: String,
+}
+
+impl RepoRef {
+    pub fn new(owner: impl Into<String>, name: impl Into<String>) -> Self {
+        Self { owner: owner.into(), name: name.into() }
+    }
+    pub fn full_name(&self) -> String {
+        format!("{}/{}", self.owner, self.name)
+    }
+    pub fn parse(full: &str) -> Option<Self> {
+        let (o, n) = full.split_once('/')?;
+        (!o.is_empty() && !n.is_empty() && !n.contains('/')).then(|| Self::new(o, n))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PrMetadata {
+    pub number: u64,
+    pub title: String,
+    pub body: String,
+    pub author: String,
+    pub state: String,
+    pub draft: bool,
+    pub merged: bool,
+    pub base_ref: String,
+    pub base_sha: String,
+    pub head_ref: String,
+    pub head_sha: String,
+    pub url: String,
+    pub labels: Vec<String>,
+    pub additions: u32,
+    pub deletions: u32,
+    pub changed_files: u32,
+    pub created_at: Option<DateTime<Utc>>,
+    pub merged_at: Option<DateTime<Utc>>,
+    pub closed_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PrFile {
+    pub path: String,
+    pub previous_path: Option<String>,
+    pub status: String,
+    pub additions: u32,
+    pub deletions: u32,
+    /// Unified diff of the file (absent for binary/huge files).
+    pub patch: Option<String>,
+}
+
+/// One inline review comment anchored on the head side of the diff.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InlineComment {
+    pub path: String,
+    /// Last line of the range (GitHub `line`).
+    pub line: u32,
+    /// First line for multi-line comments (GitHub `start_line`).
+    pub start_line: Option<u32>,
+    pub body: String,
+    /// Finding fingerprint this comment renders, for id mapping after posting.
+    pub fingerprint: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReviewPost {
+    pub commit_sha: String,
+    pub body: String,
+    pub comments: Vec<InlineComment>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PostedReview {
+    pub review_id: String,
+    /// (fingerprint, comment id) for inline comments that were created.
+    pub comment_ids: Vec<(String, String)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CheckRun {
+    /// Existing check run id to update; None creates one.
+    pub id: Option<String>,
+    pub name: String,
+    pub head_sha: String,
+    /// queued | in_progress | completed
+    pub status: String,
+    /// success | failure | neutral | cancelled | action_required (when completed)
+    pub conclusion: Option<String>,
+    pub title: String,
+    pub summary: String,
+    pub details_url: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ReactionTarget {
+    /// The PR / issue itself.
+    Issue(u64),
+    IssueComment(String),
+    ReviewComment(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Reaction {
+    pub user: String,
+    /// GitHub content: +1, -1, laugh, confused, heart, hooray, rocket, eyes
+    pub content: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InstallationRepo {
+    pub external_id: String,
+    pub owner: String,
+    pub name: String,
+    pub private: bool,
+    pub default_branch: String,
+    pub clone_url: String,
+}
+
+#[async_trait]
+pub trait ScmProvider: Send + Sync {
+    fn name(&self) -> &'static str;
+    async fn get_pull_request(&self, repo: &RepoRef, number: u64) -> Result<PrMetadata>;
+    async fn list_pr_files(&self, repo: &RepoRef, number: u64) -> Result<Vec<PrFile>>;
+    /// Full unified diff of the PR.
+    async fn get_pr_diff(&self, repo: &RepoRef, number: u64) -> Result<String>;
+    /// Post a review (event COMMENT) with inline comments.
+    async fn post_review(&self, repo: &RepoRef, number: u64, review: &ReviewPost) -> Result<PostedReview>;
+    /// Create a PR conversation comment, or update `existing_id`. Returns the comment id.
+    async fn upsert_issue_comment(&self, repo: &RepoRef, number: u64, existing_id: Option<&str>, body: &str) -> Result<String>;
+    /// Find our comment on the PR by a hidden marker.
+    async fn find_issue_comment(&self, repo: &RepoRef, number: u64, marker: &str) -> Result<Option<String>>;
+    /// Create or update a check run. Returns its id.
+    async fn upsert_check_run(&self, repo: &RepoRef, check: &CheckRun) -> Result<String>;
+    async fn add_reaction(&self, repo: &RepoRef, target: &ReactionTarget, content: &str) -> Result<()>;
+    /// Reactions are not delivered by webhooks; a job polls them.
+    async fn list_reactions(&self, repo: &RepoRef, target: &ReactionTarget) -> Result<Vec<Reaction>>;
+    async fn list_installation_repos(&self) -> Result<Vec<InstallationRepo>>;
+}

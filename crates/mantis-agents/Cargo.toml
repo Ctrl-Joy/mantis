@@ -1,0 +1,22 @@
+[package]
+name = "mantis-agents"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+mantis-core.workspace = true
+mantis-ai.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+futures.workspace = true
+async-trait.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+regex.workspace = true
+once_cell.workspace = true
+chrono.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tracing-subscriber.workspace = true

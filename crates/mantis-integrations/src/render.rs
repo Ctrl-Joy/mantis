@@ -1,0 +1,528 @@
+//! Markdown rendering for SCM review comments.
+//!
+//! ## Severity → badge mapping
+//!
+//! | MANTIS severity | Badge | Meaning |
+//! |---|---|---|
+//! | `critical` | **P0** | must fix before merge (security, data loss, crash) |
+//! | `high`     | **P1** | real bug / broken edge case; should fix |
+//! | `medium`   | **P2** | likely problem or important quality issue |
+//! | `low`      | **P3** | minor / polish |
+//! | `info`     | **Note** | informational, never blocking |
+//!
+//! Only findings whose lines are visible in the diff are posted inline; the
+//! rest are listed in the summary comment. The summary carries the hidden
+//! marker [`SUMMARY_MARKER`] so it can be found and updated in place.
+
+use crate::InlineComment;
+use mantis_core::{
+    ChangeSet, Evidence, FileDiff, Finding, FindingCategory, FindingSource, MergeScore, Severity,
+};
+
+pub const SUMMARY_MARKER: &str = "<!-- mantis:summary -->";
+
+pub fn severity_badge(s: Severity) -> &'static str {
+    match s {
+        Severity::Critical => "P0",
+        Severity::High => "P1",
+        Severity::Medium => "P2",
+        Severity::Low => "P3",
+        Severity::Info => "Note",
+    }
+}
+
+pub fn category_label(c: FindingCategory) -> &'static str {
+    use FindingCategory::*;
+    match c {
+        LogicError => "Logic error",
+        NullReference => "Null reference",
+        Concurrency => "Concurrency",
+        ResourceLeak => "Resource leak",
+        ErrorHandling => "Error handling",
+        ApiContract => "API contract",
+        Database => "Database",
+        AuthN => "Authentication",
+        AuthZ => "Authorization",
+        StateManagement => "State management",
+        Regression => "Regression",
+        EdgeCase => "Edge case",
+        Injection => "Injection",
+        SecretExposure => "Secret exposure",
+        InsecureConfig => "Insecure configuration",
+        VulnerableDependency => "Vulnerable dependency",
+        Performance => "Performance",
+        Architecture => "Architecture",
+        MissingTests => "Missing tests",
+        CodeQuality => "Code quality",
+        Style => "Style",
+        CustomRule => "Custom rule",
+    }
+}
+
+pub fn is_mock_provider(p: Option<&str>) -> bool {
+    p.is_some_and(|p| p.starts_with("mock:"))
+}
+
+/// e.g. "static analysis", "model analysis (anthropic:claude-x)", "reproduced in sandbox · mock analysis".
+pub fn source_label(f: &Finding) -> String {
+    let base = match f.source {
+        FindingSource::Static => "static analysis".to_string(),
+        FindingSource::Llm => match &f.provider {
+            Some(p) if !is_mock_provider(Some(p)) => format!("model analysis ({p})"),
+            _ => "model analysis".to_string(),
+        },
+        FindingSource::RuntimeReproduced => "reproduced in sandbox".to_string(),
+    };
+    if is_mock_provider(f.provider.as_deref()) {
+        format!("{base} · mock analysis")
+    } else {
+        base
+    }
+}
+
+pub fn merge_score_label(s: MergeScore) -> &'static str {
+    match s.0 {
+        5.. => "safe to merge",
+        4 => "minor polish only",
+        3 => "issues worth addressing",
+        2 => "significant bugs",
+        _ => "critical issues — do not merge",
+    }
+}
+
+/// A fenced code block whose fence is longer than any backtick run in `content`.
+pub fn fence(lang: &str, content: &str) -> String {
+    let mut longest = 0;
+    let mut run = 0;
+    for c in content.chars() {
+        if c == '`' {
+            run += 1;
+            longest = longest.max(run);
+        } else {
+            run = 0;
+        }
+    }
+    let f = "`".repeat((longest + 1).max(3));
+    let body = content.strip_suffix('\n').unwrap_or(content);
+    format!("{f}{lang}\n{body}\n{f}")
+}
+
+/// Inline code span safe for arbitrary content (single line, truncated).
+fn code_span(s: &str, max: usize) -> String {
+    let one_line: String = s.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ");
+    let mut t: String = one_line.chars().take(max).collect();
+    if one_line.chars().count() > max {
+        t.push('…');
+    }
+    if t.is_empty() {
+        return String::new();
+    }
+    let ticks = if t.contains('`') { "``" } else { "`" };
+    let pad = if t.starts_with('`') || t.ends_with('`') { " " } else { "" };
+    format!("{ticks}{pad}{t}{pad}{ticks}")
+}
+
+/// Escape characters that break markdown table cells.
+fn cell(s: &str) -> String {
+    s.replace('|', "\\|").replace(['\n', '\r'], " ")
+}
+
+fn loc(path: &str, start: u32, end: u32) -> String {
+    if start == end {
+        format!("{path}:{start}")
+    } else {
+        format!("{path}:{start}-{end}")
+    }
+}
+
+pub fn evidence_bullets(f: &Finding) -> Vec<String> {
+    f.evidence
+        .iter()
+        .map(|e| match e {
+            Evidence::Code { location, snippet } => format!(
+                "Code at `{}`: {}",
+                loc(&location.path, location.lines.start, location.lines.end),
+                code_span(snippet, 160)
+            ),
+            Evidence::Relationship { from, to, relation } => {
+                format!("Graph: {} {} {}", code_span(from, 120), cell(relation), code_span(to, 120))
+            }
+            Evidence::Rule { rule_id, detail } => format!("Rule {}: {}", code_span(rule_id, 80), cell(detail)),
+            Evidence::Execution { command, exit_code, excerpt, .. } => format!(
+                "Sandbox run {} exited with {exit_code}{}",
+                code_span(command, 120),
+                if excerpt.trim().is_empty() { String::new() } else { format!(": {}", code_span(excerpt, 200)) }
+            ),
+            Evidence::Reasoning { text } => format!("Reasoning: {}", text.replace('\n', " ")),
+        })
+        .collect()
+}
+
+/// Body of one inline comment. `suggestion_applies` = the comment is anchored to
+/// exactly the lines the suggested replacement covers (GitHub suggestion semantics).
+pub fn render_finding_comment(f: &Finding, suggestion_applies: bool) -> String {
+    let mut s = String::new();
+    s.push_str(&format!("<!-- mantis:finding:{} -->\n", f.fingerprint));
+    s.push_str(&format!(
+        "**{}** · {} · confidence {}% · {}\n\n",
+        severity_badge(f.severity),
+        category_label(f.category),
+        (f.confidence.value() * 100.0).round() as u32,
+        source_label(f)
+    ));
+    s.push_str(&format!("**{}**\n\n", f.title.trim()));
+    if !f.body.trim().is_empty() {
+        s.push_str(f.body.trim());
+        s.push_str("\n\n");
+    }
+    if !f.related.is_empty() {
+        let rel: Vec<String> =
+            f.related.iter().map(|l| format!("`{}`", loc(&l.path, l.lines.start, l.lines.end))).collect();
+        s.push_str(&format!("Related: {}\n\n", rel.join(", ")));
+    }
+    let ev = evidence_bullets(f);
+    if !ev.is_empty() {
+        s.push_str("<details><summary>Evidence</summary>\n\n");
+        for b in ev {
+            s.push_str(&format!("- {b}\n"));
+        }
+        s.push_str("\n</details>\n\n");
+    }
+    if let Some(fix) = &f.suggested_fix {
+        if !fix.description.trim().is_empty() {
+            s.push_str(&format!("**Suggested fix:** {}\n\n", fix.description.trim()));
+        }
+        if let Some(rep) = &fix.replacement {
+            if suggestion_applies {
+                s.push_str(&fence("suggestion", rep));
+            } else {
+                s.push_str(&format!(
+                    "Replacement for `{}`:\n\n{}",
+                    loc(&fix.location.path, fix.location.lines.start, fix.location.lines.end),
+                    fence("", rep)
+                ));
+            }
+            s.push_str("\n\n");
+        }
+    }
+    let agents: Vec<&str> = f.agents.iter().map(|a| a.as_str()).collect();
+    s.push_str(&format!(
+        "<sub>MANTIS{} · react :+1: / :-1: to tune future reviews</sub>",
+        if agents.is_empty() { String::new() } else { format!(" · agents: {}", agents.join(", ")) }
+    ));
+    s
+}
+
+fn range_commentable(fd: &FileDiff, start: u32, end: u32) -> bool {
+    // Every line in range visible, and all inside one hunk (GitHub requirement).
+    fd.hunks.iter().any(|h| {
+        (start..=end).all(|l| h.lines.iter().any(|dl| dl.new_line == Some(l) && dl.kind != mantis_core::DiffLineKind::Removed))
+    })
+}
+
+/// Decide where each finding goes: an inline comment (anchored to commentable
+/// lines in the diff) or the summary. Returns (inline comments, summary-only findings).
+pub fn partition_findings<'a>(findings: &'a [Finding], changes: &ChangeSet) -> (Vec<InlineComment>, Vec<&'a Finding>) {
+    let mut inline = Vec::new();
+    let mut summary_only = Vec::new();
+    for f in findings {
+        let Some(fd) = changes.files.iter().find(|d| d.path == f.location.path) else {
+            summary_only.push(f);
+            continue;
+        };
+        let (start, end) = (f.location.lines.start, f.location.lines.end);
+        // Prefer anchoring to the suggestion's range so the suggestion block applies.
+        let fix_range = f
+            .suggested_fix
+            .as_ref()
+            .filter(|x| x.replacement.is_some() && x.location.path == f.location.path)
+            .map(|x| (x.location.lines.start, x.location.lines.end));
+        let anchor = if let Some((fs, fe)) = fix_range.filter(|(fs, fe)| range_commentable(fd, *fs, *fe)) {
+            Some((fs, fe, true))
+        } else if range_commentable(fd, start, end) {
+            Some((start, end, false))
+        } else if fd.is_commentable(end) {
+            Some((end, end, false))
+        } else if fd.is_commentable(start) {
+            Some((start, start, false))
+        } else {
+            None
+        };
+        match anchor {
+            Some((s, e, suggestion)) => inline.push(InlineComment {
+                path: f.location.path.clone(),
+                line: e,
+                start_line: (s != e).then_some(s),
+                body: render_finding_comment(f, suggestion),
+                fingerprint: Some(f.fingerprint.clone()),
+            }),
+            None => summary_only.push(f),
+        }
+    }
+    (inline, summary_only)
+}
+
+/// Inputs for the summary comment.
+#[derive(Debug, Clone)]
+pub struct SummaryInput<'a> {
+    pub summary: &'a str,
+    pub merge_score: MergeScore,
+    pub findings: &'a [Finding],
+    /// Findings not anchorable in the diff (rendered in full in the summary).
+    pub summary_only: &'a [&'a Finding],
+    pub diagram: Option<&'a str>,
+    /// How many reviews of this PR MANTIS has completed (including this one).
+    pub review_count: u32,
+    pub reviewed_sha: &'a str,
+    pub providers: &'a [String],
+    pub details_url: Option<&'a str>,
+    pub bot_handle: &'a str,
+}
+
+pub fn render_summary(i: &SummaryInput<'_>) -> String {
+    let mut s = String::new();
+    s.push_str(SUMMARY_MARKER);
+    s.push_str("\n## MANTIS review\n\n");
+    let mock = i.providers.is_empty() || i.providers.iter().any(|p| p.starts_with("mock:"));
+    if mock {
+        s.push_str("> **Mock AI — not real model analysis.** Findings below come from deterministic static analyzers; \
+                    the summary is template-generated. Configure a model provider for full reviews.\n\n");
+    }
+    s.push_str("### Summary\n\n");
+    s.push_str(if i.summary.trim().is_empty() { "_No summary produced._" } else { i.summary.trim() });
+    s.push_str("\n\n");
+    s.push_str(&format!(
+        "### Merge confidence: **{}/5** — {}\n\n",
+        i.merge_score.0.clamp(1, 5),
+        merge_score_label(i.merge_score)
+    ));
+
+    let mut sorted: Vec<&Finding> = i.findings.iter().collect();
+    sorted.sort_by(|a, b| {
+        b.severity
+            .rank()
+            .cmp(&a.severity.rank())
+            .then(b.confidence.value().partial_cmp(&a.confidence.value()).unwrap_or(std::cmp::Ordering::Equal))
+    });
+    if sorted.is_empty() {
+        s.push_str("### Findings\n\nNo issues found.\n\n");
+    } else {
+        s.push_str(&format!("### Findings ({})\n\n", sorted.len()));
+        s.push_str("| Sev | Category | Location | Finding | Confidence |\n|---|---|---|---|---|\n");
+        for f in &sorted {
+            let inline = !i.summary_only.iter().any(|x| x.fingerprint == f.fingerprint);
+            s.push_str(&format!(
+                "| {} | {} | `{}` | {}{} | {}% |\n",
+                severity_badge(f.severity),
+                category_label(f.category),
+                cell(&loc(&f.location.path, f.location.lines.start, f.location.lines.end)),
+                cell(f.title.trim()),
+                if inline { "" } else { " _(outside diff)_" },
+                (f.confidence.value() * 100.0).round() as u32
+            ));
+        }
+        s.push('\n');
+    }
+    if !i.summary_only.is_empty() {
+        s.push_str(&format!(
+            "<details><summary>Findings outside the diff ({})</summary>\n\n",
+            i.summary_only.len()
+        ));
+        for f in i.summary_only {
+            s.push_str(&format!(
+                "#### `{}`\n\n",
+                loc(&f.location.path, f.location.lines.start, f.location.lines.end)
+            ));
+            s.push_str(&render_finding_comment(f, false));
+            s.push_str("\n\n");
+        }
+        s.push_str("</details>\n\n");
+    }
+    if let Some(d) = i.diagram.filter(|d| !d.trim().is_empty()) {
+        s.push_str("<details><summary>Change diagram</summary>\n\n");
+        s.push_str(&fence("mermaid", d.trim()));
+        s.push_str("\n\n</details>\n\n");
+    }
+    let short = &i.reviewed_sha[..i.reviewed_sha.len().min(7)];
+    s.push_str("---\n");
+    s.push_str(&format!(
+        "<sub>MANTIS · review #{} · last reviewed commit `{}` · providers: {}{} · comment `@{} review` to re-run</sub>\n",
+        i.review_count.max(1),
+        short,
+        if i.providers.is_empty() { "mock:deterministic".to_string() } else { i.providers.join(", ") },
+        i.details_url.map(|u| format!(" · [details]({u})")).unwrap_or_default(),
+        i.bot_handle.trim_start_matches('@'),
+    ));
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mantis_core::*;
+
+    pub(crate) fn sample(sev: Severity, line: u32, replacement: Option<&str>, provider: &str) -> Finding {
+        Finding {
+            id: FindingId(uuid::Uuid::nil()),
+            title: "Unchecked `unwrap()` on user lookup".into(),
+            body: "`find_user` returns `None` for unknown ids; this panics.".into(),
+            category: FindingCategory::NullReference,
+            severity: sev,
+            confidence: Confidence::new(0.874),
+            source: FindingSource::Static,
+            location: CodeLocation { path: "src/user.rs".into(), lines: LineRange::single(line) },
+            related: vec![CodeLocation { path: "src/db.rs".into(), lines: LineRange::new(10, 12) }],
+            evidence: vec![
+                Evidence::Code {
+                    location: CodeLocation { path: "src/user.rs".into(), lines: LineRange::single(line) },
+                    snippet: "let u = find_user(id).unwrap();".into(),
+                },
+                Evidence::Relationship { from: "handlers::get".into(), to: "find_user".into(), relation: "calls".into() },
+            ],
+            suggested_fix: replacement.map(|r| SuggestedFix {
+                description: "Propagate the missing user as an error.".into(),
+                replacement: Some(r.into()),
+                location: CodeLocation { path: "src/user.rs".into(), lines: LineRange::single(line) },
+            }),
+            agents: vec![AgentKind::Logic, AgentKind::Regression],
+            provider: Some(provider.into()),
+            rule_id: None,
+            fingerprint: "fp0123456789abcd".into(),
+            status: FindingStatus::Open,
+            validation: None,
+        }
+    }
+
+    pub(crate) fn changes() -> ChangeSet {
+        let lines = (1..=5)
+            .map(|n| DiffLine {
+                kind: if n == 3 { DiffLineKind::Added } else { DiffLineKind::Context },
+                old_line: if n == 3 { None } else { Some(n) },
+                new_line: Some(n),
+                content: format!("line {n}"),
+            })
+            .collect();
+        ChangeSet {
+            base_sha: "base".into(),
+            head_sha: "0123456789abcdef".into(),
+            files: vec![FileDiff {
+                path: "src/user.rs".into(),
+                old_path: None,
+                change: FileChangeKind::Modified,
+                is_binary: false,
+                additions: 1,
+                deletions: 0,
+                hunks: vec![Hunk { old_start: 1, old_lines: 4, new_start: 1, new_lines: 5, header: "@@".into(), lines }],
+            }],
+        }
+    }
+
+    #[test]
+    fn badges() {
+        assert_eq!(severity_badge(Severity::Critical), "P0");
+        assert_eq!(severity_badge(Severity::High), "P1");
+        assert_eq!(severity_badge(Severity::Medium), "P2");
+        assert_eq!(severity_badge(Severity::Low), "P3");
+        assert_eq!(severity_badge(Severity::Info), "Note");
+    }
+
+    #[test]
+    fn inline_comment_snapshot() {
+        let f = sample(Severity::High, 3, Some("let u = find_user(id).ok_or(Error::NotFound)?;"), "mock:deterministic");
+        let got = render_finding_comment(&f, true);
+        let expected = "<!-- mantis:finding:fp0123456789abcd -->
+**P1** · Null reference · confidence 87% · static analysis · mock analysis
+
+**Unchecked `unwrap()` on user lookup**
+
+`find_user` returns `None` for unknown ids; this panics.
+
+Related: `src/db.rs:10-12`
+
+<details><summary>Evidence</summary>
+
+- Code at `src/user.rs:3`: `let u = find_user(id).unwrap();`
+- Graph: `handlers::get` calls `find_user`
+
+</details>
+
+**Suggested fix:** Propagate the missing user as an error.
+
+```suggestion
+let u = find_user(id).ok_or(Error::NotFound)?;
+```
+
+<sub>MANTIS · agents: logic, regression · react :+1: / :-1: to tune future reviews</sub>";
+        assert_eq!(got, expected, "\n--- got ---\n{got}\n");
+    }
+
+    #[test]
+    fn llm_source_label_real_provider() {
+        let mut f = sample(Severity::Low, 3, None, "anthropic:claude-x");
+        f.source = FindingSource::Llm;
+        assert_eq!(source_label(&f), "model analysis (anthropic:claude-x)");
+        f.provider = Some("mock:deterministic".into());
+        assert_eq!(source_label(&f), "model analysis · mock analysis");
+    }
+
+    #[test]
+    fn partition_respects_diff() {
+        let inside = sample(Severity::High, 3, Some("x"), "mock:deterministic");
+        let mut outside = sample(Severity::Medium, 40, None, "mock:deterministic");
+        outside.fingerprint = "outside".into();
+        let mut other_file = sample(Severity::Low, 1, None, "mock:deterministic");
+        other_file.location.path = "src/other.rs".into();
+        other_file.fingerprint = "other".into();
+        let mut multi = sample(Severity::Low, 2, None, "mock:deterministic");
+        multi.location.lines = LineRange::new(2, 4);
+        multi.fingerprint = "multi".into();
+        let all = vec![inside, outside, other_file, multi];
+        let (inline, summary) = partition_findings(&all, &changes());
+        assert_eq!(inline.len(), 2);
+        assert_eq!((inline[0].line, inline[0].start_line), (3, None));
+        assert!(inline[0].body.contains("```suggestion"));
+        assert_eq!((inline[1].line, inline[1].start_line), (4, Some(2)));
+        assert_eq!(summary.iter().map(|f| f.fingerprint.as_str()).collect::<Vec<_>>(), vec!["outside", "other"]);
+    }
+
+    #[test]
+    fn summary_snapshot() {
+        let f1 = sample(Severity::Critical, 3, None, "mock:deterministic");
+        let mut f2 = sample(Severity::Low, 40, None, "mock:deterministic");
+        f2.fingerprint = "fp2".into();
+        f2.title = "Pipe | in title".into();
+        let findings = vec![f2.clone(), f1];
+        let only = vec![&findings[0]];
+        let providers = vec!["mock:deterministic".to_string()];
+        let s = render_summary(&SummaryInput {
+            summary: "Adds user lookup.",
+            merge_score: MergeScore(2),
+            findings: &findings,
+            summary_only: &only,
+            diagram: Some("sequenceDiagram\n  A->>B: call"),
+            review_count: 3,
+            reviewed_sha: "0123456789abcdef",
+            providers: &providers,
+            details_url: Some("http://localhost:5173/reviews/1"),
+            bot_handle: "mantis",
+        });
+        assert!(s.starts_with(SUMMARY_MARKER));
+        assert!(s.contains("**Mock AI — not real model analysis.**"));
+        assert!(s.contains("### Merge confidence: **2/5** — significant bugs"));
+        assert!(s.contains("| Sev | Category | Location | Finding | Confidence |"));
+        // critical sorted first; pipes escaped; outside-diff marked
+        let p0 = s.find("| P0 |").unwrap();
+        let p3 = s.find("| P3 |").unwrap();
+        assert!(p0 < p3);
+        assert!(s.contains("Pipe \\| in title _(outside diff)_"));
+        assert!(s.contains("<details><summary>Findings outside the diff (1)</summary>"));
+        assert!(s.contains("```mermaid\nsequenceDiagram\n  A->>B: call\n```"));
+        assert!(s.contains("review #3 · last reviewed commit `0123456` · providers: mock:deterministic · [details](http://localhost:5173/reviews/1) · comment `@mantis review` to re-run"));
+    }
+
+    #[test]
+    fn fence_escapes_backticks() {
+        assert_eq!(fence("", "a ``` b"), "````\na ``` b\n````");
+        assert_eq!(fence("rust", "x\n"), "```rust\nx\n```");
+    }
+}

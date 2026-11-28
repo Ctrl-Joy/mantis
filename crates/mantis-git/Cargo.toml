@@ -1,0 +1,13 @@
+[package]
+name = "mantis-git"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+mantis-core.workspace = true
+git2 = { version = "0.20", default-features = false, features = ["vendored-libgit2"] }
+tokio = { workspace = true }
+base64 = "0.22"
+
+[dev-dependencies]
+tempfile = "3"
