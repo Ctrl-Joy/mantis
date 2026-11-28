@@ -29,8 +29,8 @@ timeout_secs = 90
 api_key_env = "GEMINI_API_KEY"
 base_url = "https://generativelanguage.googleapis.com"
 default_model = "gemini-3.8-flash"
-max_concurrency = 4
-rpm = 60
+max_concurrency = 2      # free tier: keep low; raise on a paid tier
+rpm = 8                  # free-tier quotas are low (see your AI Studio rate limits); raise on a paid tier
 timeout_secs = 90 
 
 # ---- roles -----------------------------------------------------------------
