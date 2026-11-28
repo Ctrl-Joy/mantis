@@ -125,9 +125,20 @@ pub struct ReviewWorkspace {
     pub executor: Option<Arc<dyn TestExecutor>>,
     pub sandbox_workdir: Option<PathBuf>,
     pub config: OrchestratorConfig,
+    /// Static candidates per task, stashed before model steps so they can be
+    /// recovered if the task times out or fails.
+    pub provisional: Mutex<std::collections::HashMap<mantis_core::TaskId, Vec<mantis_core::Finding>>>,
 }
 
 impl ReviewWorkspace {
+    pub fn stash_provisional(&self, task: mantis_core::TaskId, findings: &[mantis_core::Finding]) {
+        if let Ok(mut g) = self.provisional.lock() {
+            g.entry(task).or_default().extend(findings.iter().cloned());
+        }
+    }
+    pub fn take_provisional(&self, task: mantis_core::TaskId) -> Vec<mantis_core::Finding> {
+        self.provisional.lock().ok().and_then(|mut g| g.remove(&task)).unwrap_or_default()
+    }
     /// Role client bound to this review's budget and call log.
     pub fn client(&self, role: &str) -> RoleClient {
         self.router.client(role).with_budget(self.budget.clone()).with_log(self.call_log.clone())

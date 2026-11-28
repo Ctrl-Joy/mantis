@@ -77,6 +77,23 @@ async fn run_task(ws: Arc<ReviewWorkspace>, agent: Arc<dyn Agent>, mut task: Age
             Attempt::Err(e) => break (TaskStatus::Failed, AgentOutput::default(), Some(e.to_string())),
         }
     };
+    // A slow or failing model must never erase deterministic findings: recover the
+    // static candidates the agent stashed before its model step, labelled as unjudged.
+    let mut output = output;
+    if matches!(status, TaskStatus::TimedOut | TaskStatus::Failed) {
+        let recovered = ws.take_provisional(task.id);
+        if !recovered.is_empty() {
+            let why = error.clone().unwrap_or_default();
+            emitter.note(format!("recovered {} static finding(s) after the task ended early ({why})", recovered.len())).await;
+            output.findings = recovered
+                .into_iter()
+                .map(|mut f| {
+                    f.body.push_str(&format!("\n\n_Not model-reviewed: this agent's model step did not complete ({why}); reported from deterministic analysis._"));
+                    f
+                })
+                .collect();
+        }
+    }
     if status == TaskStatus::Succeeded {
         for n in &output.notes {
             ws.blackboard.post(task.agent, task.id, n.clone());
@@ -123,7 +140,12 @@ pub async fn execute(ws: Arc<ReviewWorkspace>, agents: &[Arc<dyn Agent>], tasks:
             let mut changed = false;
             let mut keep = vec![];
             for t in pending.drain(..) {
-                let failed_dep = t.depends_on.iter().find(|d| status.get(d).is_some_and(|s| s.is_terminal() && *s != TaskStatus::Succeeded));
+                // Run with partial input when at least one dependency succeeded (e.g. runtime
+                // verification still checks Logic's findings when Security timed out); skip
+                // only when every dependency has finished without succeeding.
+                let all_deps_done = !t.depends_on.is_empty() && t.depends_on.iter().all(|d| status.get(d).is_some_and(|s| s.is_terminal()));
+                let any_ok = t.depends_on.iter().any(|d| status.get(d) == Some(&TaskStatus::Succeeded));
+                let failed_dep = if all_deps_done && !any_ok { t.depends_on.first() } else { None };
                 if let Some(d) = failed_dep {
                     let r = terminal(&t, TaskStatus::Skipped, Some(format!("dependency {d} did not succeed ({:?})", status[d])));
                     ws.sink.task_finished(&r).await;
@@ -142,7 +164,7 @@ pub async fn execute(ws: Arc<ReviewWorkspace>, agents: &[Arc<dyn Agent>], tasks:
         // Spawn ready tasks.
         let mut keep = vec![];
         for t in pending.drain(..) {
-            let ready = t.depends_on.iter().all(|d| status.get(d) == Some(&TaskStatus::Succeeded));
+            let ready = t.depends_on.iter().all(|d| status.get(d).is_some_and(|s| s.is_terminal())) && (t.depends_on.is_empty() || t.depends_on.iter().any(|d| status.get(d) == Some(&TaskStatus::Succeeded)));
             if !ready {
                 keep.push(t);
                 continue;

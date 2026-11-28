@@ -154,6 +154,7 @@ pub async fn judge(input: &AgentInput, role: &str, responsibility: &str, candida
         return Ok(candidates);
     }
     let ws = &input.ws;
+    ws.stash_provisional(input.task.id, &candidates);
     let cands_json: Vec<Value> = candidates
         .iter()
         .enumerate()
