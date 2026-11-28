@@ -45,3 +45,16 @@ Agent tasks (9, all succeeded): logic, security, performance, architecture, qual
 - Large repositories / performance at scale.
 
 Screenshots of the live UI from this run: `docs/e2e/`.
+
+## Self-review: MANTIS reviewing its own codebase (no planted defects)
+
+Index: 229 files, 38,277 lines (Rust, TS/TSX, JS), 2,597 symbols, 6,724 edges, 2,792 resolved calls, in **6 s**.
+Review of commit range `5a11650..6f576db` (27 files changed; the code compiles and all tests pass, so any High finding is a false positive):
+
+| | Before fix | After fix (`d963d88`) |
+|---|---|---|
+| High findings | 4 (all false: method calls `db.get_review(..)` mis-resolved to free handler `get_review`; unchanged arity flagged) | **0** |
+| Missing-test findings | 20 (one per function, ignored inline `#[cfg(test)]`) | 6 (grouped per file) |
+| Total reported | 25 | 8 (all Low) |
+
+The demo-repo review was re-run after the fix: still 5/5 seeded defects, regression still runtime-reproduced.
