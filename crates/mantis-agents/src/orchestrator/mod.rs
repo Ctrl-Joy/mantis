@@ -158,6 +158,16 @@ impl Orchestrator {
         s.agent_tasks = results.len() as u32;
         s.tasks_failed = results.iter().filter(|r| matches!(r.status, mantis_core::TaskStatus::Failed | mantis_core::TaskStatus::TimedOut)).count() as u32;
         s.llm_requests = calls.len() as u32;
+        s.llm_failed = calls.iter().filter(|c| !c.ok).count() as u32;
+        if s.llm_failed > 0 {
+            // Never let a review that silently lost its model analysis look like a full review.
+            let notice = format!(
+                "> **Model analysis degraded:** {} of {} model call(s) failed after retries and fallbacks. \
+                 The affected steps used MANTIS's deterministic analysis only; check provider configuration and connectivity.\n\n",
+                s.llm_failed, s.llm_requests
+            );
+            outcome.summary = format!("{notice}{}", outcome.summary);
+        }
         s.input_tokens = calls.iter().map(|c| c.input_tokens).sum();
         s.output_tokens = calls.iter().map(|c| c.output_tokens).sum();
         s.files_reviewed = ws.analysis.files.len() as u32;

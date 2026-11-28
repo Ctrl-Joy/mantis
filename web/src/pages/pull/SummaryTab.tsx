@@ -83,6 +83,7 @@ export function SummaryTab({ review, loading, findings, onOpenFinding, onRun, ru
               ["Rejected by validation", formatNumber(s.rejected_by_validation)],
               ["Runtime-reproduced", formatNumber(s.runtime_reproduced)],
               ["LLM requests", formatNumber(s.llm_requests)],
+              ...(s.llm_failed ? [["LLM calls failed", formatNumber(s.llm_failed)] as [string, string]] : []),
               ["Tokens in / out", `${formatCompact(s.input_tokens)} / ${formatCompact(s.output_tokens)}`],
               ["Duration", formatDuration(s.duration_ms)],
             ] as Array<[string, React.ReactNode]>).map(([k, v]) => (

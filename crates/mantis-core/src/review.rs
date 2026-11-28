@@ -214,6 +214,9 @@ pub struct ReviewStats {
     pub rejected_by_validation: u32,
     pub runtime_reproduced: u32,
     pub llm_requests: u32,
+    /// Model calls that failed after retries/fallbacks (affected steps used static analysis only).
+    #[serde(default)]
+    pub llm_failed: u32,
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub duration_ms: u64,
