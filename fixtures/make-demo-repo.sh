@@ -16,7 +16,7 @@ cat > package.json <<'EOF'
   "version": "1.0.0",
   "private": true,
   "type": "commonjs",
-  "scripts": { "test": "node --test test/" },
+  "scripts": { "test": "node --test" },
   "dependencies": { "express": "4.18.2", "pg": "8.11.3" }
 }
 EOF

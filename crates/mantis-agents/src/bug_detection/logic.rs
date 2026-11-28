@@ -92,6 +92,60 @@ pub fn constant_condition(v: &FileView) -> Vec<Candidate> {
     out
 }
 
+/// `x > 100 && x < 0` (unsatisfiable) and `x > 0 || x < 100` (tautology):
+/// two numeric bounds on the same operand joined by a connective that makes
+/// the whole condition constant. Typical cause: `||` and `&&` swapped.
+pub fn contradictory_range(v: &FileView) -> Vec<Candidate> {
+    static CMP_PAIR: Lazy<Regex> = Lazy::new(|| {
+        let side = r"([A-Za-z_$][\w$.]*)\s*(<=|>=|<|>)\s*(-?\d+(?:\.\d+)?)";
+        Regex::new(&format!(r"{side}\s*(&&|\|\||\band\b|\bor\b)\s*{side}")).unwrap()
+    });
+    // (is_lower_bound, value, inclusive) for `var op value`
+    fn bound(op: &str, val: f64) -> (bool, f64, bool) {
+        match op {
+            ">" => (true, val, false),
+            ">=" => (true, val, true),
+            "<" => (false, val, false),
+            _ => (false, val, true), // "<="
+        }
+    }
+    let mut out = vec![];
+    for (n, line) in v.added_code() {
+        let m = mask_strings(line);
+        for c in CMP_PAIR.captures_iter(&m) {
+            if c[1] != c[5] {
+                continue;
+            }
+            let (Ok(a), Ok(b)) = (c[3].parse::<f64>(), c[7].parse::<f64>()) else { continue };
+            let (lo_a, va, ia) = bound(&c[2], a);
+            let (lo_b, vb, ib) = bound(&c[6], b);
+            if lo_a == lo_b {
+                continue; // two lower (or two upper) bounds: not a range
+            }
+            let (lo, lo_inc, hi, hi_inc) = if lo_a { (va, ia, vb, ib) } else { (vb, ib, va, ia) };
+            let and = matches!(&c[4], "&&" | "and");
+            let var = &c[1];
+            // AND: empty when lo > hi, or lo == hi unless both inclusive.
+            let empty = lo > hi || (lo == hi && !(lo_inc && hi_inc));
+            // OR: covers everything when the two half-lines overlap/touch.
+            let total = hi > lo || (hi == lo && (lo_inc || hi_inc));
+            let (always, why) = if and && empty {
+                ("false", format!("no value of `{var}` can be both above {lo} and below {hi}"))
+            } else if !and && total {
+                ("true", format!("every value of `{var}` is either above {lo} or below {hi}"))
+            } else {
+                continue;
+            };
+            out.push(v.candidate("contradictory_range", "logic/contradictory-range", C::LogicError, S::High, 0.9, one(n),
+                format!("Condition on `{var}` is always {always}"),
+                format!("`{}` is always {always}: {why}. The `{}` was probably meant to be `{}`, so the guarded branch {}.",
+                    c[0].trim(), &c[4], if and { "||" } else { "&&" },
+                    if always == "false" { "never runs and the check it performs is silently disabled" } else { "always runs" })));
+        }
+    }
+    out
+}
+
 /// Python `== None` and `is` with literals; NaN comparisons everywhere.
 pub fn none_and_identity(v: &FileView) -> Vec<Candidate> {
     let mut out = vec![];
@@ -374,6 +428,7 @@ pub fn analyzers() -> Vec<(&'static str, super::Analyzer)> {
     vec![
         ("self_comparison", self_comparison as super::Analyzer),
         ("constant_condition", constant_condition),
+        ("contradictory_range", contradictory_range),
         ("none_and_identity", none_and_identity),
         ("assignment_in_condition", assignment_in_condition),
         ("unchecked_results", unchecked_results),
@@ -382,4 +437,33 @@ pub fn analyzers() -> Vec<(&'static str, super::Analyzer)> {
         ("off_by_one", off_by_one),
         ("deref_in_null_guard", deref_in_null_guard),
     ]
+}
+
+#[cfg(test)]
+mod range_tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    fn run(src: &str) -> Vec<Candidate> {
+        let added: BTreeSet<u32> = (1..=src.lines().count() as u32).collect();
+        let v = FileView { path: "a.js", lang: Language::JavaScript, lines: src.lines().collect(), added: &added, symbols: &[], is_test: false };
+        contradictory_range(&v)
+    }
+
+    #[test]
+    fn flags_unsatisfiable_and_and_tautological_or() {
+        assert_eq!(run("if (percent > 100 && percent < 0) {").len(), 1);
+        assert_eq!(run("if (x < 0 and x > 10):").len(), 1);
+        assert_eq!(run("while (n >= 5 && n < 5) {").len(), 1);
+        assert_eq!(run("if (age > 0 || age < 120) {").len(), 1);
+    }
+
+    #[test]
+    fn ignores_valid_ranges() {
+        assert!(run("if (percent > 100 || percent < 0) {").is_empty());
+        assert!(run("if (x >= 0 && x <= 10) {").is_empty());
+        assert!(run("if (n >= 5 && n <= 5) {").is_empty());
+        assert!(run("if (a > 1 && b < 0) {").is_empty());
+        assert!(run("if (a > 1 && a > 0) {").is_empty());
+    }
 }

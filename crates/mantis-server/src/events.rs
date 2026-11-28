@@ -119,7 +119,14 @@ impl EventBus {
         let ev_json = serde_json::to_value(ev).unwrap_or(Value::Null);
         self.publish_raw(channel, &ev_json).await;
         if let Some(org) = org {
-            self.publish_raw(&org_channel(org), &json!({"kind": kind, "id": id, "event": ev_json})).await;
+            // Global stream: ProgressEvent fields + kind + the resource id.
+            let mut g = ev_json.clone();
+            if let Value::Object(m) = &mut g {
+                m.insert("kind".into(), json!(kind));
+                let key = if kind == "review" { "review_id" } else { "repo_id" };
+                m.insert(key.into(), json!(id));
+            }
+            self.publish_raw(&org_channel(org), &g).await;
         }
     }
 

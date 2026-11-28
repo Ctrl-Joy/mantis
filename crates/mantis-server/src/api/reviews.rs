@@ -1,4 +1,4 @@
-use super::{pr_for, repo_for, review_for};
+use super::{dto::{self, to_value, with}, pr_for, repo_for, review_for};
 use crate::{
     auth::{Auth, Role},
     error::{ApiError, ApiResult, JsonBody, Q},
@@ -40,14 +40,29 @@ pub async fn list_pulls(State(state): State<AppState>, auth: Auth, Q(q): Q<Pulls
             offset: q.offset.unwrap_or(0),
         })
         .await?;
-    Ok(Json(json!({"pulls": rows})))
+    let repos: std::collections::HashMap<Uuid, mantis_db::RepoRow> =
+        state.db.list_repos(auth.org_id()).await?.into_iter().map(|r| (r.id, r)).collect();
+    let mut latest = Vec::new();
+    for r in &rows {
+        if let Some(id) = r.latest_review_id {
+            latest.push(state.db.get_review(id).await?);
+        }
+    }
+    let briefs = dto::review_briefs(&state, &latest).await?;
+    let out: Vec<Value> = rows
+        .into_iter()
+        .map(|r| {
+            let brief = r.latest_review_id.and_then(|id| briefs.get(&id).cloned());
+            let repo = repos.get(&r.pr.repo_id).map(dto::repo_ref);
+            with(to_value(&r.pr), json!({"repo": repo, "latest_review": brief, "open_findings": r.open_findings, "review_count": r.review_count}))
+        })
+        .collect();
+    Ok(Json(Value::Array(out)))
 }
 
 pub async fn get_pull(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
     let (pr, repo) = pr_for(&state, &auth, id).await?;
-    let reviews = state.db.list_reviews_for_pr(id).await?;
-    let latest = reviews.first().cloned();
-    Ok(Json(json!({"pull_request": pr, "repo": repo, "latest_review": latest, "review_count": reviews.len()})))
+    Ok(Json(dto::pull_request(&state, &pr, &repo).await?))
 }
 
 pub async fn pull_diff(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
@@ -57,12 +72,12 @@ pub async fn pull_diff(State(state): State<AppState>, auth: Auth, Path(id): Path
     let cs = tokio::task::spawn_blocking(move || pipeline::review::change_set(&git, &b, &h, &[]))
         .await
         .map_err(|e| ApiError::internal(e.to_string()))??;
-    Ok(Json(json!({"diff": cs})))
+    Ok(Json(to_value(&cs)))
 }
 
 pub async fn list_pull_reviews(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
     pr_for(&state, &auth, id).await?;
-    Ok(Json(json!({"reviews": state.db.list_reviews_for_pr(id).await?})))
+    Ok(Json(to_value(&state.db.list_reviews_for_pr(id).await?)))
 }
 
 pub async fn create_review(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>) -> ApiResult<(StatusCode, Json<Value>)> {
@@ -96,22 +111,22 @@ pub async fn create_review(State(state): State<AppState>, auth: Auth, Path(id): 
         pr
     };
     let (review, job, inserted) = jobs::enqueue_review(&state, Some(auth.org_id()), &pr, "manual").await?;
-    Ok((StatusCode::ACCEPTED, Json(json!({"review": review, "job": job.id, "already_queued": !inserted}))))
+    Ok((StatusCode::ACCEPTED, Json(with(to_value(&review), json!({"job": job.id, "already_queued": !inserted})))))
 }
 
 pub async fn get_review(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
     let (review, repo) = review_for(&state, &auth, id).await?;
     let pr = state.db.get_pull_request(review.pr_id).await?;
-    let all = state.db.review_findings(id).await?;
-    let (rejected, findings): (Vec<_>, Vec<_>) = all.into_iter().partition(|f| f.status == "rejected");
+    let all = dto::finding_records(&state, state.db.review_findings(id).await?, Some(auth.user.id)).await?;
+    let rejected: Vec<&Value> = all.iter().filter(|f| f["status"] == "rejected").collect();
     let tasks = state.db.list_agent_tasks(id).await?;
     let test_runs = state.db.list_test_runs(id).await?;
     let is_mock = review.is_mock();
-    Ok(Json(json!({
-        "review": review, "pull_request": pr, "repo": repo, "findings": findings, "rejected": rejected,
+    Ok(Json(with(to_value(&review), json!({
+        "pull_request": pr, "repo": dto::repo_ref(&repo), "findings": all, "rejected": rejected,
         "tasks": tasks, "test_runs": test_runs, "is_mock": is_mock,
         "mock_label": if is_mock { Some("Mock AI — not real model analysis") } else { None },
-    })))
+    }))))
 }
 
 pub async fn cancel_review(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
@@ -137,18 +152,18 @@ pub async fn post_review(State(state): State<AppState>, auth: Auth, Path(id): Pa
 
 pub async fn task_events(State(state): State<AppState>, auth: Auth, Path((id, task_id)): Path<(Uuid, Uuid)>) -> ApiResult<Json<Value>> {
     review_for(&state, &auth, id).await?;
-    Ok(Json(json!({"events": state.db.list_agent_events(id, task_id).await?})))
+    Ok(Json(to_value(&state.db.list_agent_events(id, task_id).await?)))
 }
 
 pub async fn test_runs(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
     review_for(&state, &auth, id).await?;
-    Ok(Json(json!({"test_runs": state.db.list_test_runs(id).await?})))
+    Ok(Json(to_value(&state.db.list_test_runs(id).await?)))
 }
 
 pub async fn get_test_run(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
     let tr = state.db.get_test_run(id).await?;
     repo_for(&state, &auth, tr.repo_id).await.map_err(|_| ApiError::not_found(format!("test run {id}")))?;
-    Ok(Json(json!({"test_run": tr})))
+    Ok(Json(to_value(&tr)))
 }
 
 #[derive(Deserialize)]
@@ -184,7 +199,21 @@ pub async fn list_findings(State(state): State<AppState>, auth: Auth, Q(q): Q<Fi
             offset: q.offset.unwrap_or(0),
         })
         .await?;
-    Ok(Json(json!({"findings": rows})))
+    let ids: Vec<Uuid> = rows.iter().map(|r| r.finding.id).collect();
+    let mine: std::collections::HashMap<Uuid, Option<String>> =
+        state.db.vote_counts(&ids, Some(auth.user.id)).await?.into_iter().map(|v| (v.finding_id, v.mine)).collect();
+    let out: Vec<Value> = rows
+        .into_iter()
+        .map(|r| {
+            let votes = mantis_db::findings::VoteCounts { finding_id: r.finding.id, upvotes: r.upvotes, downvotes: r.downvotes, mine: mine.get(&r.finding.id).cloned().flatten() };
+            let extra = json!({
+                "pr": {"id": r.finding.pr_id, "number": r.pr_number, "title": r.pr_title},
+                "repo": {"id": r.finding.repo_id, "provider": r.repo_provider, "owner": r.repo_owner, "name": r.repo_name},
+            });
+            with(dto::finding_record(r.finding, Some(&votes)), extra)
+        })
+        .collect();
+    Ok(Json(Value::Array(out)))
 }
 
 async fn finding_in_org(state: &AppState, auth: &Auth, id: Uuid) -> ApiResult<mantis_db::FindingRow> {
@@ -201,7 +230,8 @@ pub struct FindingPatch {
 pub async fn patch_finding(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>, JsonBody(b): JsonBody<FindingPatch>) -> ApiResult<Json<Value>> {
     auth.require(Role::Member)?;
     finding_in_org(&state, &auth, id).await?;
-    Ok(Json(json!({"finding": state.db.update_finding_status(id, b.status).await?})))
+    let row = state.db.update_finding_status(id, b.status).await?;
+    Ok(Json(dto::finding_records(&state, vec![row], Some(auth.user.id)).await?.remove(0)))
 }
 
 #[derive(Deserialize)]
@@ -214,7 +244,8 @@ pub async fn finding_feedback(State(state): State<AppState>, auth: Auth, Path(id
     auth.require(Role::Member)?;
     finding_in_org(&state, &auth, id).await?;
     let fb = state.db.add_feedback(id, Some(auth.user.id), None, &b.kind, b.comment.as_deref()).await?;
-    Ok((StatusCode::CREATED, Json(json!({"feedback": fb, "finding": state.db.get_finding(id).await?}))))
+    let rec = dto::finding_records(&state, vec![state.db.get_finding(id).await?], Some(auth.user.id)).await?.remove(0);
+    Ok((StatusCode::CREATED, Json(with(rec, json!({"feedback_record": fb})))))
 }
 
 #[derive(Deserialize)]
@@ -226,7 +257,7 @@ pub async fn list_rules(State(state): State<AppState>, auth: Auth, Q(q): Q<Rules
     if let Some(r) = q.repo {
         repo_for(&state, &auth, r).await?;
     }
-    Ok(Json(json!({"rules": state.db.list_rules(auth.org_id(), q.repo).await?})))
+    Ok(Json(to_value(&state.db.list_rules(auth.org_id(), q.repo).await?)))
 }
 
 #[derive(Deserialize)]
@@ -257,7 +288,7 @@ pub async fn create_rule(State(state): State<AppState>, auth: Auth, JsonBody(b):
             created_by: Some(auth.user.id),
         })
         .await?;
-    Ok((StatusCode::CREATED, Json(json!({"rule": rule}))))
+    Ok((StatusCode::CREATED, Json(to_value(&rule))))
 }
 
 async fn rule_in_org(state: &AppState, auth: &Auth, id: Uuid) -> ApiResult<()> {
@@ -279,7 +310,7 @@ pub async fn patch_rule(State(state): State<AppState>, auth: Auth, Path(id): Pat
     auth.require(Role::Member)?;
     rule_in_org(&state, &auth, id).await?;
     let rule = state.db.update_rule(id, &RulePatch { text: b.text, scope: b.scope, severity: b.severity, enabled: b.enabled }).await?;
-    Ok(Json(json!({"rule": rule})))
+    Ok(Json(to_value(&rule)))
 }
 
 pub async fn delete_rule(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
@@ -303,20 +334,89 @@ async fn scope(state: &AppState, auth: &Auth, q: &AnalyticsQuery) -> ApiResult<S
     Ok(Scope { org_id: auth.org_id(), repo_id: q.repo, days: q.days.unwrap_or(30).clamp(1, 365) })
 }
 
+fn bucket_map(b: Vec<mantis_db::analytics::Bucket>) -> serde_json::Map<String, Value> {
+    b.into_iter().map(|b| (b.key, json!(b.count))).collect()
+}
+
 pub async fn analytics_overview(State(state): State<AppState>, auth: Auth, Q(q): Q<AnalyticsQuery>) -> ApiResult<Json<Value>> {
     let s = scope(&state, &auth, &q).await?;
+    let o = state.db.analytics_overview(s).await?;
+    let top: Vec<Value> = state
+        .db
+        .repo_breakdown(s)
+        .await?
+        .into_iter()
+        .map(|r| {
+            let rate = if r.findings > 0 { Some(r.addressed as f64 / r.findings as f64) } else { None };
+            json!({"repo_id": r.repo_id, "full_name": r.repo_full_name, "reviews": r.reviews, "findings": r.findings,
+                   "critical_high": r.critical_high, "addressed_rate": rate})
+        })
+        .collect();
     Ok(Json(json!({
-        "overview": state.db.analytics_overview(s).await?,
-        "by_category": state.db.findings_breakdown(s, "category").await?,
-        "by_source": state.db.findings_breakdown(s, "source").await?,
-        "by_status": state.db.findings_breakdown(s, "status").await?,
-        "by_repo": state.db.repo_breakdown(s).await?,
+        "days": o.days,
+        "reviews": o.reviews,
+        "reviews_failed": o.reviews_failed,
+        "mock_reviews": o.mock_reviews,
+        "prs_reviewed": o.prs_reviewed,
+        "findings_total": o.findings_total,
+        "findings_by_severity": bucket_map(o.findings_by_severity),
+        "findings_by_category": bucket_map(state.db.findings_breakdown(s, "category").await?),
+        "findings_by_source": bucket_map(state.db.findings_breakdown(s, "source").await?),
+        "addressed_rate": o.addressed_rate,
+        "upvote_ratio": o.upvote_ratio,
+        "avg_time_to_merge_hours": o.avg_time_to_merge_hours,
+        "runtime_reproduced": o.runtime_reproduced,
+        "upvotes": o.upvotes,
+        "downvotes": o.downvotes,
+        "top_repos": top,
         "ratings": state.db.comment_ratings(s).await?,
     })))
 }
 
+/// `metric`: reviews | findings (keyed by severity) | addressed_rate | feedback (upvotes/downvotes),
+/// plus prs_merged / critical_high. Zero-filled per day.
 pub async fn analytics_timeseries(State(state): State<AppState>, auth: Auth, Q(q): Q<AnalyticsQuery>) -> ApiResult<Json<Value>> {
     let s = scope(&state, &auth, &q).await?;
     let metric = q.metric.clone().unwrap_or_else(|| "reviews".into());
-    Ok(Json(json!({"metric": metric, "points": state.db.analytics_timeseries(s, &metric).await?})))
+    let today = chrono::Utc::now().date_naive();
+    let days: Vec<chrono::NaiveDate> = (0..s.days).rev().map(|i| today - chrono::Duration::days(i as i64)).collect();
+    let (series, mut points): (Vec<String>, Vec<serde_json::Map<String, Value>>) = match metric.as_str() {
+        "findings" | "feedback" | "addressed_rate" => {
+            let series: Vec<String> = match metric.as_str() {
+                "findings" => ["critical", "high", "medium", "low", "info"].map(String::from).to_vec(),
+                "feedback" => vec!["upvotes".into(), "downvotes".into()],
+                _ => vec!["value".into()],
+            };
+            let rows = state.db.analytics_daily_keyed(s, &metric).await?;
+            let zero = if metric == "addressed_rate" { Value::Null } else { json!(0) };
+            let pts = days
+                .iter()
+                .map(|d| {
+                    let mut m = serde_json::Map::new();
+                    for k in &series {
+                        let v = rows.iter().find(|r| r.day == *d && &r.key == k).map(|r| json!(r.value)).unwrap_or(zero.clone());
+                        m.insert(k.clone(), v);
+                    }
+                    m
+                })
+                .collect();
+            (series, pts)
+        }
+        _ => {
+            let rows = state.db.analytics_timeseries(s, &metric).await?;
+            let pts = days
+                .iter()
+                .map(|d| {
+                    let mut m = serde_json::Map::new();
+                    m.insert("value".into(), json!(rows.iter().find(|r| r.day == *d).map(|r| r.value).unwrap_or(0.0)));
+                    m
+                })
+                .collect();
+            (vec!["value".into()], pts)
+        }
+    };
+    for (p, d) in points.iter_mut().zip(&days) {
+        p.insert("date".into(), json!(d.to_string()));
+    }
+    Ok(Json(json!({"metric": metric, "series": series, "points": points})))
 }

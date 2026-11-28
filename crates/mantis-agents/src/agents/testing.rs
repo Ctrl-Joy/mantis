@@ -148,7 +148,10 @@ async fn verify(input: &AgentInput) -> Result<AgentOutput> {
     let image = tc::image_for(knowledge, lang);
     let mut notes = vec![];
 
-    // 1. Existing suite at head (baseline; a failure is not attributed to any finding).
+    // 1. Existing suite at head. A failure is attributed to a finding only when a
+    //    stack frame of the failing output lies inside the symbol the finding points at.
+    let mut findings = vec![];
+    let mut reproduced = std::collections::BTreeSet::new();
     let suite = executor.run(tc::spec(TestRunKind::ExistingSuite, &workdir, &image, &command, vec![], None)).await;
     match suite {
         Ok(exec) if exec.outcome == TestOutcome::Blocked => {
@@ -159,13 +162,34 @@ async fn verify(input: &AgentInput) -> Result<AgentOutput> {
             let t = format!("existing suite `{command}`: {:?} (exit {:?}, {} ms)", exec.outcome, exec.exit_code, exec.duration_ms);
             input.emitter.note(t.clone()).await;
             notes.push(AgentNote { location: None, text: t, evidence: vec![tc::execution_evidence(&exec)] });
+            if exec.outcome == TestOutcome::Failed {
+                let frames = tc::stack_frames(&format!("{}\n{}", exec.stdout, exec.stderr));
+                for t in &targets {
+                    let Some((sym, frame)) = tc::frame_in_finding(ws.ctx.as_ref(), t, &frames).await else { continue };
+                    let ev = tc::execution_evidence(&exec);
+                    let mut f = t.clone();
+                    f.id = mantis_core::FindingId::new();
+                    f.source = FindingSource::RuntimeReproduced;
+                    f.agents = vec![AgentKind::Testing];
+                    f.confidence = mantis_core::Confidence::new(t.confidence.value().max(0.9));
+                    f.evidence.push(ev.clone());
+                    f.body = format!(
+                        "{}\n\nRuntime evidence: the existing test suite (`{command}`) fails at the PR head with a stack frame inside `{sym}` ({}:{}).",
+                        t.body, frame.0, frame.1
+                    );
+                    let msg = format!("existing-suite failure traced into `{sym}` ({}:{}) for `{}`", frame.0, frame.1, t.title);
+                    input.emitter.note(msg.clone()).await;
+                    ws.add_verification(Verification { fingerprint: t.fingerprint.clone(), outcome: TestOutcome::Failed, evidence: Some(ev), detail: msg });
+                    reproduced.insert(t.fingerprint.clone());
+                    findings.push(f);
+                }
+            }
         }
         Err(e) => return blocked(input, &targets, &format!("executor error: {e}")).await,
     }
 
-    // 2. Reproduction per target.
-    let mut findings = vec![];
-    for t in &targets {
+    // 2. Reproduction per remaining target.
+    for t in targets.iter().filter(|t| !reproduced.contains(&t.fingerprint)) {
         let code = ws.ctx.read_lines(&t.location.path, LineRange::new(t.location.lines.start.saturating_sub(20).max(1), t.location.lines.end + 20)).await?.unwrap_or_default();
         let system = "You are the testing agent of MANTIS. Write ONE minimal test that FAILS if the reported defect is real and PASSES once it is fixed. \
             Use the repository's existing test framework; put the file at a new path. Give the exact shell command that runs only this test (or null to use the default suite command). \

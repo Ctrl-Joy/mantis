@@ -234,6 +234,7 @@ async fn index_inner(
         "chunks": chunks_total,
         "languages": langs,
         "parse_errors": all.iter().map(|f| f.parse_errors as u64).sum::<u64>(),
+        "lines": all.iter().map(|f| f.line_count as u64).sum::<u64>(),
         "skipped": plan.skipped.len(),
         "graph": gstats,
     });

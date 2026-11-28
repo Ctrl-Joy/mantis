@@ -32,7 +32,9 @@ pub async fn health(State(state): State<AppState>) -> Json<Value> {
 }
 
 pub async fn get_org(auth: Auth) -> Json<Value> {
-    Json(json!({"org": auth.org, "role": auth.role}))
+    let mut v = serde_json::to_value(&auth.org).unwrap_or_default();
+    v["role"] = json!(auth.role);
+    Json(v)
 }
 
 #[derive(Deserialize)]
@@ -54,11 +56,11 @@ pub async fn patch_org(State(state): State<AppState>, auth: Auth, JsonBody(b): J
     };
     let org = state.db.update_org(auth.org_id(), b.name.as_deref().map(str::trim), settings.as_ref()).await?;
     state.db.audit(Some(org.id), Some(auth.user.id), "org.update", None, None).await?;
-    Ok(Json(json!({"org": org})))
+    Ok(Json(serde_json::to_value(&org).unwrap_or_default()))
 }
 
 pub async fn list_members(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<Value>> {
-    Ok(Json(json!({"members": state.db.list_members(auth.org_id()).await?})))
+    Ok(Json(serde_json::to_value(state.db.list_members(auth.org_id()).await?).unwrap_or_default()))
 }
 
 #[derive(Deserialize)]
@@ -93,7 +95,7 @@ pub async fn add_member(State(state): State<AppState>, auth: Auth, JsonBody(b): 
     };
     state.db.add_member(auth.org_id(), user.id, role.as_str()).await?;
     state.db.audit(Some(auth.org_id()), Some(auth.user.id), "member.add", Some(login), Some(json!({"role": role}))).await?;
-    Ok((StatusCode::CREATED, Json(json!({"user": user, "role": role}))))
+    Ok((StatusCode::CREATED, Json(member_json(&state, auth.org_id(), user.id).await?)))
 }
 
 #[derive(Deserialize)]
@@ -128,7 +130,7 @@ pub async fn update_member(
     }
     state.db.update_member_role(auth.org_id(), user_id, role.as_str()).await?;
     state.db.audit(Some(auth.org_id()), Some(auth.user.id), "member.role", Some(&user_id.to_string()), Some(json!({"role": role}))).await?;
-    Ok(Json(json!({"user_id": user_id, "role": role})))
+    Ok(Json(member_json(&state, auth.org_id(), user_id).await?))
 }
 
 pub async fn remove_member(State(state): State<AppState>, auth: Auth, Path(user_id): Path<Uuid>) -> ApiResult<StatusCode> {
@@ -140,44 +142,49 @@ pub async fn remove_member(State(state): State<AppState>, auth: Auth, Path(user_
 }
 
 pub async fn integrations(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<Value>> {
-    let list = state.db.list_integrations(auth.org_id()).await?;
+    let mut installations = Vec::new();
+    for i in state.db.list_integrations(auth.org_id()).await?.into_iter().filter(|i| i.provider == "github") {
+        let repos: Vec<Value> = state
+            .db
+            .list_integration_repos(i.id)
+            .await?
+            .into_iter()
+            .map(|r| json!({"id": r.id, "owner": r.owner, "name": r.name, "private": r.private, "connected": r.status != "disabled", "status": r.status}))
+            .collect();
+        installations.push(json!({"id": i.id, "external_id": i.external_id, "account": i.account, "status": i.status,
+                                  "created_at": i.created_at, "repositories": repos}));
+    }
     let install_url = state.cfg.github.app_slug.as_ref().map(|s| format!("{}/apps/{s}/installations/new", state.cfg.github.web_base));
     Ok(Json(json!({
-        "integrations": list,
         "github": {
-            "app_configured": state.github_app.is_some(),
-            "oauth_configured": state.oauth.is_some(),
-            "webhook_secret_configured": !state.cfg.github.webhook_secret.is_empty(),
+            "configured": state.github_app.is_some(),
+            "app_slug": state.cfg.github.app_slug,
+            "app_id": state.cfg.github.app_id,
             "install_url": install_url,
-            "webhook_url": format!("{}/api/webhooks/github", state.cfg.public_url),
+            "oauth_configured": state.oauth.is_some(),
+            "installations": installations,
         },
+        "webhook_url": format!("{}/api/webhooks/github", state.cfg.public_url),
+        "webhook_secret_configured": !state.cfg.github.webhook_secret.is_empty(),
+        "local": {"supported": true, "allowed_roots": state.cfg.local_repo_roots},
         "gitlab": {"supported": false},
         "bitbucket": {"supported": false},
-        "local": {"supported": true, "allowed_roots": state.cfg.local_repo_roots},
     })))
 }
 
-pub async fn get_settings(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<Value>> {
-    let effective = review_config::effective(&[&auth.org.settings])?;
-    Ok(Json(json!({
-        "server": state.cfg.public_view(),
-        "review": auth.org.settings,
-        "effective_review": effective,
-        "defaults": mantis_core::ReviewConfig::default(),
-    })))
+/// Effective org-level review settings (camelCase `ReviewConfig`).
+pub async fn get_settings(auth: Auth) -> ApiResult<Json<Value>> {
+    Ok(Json(serde_json::to_value(review_config::effective(&[&auth.org.settings])?).unwrap_or_default()))
 }
 
-#[derive(Deserialize)]
-pub struct SettingsPatch {
-    review: Value,
-}
-
-pub async fn patch_settings(State(state): State<AppState>, auth: Auth, JsonBody(b): JsonBody<SettingsPatch>) -> ApiResult<Json<Value>> {
+/// Body: `Partial<ReviewConfig>` (camelCase); `null` resets a key to the default.
+pub async fn patch_settings(State(state): State<AppState>, auth: Auth, JsonBody(b): JsonBody<Value>) -> ApiResult<Json<Value>> {
     auth.require(Role::Admin)?;
-    let merged = review_config::apply_patch(&auth.org.settings, &b.review)?;
+    // Values equal to the default are stored too (explicit org override); unknown keys are rejected.
+    let merged = review_config::apply_patch(&auth.org.settings, &b)?;
     let org = state.db.update_org(auth.org_id(), None, Some(&merged)).await?;
-    state.db.audit(Some(org.id), Some(auth.user.id), "settings.update", None, Some(b.review)).await?;
-    Ok(Json(json!({"review": org.settings, "effective_review": review_config::effective(&[&org.settings])?})))
+    state.db.audit(Some(org.id), Some(auth.user.id), "settings.update", None, Some(b)).await?;
+    Ok(Json(serde_json::to_value(review_config::effective(&[&org.settings])?).unwrap_or_default()))
 }
 
 pub async fn settings_ai(State(state): State<AppState>, _auth: Auth) -> Json<Value> {
@@ -193,5 +200,19 @@ pub struct JobsQuery {
 pub async fn list_jobs(State(state): State<AppState>, auth: Auth, Q(q): Q<JobsQuery>) -> ApiResult<Json<Value>> {
     auth.require(Role::Member)?;
     let jobs = state.db.list_jobs(q.status.as_deref(), q.limit.unwrap_or(100)).await?;
-    Ok(Json(json!({"jobs": jobs, "counts": state.db.job_counts().await?})))
+    let out: Vec<Value> = jobs
+        .into_iter()
+        .map(|j| {
+            let label = super::dto::job_label(&j.kind, &j.payload);
+            let mut v = serde_json::to_value(&j).unwrap_or_default();
+            v["label"] = json!(label);
+            v
+        })
+        .collect();
+    Ok(Json(Value::Array(out)))
+}
+
+async fn member_json(state: &AppState, org: Uuid, user: Uuid) -> ApiResult<Value> {
+    let m = state.db.list_members(org).await?.into_iter().find(|m| m.user_id == user).ok_or_else(|| ApiError::not_found("member"))?;
+    Ok(serde_json::to_value(m).unwrap_or_default())
 }

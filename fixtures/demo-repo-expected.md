@@ -11,6 +11,6 @@ Review `main...feature/discounts` of the repo created by `fixtures/make-demo-rep
 | 5 | src/orders.js:7 | error_handling | Logic | `catch (e) {}` swallows DB errors; returns 0 total silently |
 | 6 | src/billing.js (new `platinum` case, currency param) | missing_tests | Testing | no test covers currency handling or platinum tier |
 
-Runtime: `node --test test/` on the head fails (existing tests call `applyDiscount(1000, 15)` without currency → TypeError; and the >100% test no longer throws). With Docker available, the Testing agent should record this as runtime evidence (no network needed: tests use only node built-ins).
+Runtime: `npm test` (`node --test`) passes on `main` (2/2) and fails on the head (0/2): `applyDiscount(1000, 15)` without `currency` throws `TypeError` at `currency.toUpperCase()` inside `applyDiscount` (src/billing.js:6). With Docker available and runtime validation on, the Testing agent should attach this run as runtime evidence to the regression finding (no network needed: tests use only node built-ins).
 
 Things that must NOT be reported as defects: `getUserById` / `getOrdersForUser` (parameterized, unchanged).

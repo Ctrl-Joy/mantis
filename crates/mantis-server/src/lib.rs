@@ -39,7 +39,7 @@ pub fn app(state: AppState) -> Router {
         .allow_headers(AllowHeaders::mirror_request());
     let api = api::router()
         .layer(axum::middleware::from_fn_with_state(state.clone(), auth::origin_guard))
-        .layer(TimeoutLayer::new(Duration::from_secs(cfg.request_timeout_secs)))
+        .layer(TimeoutLayer::with_status_code(axum::http::StatusCode::REQUEST_TIMEOUT, Duration::from_secs(cfg.request_timeout_secs)))
         .layer(RequestBodyLimitLayer::new(cfg.body_limit_bytes));
     let mut router = Router::new().nest("/api", api);
     let index = cfg.web_dist.join("index.html");

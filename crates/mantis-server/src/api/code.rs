@@ -221,6 +221,7 @@ const GRAPH_NODE_CAP: usize = 300;
 pub async fn graph(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>, Q(q): Q<GraphQuery>) -> ApiResult<Json<Value>> {
     repo_for(&state, &auth, id).await?;
     let depth = q.depth.unwrap_or(1).clamp(1, 3);
+    let root = q.symbol.clone().or_else(|| q.path.clone()).unwrap_or_default();
     let mut frontier: Vec<String> = match (&q.symbol, &q.path) {
         (Some(s), _) => vec![s.clone()],
         (None, Some(p)) => {
@@ -254,9 +255,17 @@ pub async fn graph(State(state): State<AppState>, auth: Auth, Path(id): Path<Uui
     let keys: Vec<String> = seen.into_iter().collect();
     let syms = state.db.get_symbols(id, &keys).await?;
     let known: HashSet<&str> = syms.iter().map(|s| s.symbol_key.as_str()).collect();
-    let mut nodes: Vec<Value> = syms.iter().map(|s| json!({"id": s.symbol_key, "type": "symbol", "symbol": s})).collect();
-    nodes.extend(keys.iter().filter(|k| !known.contains(k.as_str())).map(|k| json!({"id": k, "type": "file", "path": k})));
-    Ok(Json(json!({"nodes": nodes, "edges": edges, "truncated": nodes.len() >= GRAPH_NODE_CAP})))
+    let mut nodes: Vec<Value> = syms
+        .iter()
+        .map(|s| json!({"id": s.symbol_key, "name": s.name, "kind": s.kind, "path": s.path, "line": s.start_line,
+                        "qualified_name": s.qualified_name, "signature": s.signature}))
+        .collect();
+    nodes.extend(keys.iter().filter(|k| !known.contains(k.as_str())).map(|k| {
+        json!({"id": k, "name": k.rsplit('/').next().unwrap_or(k), "kind": "file", "path": k, "line": null})
+    }));
+    let edges: Vec<mantis_core::Edge> = edges.into_iter().filter_map(|e| e.into_edge().ok()).collect();
+    let truncated = nodes.len() >= GRAPH_NODE_CAP;
+    Ok(Json(json!({"root": root, "nodes": nodes, "edges": edges, "truncated": truncated})))
 }
 
 #[derive(Deserialize)]

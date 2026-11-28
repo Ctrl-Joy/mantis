@@ -32,7 +32,10 @@ re!(RUST_FORMAT, r#"\bformat!\s*\(\s*"[^"]*\{[^}]*\}"#);
 re!(GO_SPRINTF, r#"\bfmt\.Sprintf\(\s*"[^"]*%[sdvq]"#);
 re!(JAVA_FORMAT, r#"\bString\.format\(\s*"[^"]*%[sd]"#);
 re!(SQL_SINK, r"(\.(execute|executemany|executescript|query|raw|exec|prepare|query_row|query_one|fetch_one|fetch_all|fetch_optional|executeQuery|executeUpdate|createQuery|createNativeQuery|Query|QueryRow|Exec|sql)\s*\(|\bsqlx::query(_as)?(::<[^>]*>)?\s*\(|\bknex\.raw\(|\$queryRawUnsafe\(|\$executeRawUnsafe\()");
-re!(ASSIGN_VAR, r"^\s*(?:let\s+(?:mut\s+)?|const\s+|var\s+|final\s+String\s+|String\s+)?([A-Za-z_$][\w$]*)\s*(?::=|=)[^=]");
+// Bare helper calls (`query(sql)`, `execute(sql)`) — common thin DB wrappers. Only
+// consulted after the SQL-keyword and interpolation checks pass, so precision holds.
+re!(BARE_SQL_SINK, r"(^|[^\w.$])(query|execute|exec_sql|run_query|raw_query|db_query|sql_query)\s*\(");
+re!(ASSIGN_VAR,r"^\s*(?:let\s+(?:mut\s+)?|const\s+|var\s+|final\s+String\s+|String\s+)?([A-Za-z_$][\w$]*)\s*(?::=|=)[^=]");
 
 re!(PY_SHELL_TRUE, r"\bsubprocess\.\w+\(.*shell\s*=\s*True");
 re!(PY_OS_SYSTEM, r"\bos\.(system|popen)\(");
@@ -81,6 +84,8 @@ pub fn sql_injection(v: &FileView) -> Vec<Candidate> {
         }
         let (sink_line, conf) = if SQL_SINK.is_match(&m) {
             (n, 0.85)
+        } else if BARE_SQL_SINK.is_match(&m) {
+            (n, 0.8)
         } else if let Some(var) = ASSIGN_VAR.captures(&m).map(|c| c[1].to_string()) {
             let use_re = Regex::new(&format!(r"{}\s*\(\s*{}\b|\(\s*{}\s*[,)]", SQL_SINK.as_str(), regex::escape(&var), regex::escape(&var))).unwrap();
             match (n + 1..=v.len().min(n + 12)).find(|k| {
@@ -253,4 +258,31 @@ pub fn analyzers() -> Vec<(&'static str, Analyzer)> {
         ("dynamic_eval", dynamic_eval),
         ("route_auth", auth::routes_missing_auth),
     ]
+}
+
+#[cfg(test)]
+mod sql_tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    fn run(src: &str, lang: Language) -> Vec<Candidate> {
+        let added: BTreeSet<u32> = (1..=src.lines().count() as u32).collect();
+        let v = FileView { path: "db.js", lang, lines: src.lines().collect(), added: &added, symbols: &[], is_test: false };
+        sql_injection(&v)
+    }
+
+    #[test]
+    fn bare_query_helper_with_concatenation_is_flagged() {
+        let src = r#"  const res = await query("SELECT id, email FROM users WHERE email LIKE '%" + email + "%'");"#;
+        assert_eq!(run(src, Language::JavaScript).len(), 1);
+    }
+
+    #[test]
+    fn parameterized_bare_helper_is_not_flagged() {
+        let src = r#"  const res = await query('SELECT id, email, tier FROM users WHERE id = $1', [id]);"#;
+        assert!(run(src, Language::JavaScript).is_empty());
+        // `runQuery`-style names that merely contain "query" are not bare sinks.
+        let src = r#"  log.myquery("SELECT * FROM t WHERE a = " + a);"#;
+        assert!(run(src, Language::JavaScript).is_empty());
+    }
 }

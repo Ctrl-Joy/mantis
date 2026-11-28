@@ -1,0 +1,223 @@
+//! Axum integration tests (tower::ServiceExt) against the `mantis_test` database.
+
+use axum::{body::Body, http::Request, Router};
+use http_body_util::BodyExt;
+use mantis_server::{config::AppConfig, state::AppState};
+use serde_json::{json, Value};
+use tower::ServiceExt;
+use uuid::Uuid;
+
+struct T {
+    app: Router,
+    state: AppState,
+    _dir: tempfile::TempDir,
+}
+
+async fn setup() -> T {
+    let url = std::env::var("MANTIS_TEST_DATABASE_URL").unwrap_or_else(|_| "postgres://postgres@localhost:5432/mantis_test".into());
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = AppConfig::for_tests(&url, dir.path().join("data"));
+    let db = mantis_db::Db::connect(&url, 5).await.unwrap();
+    db.migrate().await.unwrap();
+    let state = AppState::with_db(cfg, db).await.unwrap();
+    T { app: mantis_server::app(state.clone()), state, _dir: dir }
+}
+
+impl T {
+    async fn req(&self, method: &str, path: &str, cookie: Option<&str>, body: Option<Value>) -> (u16, Value, Option<String>) {
+        let mut b = Request::builder().method(method).uri(path).header("content-type", "application/json");
+        if let Some(c) = cookie {
+            b = b.header("cookie", c);
+        }
+        let body = body.map(|v| Body::from(v.to_string())).unwrap_or_else(Body::empty);
+        let resp = self.app.clone().oneshot(b.body(body).unwrap()).await.unwrap();
+        let status = resp.status().as_u16();
+        let set_cookie = resp.headers().get("set-cookie").map(|v| v.to_str().unwrap().split(';').next().unwrap().to_string());
+        let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+        (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null), set_cookie)
+    }
+
+    async fn login(&self, login: &str) -> String {
+        let (s, _, c) = self.req("POST", "/api/auth/dev-login", None, Some(json!({"login": login}))).await;
+        assert_eq!(s, 200);
+        c.expect("session cookie")
+    }
+}
+
+fn uniq(p: &str) -> String {
+    format!("{p}-{}", &Uuid::new_v4().simple().to_string()[..8])
+}
+
+fn git_repo() -> tempfile::TempDir {
+    let d = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| assert!(std::process::Command::new("git").args(args).current_dir(d.path()).output().unwrap().status.success(), "{args:?}");
+    run(&["init", "-q", "-b", "main"]);
+    std::fs::write(d.path().join("lib.py"), "def add(a, b):\n    return a + b\n").unwrap();
+    run(&["add", "-A"]);
+    run(&["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init"]);
+    d
+}
+
+#[tokio::test]
+async fn dev_login_me_and_logout() {
+    let t = setup().await;
+    let (s, body, _) = t.req("GET", "/api/auth/me", None, None).await;
+    assert_eq!(s, 401);
+    assert_eq!(body["error"]["code"], "unauthorized");
+    let c = t.login(&uniq("dev")).await;
+    assert!(c.starts_with("mantis_session="));
+    let (s, me, _) = t.req("GET", "/api/auth/me", Some(&c), None).await;
+    assert_eq!(s, 200);
+    assert_eq!(me["org"]["slug"], "local");
+    assert!(me["user"]["login"].as_str().unwrap().starts_with("dev-"));
+    let (s, _, _) = t.req("POST", "/api/auth/logout", Some(&c), None).await;
+    assert_eq!(s, 204);
+    let (s, _, _) = t.req("GET", "/api/auth/me", Some(&c), None).await;
+    assert_eq!(s, 401);
+    let (s, h, _) = t.req("GET", "/api/health", None, None).await;
+    assert_eq!((s, h["db"].clone()), (200, json!(true)));
+}
+
+#[tokio::test]
+async fn local_repo_settings_and_rbac() {
+    let t = setup().await;
+    let owner = t.login("dev").await; // first dev user of the local org is its owner
+    let repo_dir = git_repo();
+    let (s, repo, _) = t.req("POST", "/api/repos", Some(&owner), Some(json!({"provider": "local", "path": repo_dir.path()}))).await;
+    assert_eq!(s, 201, "{repo}");
+    assert_eq!(repo["provider"], "local");
+    assert_eq!(repo["default_branch"], "main");
+    let id = repo["id"].as_str().unwrap().to_string();
+    // duplicate → conflict; non-repo / outside-root paths rejected
+    let (s, _, _) = t.req("POST", "/api/repos", Some(&owner), Some(json!({"provider": "local", "path": repo_dir.path()}))).await;
+    assert_eq!(s, 409);
+    let (s, e, _) = t.req("POST", "/api/repos", Some(&owner), Some(json!({"provider": "local", "path": "/etc"}))).await;
+    assert!(s == 403 || s == 400, "{e}");
+    let (s, b, _) = t.req("GET", &format!("/api/repos/{id}/branches"), Some(&owner), None).await;
+    assert_eq!(s, 200);
+    assert_eq!(b[0]["name"], "main");
+
+    let (s, r, _) = t.req("PATCH", &format!("/api/repos/{id}/settings"), Some(&owner), Some(json!({"maxComments": 3}))).await;
+    assert_eq!(s, 200, "{r}");
+    assert_eq!(r["settings"]["maxComments"], 3);
+    let (s, e, _) = t.req("PATCH", &format!("/api/repos/{id}/settings"), Some(&owner), Some(json!({"maxComents": 3}))).await;
+    assert_eq!((s, e["error"]["code"].clone()), (400, json!("invalid")));
+    let (s, cfg, _) = t.req("GET", "/api/settings", Some(&owner), None).await;
+    assert_eq!(s, 200);
+    assert!(cfg["maxComments"].is_number());
+
+    // A second dev user joins as member; demote to viewer and check RBAC.
+    let login = uniq("viewer");
+    let viewer = t.login(&login).await;
+    let u = t.state.db.get_user_by_login(&login).await.unwrap().unwrap();
+    let org = t.state.db.get_org_by_slug("local").await.unwrap().unwrap();
+    t.state.db.update_member_role(org.id, u.id, "viewer").await.unwrap();
+    let (s, e, _) = t.req("POST", "/api/rules", Some(&viewer), Some(json!({"text": "x"}))).await;
+    assert_eq!((s, e["error"]["code"].clone()), (403, json!("forbidden")));
+    let (s, _, _) = t.req("PATCH", "/api/settings", Some(&viewer), Some(json!({"maxComments": 1}))).await;
+    assert_eq!(s, 403);
+    let (s, _, _) = t.req("GET", &format!("/api/repos/{id}"), Some(&viewer), None).await;
+    assert_eq!(s, 200, "viewers can read");
+    // cross-origin mutation blocked
+    let resp = t
+        .app
+        .clone()
+        .oneshot(Request::builder().method("POST").uri("/api/rules").header("cookie", &owner).header("origin", "https://evil.example")
+            .header("content-type", "application/json").body(Body::from("{\"text\":\"x\"}")).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 403);
+
+    let (s, _, _) = t.req("DELETE", &format!("/api/repos/{id}"), Some(&owner), None).await;
+    assert_eq!(s, 204);
+}
+
+#[tokio::test]
+async fn rules_crud_and_findings_filters() {
+    let t = setup().await;
+    let c = t.login("dev").await;
+    let (s, rule, _) = t.req("POST", "/api/rules", Some(&c), Some(json!({"text": "No println in libs", "scope": ["src/**"], "severity": "low"}))).await;
+    assert_eq!(s, 201, "{rule}");
+    let rid = rule["id"].as_str().unwrap();
+    let (_, rules, _) = t.req("GET", "/api/rules", Some(&c), None).await;
+    assert!(rules.as_array().unwrap().iter().any(|r| r["id"] == rule["id"]));
+    let (s, r, _) = t.req("PATCH", &format!("/api/rules/{rid}"), Some(&c), Some(json!({"enabled": false}))).await;
+    assert_eq!((s, r["enabled"].clone()), (200, json!(false)));
+    let (s, _, _) = t.req("POST", "/api/rules", Some(&c), Some(json!({"text": "  "}))).await;
+    assert_eq!(s, 400);
+    let (s, _, _) = t.req("DELETE", &format!("/api/rules/{rid}"), Some(&c), None).await;
+    assert_eq!(s, 204);
+    let (s, _, _) = t.req("DELETE", &format!("/api/rules/{rid}"), Some(&c), None).await;
+    assert_eq!(s, 404);
+
+    // Seed a repo/PR/review/finding directly, then filter through the API.
+    let org = t.state.db.get_org_by_slug("local").await.unwrap().unwrap();
+    let repo = t.state.db.create_repo(&mantis_db::repos::NewRepo {
+        org_id: org.id, integration_id: None, provider: "local".into(), owner: "t".into(), name: uniq("r"),
+        clone_url: "/tmp/none".into(), default_branch: "main".into(), external_id: None, private: true,
+    }).await.unwrap();
+    let pr = t.state.db.upsert_pull_request(&mantis_db::pulls::UpsertPullRequest {
+        repo_id: repo.id, title: "t".into(), author: "a".into(), base_ref: "main".into(), head_ref: "f".into(),
+        base_sha: "b".into(), head_sha: "h".into(), state: "open".into(), ..Default::default()
+    }).await.unwrap();
+    let rv = t.state.db.create_review(pr.id, repo.id, "h", "b", "manual").await.unwrap();
+    let title = uniq("Injected-SQL");
+    let f = mantis_core::Finding {
+        id: mantis_core::FindingId::new(), title: title.clone(), body: "b".into(),
+        category: mantis_core::FindingCategory::Injection, severity: mantis_core::Severity::High,
+        confidence: mantis_core::Confidence::new(0.9), source: mantis_core::FindingSource::Static,
+        location: mantis_core::CodeLocation { path: "a.py".into(), lines: mantis_core::LineRange::single(1) },
+        related: vec![], evidence: vec![], suggested_fix: None, agents: vec![mantis_core::AgentKind::Security],
+        provider: Some("mock:deterministic".into()), rule_id: None,
+        fingerprint: mantis_core::Finding::compute_fingerprint(mantis_core::FindingCategory::Injection, "a.py", &title),
+        status: mantis_core::FindingStatus::Open, validation: None,
+    };
+    t.state.db.insert_findings(rv.id, pr.id, repo.id, std::slice::from_ref(&f)).await.unwrap();
+    let q = format!("/api/findings?repo={}&severity=high&category=injection&q={}", repo.id, &title[..12]);
+    let (s, list, _) = t.req("GET", &q, Some(&c), None).await;
+    assert_eq!(s, 200);
+    let list = list.as_array().unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0]["pr"]["number"], pr.number);
+    assert_eq!(list[0]["repo"]["provider"], "local");
+    let (_, none, _) = t.req("GET", &format!("/api/findings?repo={}&severity=low", repo.id), Some(&c), None).await;
+    assert!(none.as_array().unwrap().is_empty());
+    let (s, fb, _) = t.req("POST", &format!("/api/findings/{}/feedback", f.id), Some(&c), Some(json!({"kind": "upvote"}))).await;
+    assert_eq!((s, fb["feedback"]["upvotes"].clone()), (201, json!(1)));
+    let (s, p, _) = t.req("PATCH", &format!("/api/findings/{}", f.id), Some(&c), Some(json!({"status": "dismissed"}))).await;
+    assert_eq!((s, p["status"].clone()), (200, json!("dismissed")));
+    let (s, _, _) = t.req("PATCH", &format!("/api/findings/{}", f.id), Some(&c), Some(json!({"status": "bogus"}))).await;
+    assert_eq!(s, 400);
+    let (s, ov, _) = t.req("GET", &format!("/api/analytics/overview?repo={}", repo.id), Some(&c), None).await;
+    assert_eq!((s, ov["findings_total"].clone()), (200, json!(1)));
+}
+
+#[tokio::test]
+async fn webhook_signature_and_idempotency() {
+    let t = setup().await;
+    let body = json!({"zen": "Keep it simple", "hook_id": 1}).to_string();
+    let sig = mantis_integrations::webhook::sign(b"test-webhook-secret", body.as_bytes());
+    let delivery = Uuid::new_v4().to_string();
+    let send = |sig: String, delivery: String, body: String| {
+        let app = t.app.clone();
+        async move {
+            let r = Request::builder().method("POST").uri("/api/webhooks/github")
+                .header("x-github-event", "ping").header("x-github-delivery", delivery)
+                .header("x-hub-signature-256", sig).header("content-type", "application/json")
+                .body(Body::from(body)).unwrap();
+            let resp = app.oneshot(r).await.unwrap();
+            let s = resp.status().as_u16();
+            let b = resp.into_body().collect().await.unwrap().to_bytes();
+            (s, serde_json::from_slice::<Value>(&b).unwrap_or(Value::Null))
+        }
+    };
+    let (s, b) = send(sig.clone(), delivery.clone(), body.clone()).await;
+    assert_eq!((s, b["status"].clone()), (202, json!("processed")));
+    let (s, b) = send(sig.clone(), delivery.clone(), body.clone()).await;
+    assert_eq!((s, b["status"].clone()), (200, json!("duplicate")));
+    let (s, _) = send("sha256=00".into(), Uuid::new_v4().to_string(), body.clone()).await;
+    assert_eq!(s, 401);
+    let (s, _) = send(sig, Uuid::new_v4().to_string(), format!("{body} ")).await;
+    assert_eq!(s, 401, "signature covers the exact body");
+    assert_eq!(t.state.db.get_webhook_delivery(&delivery).await.unwrap().unwrap().status, "processed");
+}
