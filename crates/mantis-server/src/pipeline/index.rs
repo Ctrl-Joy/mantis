@@ -155,7 +155,7 @@ async fn index_inner(
 
     // Full file set = unchanged (from DB) + freshly parsed; resolve imports across all.
     let removed: HashSet<&str> = plan.removed.iter().map(String::as_str).collect();
-    let fresh: HashSet<&str> = parsed.iter().map(|(p, _)| p.path.as_str()).collect();
+    let fresh: HashSet<String> = parsed.iter().map(|(p, _)| p.path.clone()).collect();
     let mut all: Vec<ParsedFile> = if full {
         vec![]
     } else {
@@ -164,7 +164,7 @@ async fn index_inner(
             .load_parsed_files(repo_id)
             .await?
             .into_iter()
-            .filter(|f| !removed.contains(f.path.as_str()) && !fresh.contains(f.path.as_str()))
+            .filter(|f| !removed.contains(f.path.as_str()) && !fresh.contains(&f.path))
             .collect()
     };
     let before: HashMap<String, ParsedFile> = all.iter().map(|f| (f.path.clone(), f.clone())).collect();
@@ -203,7 +203,7 @@ async fn index_inner(
         .collect();
     state.db.upsert_files(repo_id, &changed).await?;
     state.db.delete_files(repo_id, &plan.removed).await?;
-    let mut chunk_paths: Vec<String> = fresh.iter().map(|s| s.to_string()).collect();
+    let mut chunk_paths: Vec<String> = fresh.iter().cloned().collect();
     chunk_paths.extend(plan.removed.iter().cloned());
     state.db.replace_chunks(repo_id, &chunk_paths, &chunks).await?;
 

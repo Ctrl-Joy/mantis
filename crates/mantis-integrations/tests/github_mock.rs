@@ -10,8 +10,22 @@ use mantis_integrations::{
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 
-const KEY: &str = include_str!("fixtures/test_app_key.pem");
-const PUB: &str = include_str!("fixtures/test_app_key.pub.pem");
+/// Throwaway RSA keypair generated at test runtime with `openssl` (never committed).
+fn keys() -> &'static (String, String) {
+    static K: std::sync::OnceLock<(String, String)> = std::sync::OnceLock::new();
+    K.get_or_init(|| {
+        let dir = std::env::temp_dir().join(format!("mantis-gh-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (k, p) = (dir.join("k.pem"), dir.join("p.pem"));
+        let ok = std::process::Command::new("openssl").args(["genrsa", "-traditional", "-out"]).arg(&k).arg("2048").output().map(|o| o.status.success()).unwrap_or(false)
+            || std::process::Command::new("openssl").args(["genrsa", "-out"]).arg(&k).arg("2048").status().unwrap().success();
+        assert!(ok, "openssl genrsa failed");
+        assert!(std::process::Command::new("openssl").args(["rsa", "-pubout", "-in"]).arg(&k).arg("-out").arg(&p).output().unwrap().status.success());
+        let r = (std::fs::read_to_string(&k).unwrap(), std::fs::read_to_string(&p).unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
+        r
+    })
+}
 
 #[derive(Debug, Clone)]
 struct Req {
@@ -115,7 +129,7 @@ fn cfg(base: &str) -> GitHubConfig {
         api_base: base.into(),
         web_base: base.into(),
         app_id: Some("12345".into()),
-        private_key_pem: Some(KEY.into()),
+        private_key_pem: Some(keys().0.clone()),
         client_id: Some("cid".into()),
         client_secret: Some("csecret".into()),
         timeout_secs: 10,
@@ -133,7 +147,7 @@ fn app_jwt_is_rs256_with_expected_claims() {
     let mut v = Validation::new(Algorithm::RS256);
     v.set_required_spec_claims(&["exp", "iat", "iss"]);
     v.set_issuer(&["12345"]);
-    let data = decode::<AppClaims>(&jwt, &DecodingKey::from_rsa_pem(PUB.as_bytes()).unwrap(), &v).unwrap();
+    let data = decode::<AppClaims>(&jwt, &DecodingKey::from_rsa_pem(keys().1.as_bytes()).unwrap(), &v).unwrap();
     let now = chrono::Utc::now().timestamp();
     assert!((now - 61..=now - 59).contains(&data.claims.iat));
     assert!((now + 539..=now + 541).contains(&data.claims.exp));

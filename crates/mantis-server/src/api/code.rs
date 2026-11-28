@@ -1,7 +1,7 @@
-use super::repo_for;
+use super::{dto::{self, to_value, with}, repo_for};
 use crate::{
     auth::{Auth, Role},
-    error::{ApiError, ApiResult, JsonBody, Q},
+    error::{ApiError, ApiResult, JsonBody, OptJson, Q},
     jobs, pipeline, repo_access, review_config,
     state::AppState,
 };
@@ -17,7 +17,7 @@ use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
 pub async fn list_repos(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<Value>> {
-    Ok(Json(json!({"repos": state.db.list_repos(auth.org_id()).await?})))
+    Ok(Json(to_value(&state.db.list_repos(auth.org_id()).await?)))
 }
 
 #[derive(Deserialize)]
@@ -78,7 +78,7 @@ pub async fn create_repo(State(state): State<AppState>, auth: Auth, JsonBody(b):
     };
     let (job, _) = jobs::enqueue_index(&state, repo.id, None).await?;
     state.db.audit(Some(auth.org_id()), Some(auth.user.id), "repo.connect", Some(&repo.full_name()), None).await?;
-    Ok((StatusCode::CREATED, Json(json!({"repo": repo, "index_job": job.id}))))
+    Ok((StatusCode::CREATED, Json(with(to_value(&repo), json!({"index_job": job.id})))))
 }
 
 pub async fn get_repo(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
@@ -87,8 +87,8 @@ pub async fn get_repo(State(state): State<AppState>, auth: Auth, Path(id): Path<
     let effective = review_config::effective(&[&auth.org.settings, &repo.settings])?;
     let learning = state.db.learning_stats(id).await?;
     let suppressed = state.db.suppressed_categories(id).await?;
-    Ok(Json(json!({"repo": repo, "latest_index_run": runs.first(), "effective_settings": effective,
-                   "learning": learning, "suppressed_categories": suppressed})))
+    Ok(Json(with(to_value(&repo), json!({"latest_index_run": runs.first(), "effective_settings": effective,
+                   "learning": learning, "suppressed_categories": suppressed}))))
 }
 
 pub async fn delete_repo(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
@@ -109,7 +109,7 @@ pub async fn patch_repo_settings(State(state): State<AppState>, auth: Auth, Path
     let repo = state.db.update_repo_settings(id, &merged).await?;
     state.db.audit(Some(auth.org_id()), Some(auth.user.id), "repo.settings", Some(&repo.full_name()), Some(b)).await?;
     let effective = review_config::effective(&[&auth.org.settings, &repo.settings])?;
-    Ok(Json(json!({"repo": repo, "effective_settings": effective})))
+    Ok(Json(with(to_value(&repo), json!({"effective_settings": effective}))))
 }
 
 #[derive(Deserialize, Default)]
@@ -117,10 +117,10 @@ pub struct IndexBody {
     mode: Option<String>,
 }
 
-pub async fn start_index(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>, body: Option<JsonBody<IndexBody>>) -> ApiResult<(StatusCode, Json<Value>)> {
+pub async fn start_index(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>, OptJson(body): OptJson<IndexBody>) -> ApiResult<(StatusCode, Json<Value>)> {
     auth.require(Role::Member)?;
     repo_for(&state, &auth, id).await?;
-    let mode = body.and_then(|b| b.0.mode);
+    let mode = body.and_then(|b| b.mode);
     if let Some(m) = &mode {
         if m != "full" && m != "incremental" {
             return Err(ApiError::invalid("mode must be 'full' or 'incremental'"));
@@ -132,7 +132,7 @@ pub async fn start_index(State(state): State<AppState>, auth: Auth, Path(id): Pa
 
 pub async fn index_runs(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
     repo_for(&state, &auth, id).await?;
-    Ok(Json(json!({"index_runs": state.db.list_index_runs(id, 50).await?})))
+    Ok(Json(to_value(&state.db.list_index_runs(id, 50).await?)))
 }
 
 /// Revision to browse: explicit ref, else indexed sha, else default branch head.
@@ -164,13 +164,14 @@ pub async fn tree(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid
         .map(|e| {
             let m = meta.get(&e.path);
             json!({
-                "path": e.path, "size": e.size,
+                "path": e.path, "size_bytes": e.size,
                 "language": m.map(|m| m.language.clone()).unwrap_or_else(|| mantis_core::Language::from_path(&e.path).as_str().into()),
                 "indexed": m.is_some(), "line_count": m.map(|m| m.line_count),
             })
         })
         .collect();
-    Ok(Json(json!({"sha": sha, "files": files})))
+    let _ = sha;
+    Ok(Json(Value::Array(files)))
 }
 
 pub async fn file(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>, Q(q): Q<RefQuery>) -> ApiResult<Json<Value>> {
@@ -189,7 +190,8 @@ pub async fn file(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid
     let symbols = state.db.list_symbols(id, None, Some(&path), 2000).await?;
     Ok(Json(json!({
         "path": path, "sha": sha, "size": size, "binary": binary, "truncated": truncated,
-        "language": mantis_core::Language::from_path(&path).as_str(), "content": content, "symbols": symbols,
+        "language": mantis_core::Language::from_path(&path).as_str(), "line_count": content.as_ref().map(|c| c.lines().count()),
+        "content": content.unwrap_or_default(), "symbols": symbols,
     })))
 }
 
@@ -203,7 +205,8 @@ pub struct SymbolsQuery {
 pub async fn symbols(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>, Q(q): Q<SymbolsQuery>) -> ApiResult<Json<Value>> {
     repo_for(&state, &auth, id).await?;
     let rows = state.db.list_symbols(id, q.q.as_deref(), q.path.as_deref(), q.limit.unwrap_or(200).clamp(1, 2000)).await?;
-    Ok(Json(json!({"symbols": rows})))
+    let syms: Vec<mantis_core::Symbol> = rows.into_iter().filter_map(|r| r.into_symbol().ok()).collect();
+    Ok(Json(to_value(&syms)))
 }
 
 #[derive(Deserialize)]
@@ -265,14 +268,18 @@ pub struct SearchQuery {
 pub async fn search(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>, Q(q): Q<SearchQuery>) -> ApiResult<Json<Value>> {
     let repo = repo_for(&state, &auth, id).await?;
     let hits = PgSearch::new(state.db.clone()).search_chunks(repo.repo_id(), &q.q, q.limit.unwrap_or(30)).await?;
-    Ok(Json(json!({"hits": hits})))
+    Ok(Json(to_value(&hits)))
 }
 
 pub async fn branches(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
     let repo = repo_for(&state, &auth, id).await?;
     let git = repo_access::open_repo(&state, &repo)?;
-    let list: Vec<Value> = git.branches()?.into_iter().map(|b| json!({"name": b.name, "sha": b.sha, "is_head": b.is_head})).collect();
-    Ok(Json(json!({"branches": list, "default_branch": repo.default_branch})))
+    let list: Vec<Value> = git
+        .branches()?
+        .into_iter()
+        .map(|b| json!({"name": b.name, "sha": b.sha, "is_default": b.name == repo.default_branch, "is_head": b.is_head}))
+        .collect();
+    Ok(Json(Value::Array(list)))
 }
 
 #[derive(Deserialize)]
@@ -316,17 +323,18 @@ pub async fn create_local_pull(State(state): State<AppState>, auth: Auth, Path(i
         })
         .await?;
     let (review, job, _) = jobs::enqueue_review(&state, Some(auth.org_id()), &pr, "manual").await?;
-    Ok((StatusCode::CREATED, Json(json!({"pull_request": pr, "review": review, "job": job.id}))))
+    let body = dto::pull_request(&state, &pr, &repo).await?;
+    Ok((StatusCode::CREATED, Json(with(body, json!({"review": review, "job": job.id})))))
 }
 
 pub async fn list_knowledge(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
     repo_for(&state, &auth, id).await?;
-    Ok(Json(json!({"docs": state.db.list_knowledge(id).await?})))
+    Ok(Json(to_value(&state.db.list_knowledge(id).await?)))
 }
 
 pub async fn get_knowledge(State(state): State<AppState>, auth: Auth, Path((id, slug)): Path<(Uuid, String)>) -> ApiResult<Json<Value>> {
     repo_for(&state, &auth, id).await?;
-    Ok(Json(json!({"doc": state.db.get_knowledge(id, &slug).await?})))
+    Ok(Json(to_value(&state.db.get_knowledge(id, &slug).await?)))
 }
 
 #[derive(Deserialize)]
@@ -346,7 +354,7 @@ pub async fn put_knowledge(State(state): State<AppState>, auth: Auth, Path((id, 
         .db
         .upsert_knowledge(id, &NewKnowledgeDoc { slug, kind, title, content: b.content, generated_by: "user".into(), source_sha: None }, Some(auth.user.id), true)
         .await?;
-    Ok(Json(json!({"doc": doc})))
+    Ok(Json(to_value(&doc)))
 }
 
 pub async fn rebuild_knowledge(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>) -> ApiResult<(StatusCode, Json<Value>)> {

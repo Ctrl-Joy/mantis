@@ -1,6 +1,7 @@
 //! HTTP API (architecture §7), all under `/api`.
 
 mod code;
+mod dto;
 mod core;
 mod reviews;
 mod sse;
