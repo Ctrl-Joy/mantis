@@ -1,0 +1,74 @@
+id = "go-clean-http-fetch-001"
+language = "go"
+kind = "clean"
+title = "Fetch plugin manifests from the registry over HTTP"
+description = "Plugins were read from a local directory. `FetchManifest` downloads the manifest from the plugin registry with a per-request timeout and a size cap, and reports non-200 responses as errors."
+
+[[files]]
+path = "internal/plugins/registry.go"
+head = '''
+package plugins
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"time"
+)
+
+const maxManifestBytes = 1 << 20
+
+// ErrNotFound is returned when the registry has no plugin with that name.
+var ErrNotFound = errors.New("plugins: not found")
+
+// Manifest describes a plugin published to the registry.
+type Manifest struct {
+	Name    string   `json:"name"`
+	Version string   `json:"version"`
+	Entry   string   `json:"entry"`
+	Scopes  []string `json:"scopes"`
+}
+
+// Registry is a client for the plugin registry.
+type Registry struct {
+	BaseURL string
+	HTTP    *http.Client
+}
+
+// FetchManifest downloads and decodes the manifest for the named plugin.
+func (r *Registry) FetchManifest(ctx context.Context, name string) (*Manifest, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+
+	u := fmt.Sprintf("%s/plugins/%s/manifest.json", r.BaseURL, url.PathEscape(name))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := r.HTTP.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("fetch manifest %q: %w", name, err)
+	}
+	defer resp.Body.Close()
+
+	switch {
+	case resp.StatusCode == http.StatusNotFound:
+		return nil, fmt.Errorf("manifest %q: %w", name, ErrNotFound)
+	case resp.StatusCode != http.StatusOK:
+		return nil, fmt.Errorf("fetch manifest %q: unexpected status %d", name, resp.StatusCode)
+	}
+
+	var m Manifest
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxManifestBytes)).Decode(&m); err != nil {
+		return nil, fmt.Errorf("decode manifest %q: %w", name, err)
+	}
+	if m.Name != name {
+		return nil, fmt.Errorf("manifest %q: registry returned plugin %q", name, m.Name)
+	}
+	return &m, nil
+}
+'''

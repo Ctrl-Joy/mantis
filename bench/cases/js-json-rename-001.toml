@@ -1,0 +1,87 @@
+id = "js-json-rename-001"
+language = "javascript"
+kind = "bug"
+title = "Use camelCase in the user API response and show avatars on profile"
+description = "The /api/users/:id payload was the last endpoint still using snake_case keys. Switches it to camelCase like the rest of the API, and the profile page now shows the user's avatar."
+
+[[files]]
+path = "server/serializers/user.js"
+base = '''
+'use strict';
+
+/** Shape a user row for the public API. */
+function serializeUser(row) {
+  return {
+    id: row.id,
+    handle: row.handle,
+    display_name: row.display_name,
+    avatar_url: row.avatar_url,
+    created_at: row.created_at.toISOString(),
+  };
+}
+
+module.exports = { serializeUser };
+'''
+head = '''
+'use strict';
+
+/** Shape a user row for the public API. */
+function serializeUser(row) {
+  return {
+    id: row.id,
+    handle: row.handle,
+    displayName: row.display_name,
+    avatarUrl: row.avatar_url,
+    createdAt: row.created_at.toISOString(),
+  };
+}
+
+module.exports = { serializeUser };
+'''
+
+[[files]]
+path = "web/src/profile.js"
+base = '''
+// Profile page header.
+
+export async function loadProfile(userId) {
+  const res = await fetch(`/api/users/${encodeURIComponent(userId)}`);
+  if (!res.ok) throw new Error(`failed to load user ${userId}: ${res.status}`);
+  return res.json();
+}
+
+export async function renderProfileHeader(root, userId) {
+  const user = await loadProfile(userId);
+  const title = root.querySelector('.profile-name');
+  title.textContent = user.display_name;
+  const handle = root.querySelector('.profile-handle');
+  handle.textContent = `@${user.handle}`;
+}
+'''
+head = '''
+// Profile page header.
+
+export async function loadProfile(userId) {
+  const res = await fetch(`/api/users/${encodeURIComponent(userId)}`);
+  if (!res.ok) throw new Error(`failed to load user ${userId}: ${res.status}`);
+  return res.json();
+}
+
+export async function renderProfileHeader(root, userId) {
+  const user = await loadProfile(userId);
+  const avatar = root.querySelector('.profile-avatar');
+  avatar.src = user.avatarUrl;
+  avatar.alt = `${user.handle}'s avatar`;
+  const title = root.querySelector('.profile-name');
+  title.textContent = user.display_name || user.handle;
+  const handle = root.querySelector('.profile-handle');
+  handle.textContent = `@${user.handle}`;
+}
+'''
+
+[[bugs]]
+path = "web/src/profile.js"
+line_contains = "title.textContent = user.display_name || user.handle;"
+categories = ["api_contract", "regression"]
+severity = "medium"
+summary = "Cross-file: the serializer renames display_name to displayName, but the profile page (updated in the same PR for avatarUrl) still reads user.display_name, which is now always undefined, so every profile shows the handle instead of the user's display name."

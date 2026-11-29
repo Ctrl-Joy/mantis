@@ -1,0 +1,57 @@
+id = "ts-null-find-001"
+language = "typescript"
+kind = "bug"
+title = "Add seat-based price quote endpoint"
+description = "Sales wants a self-serve quote on the pricing page. Adds POST /billing/quote taking a plan id and seat count and returning the monthly and annual price."
+
+[[files]]
+path = "src/billing/plans.ts"
+head = '''
+export interface Plan {
+  id: "starter" | "team" | "enterprise";
+  name: string;
+  monthlyCentsPerSeat: number;
+  minSeats: number;
+}
+
+export const PLANS: readonly Plan[] = [
+  { id: "starter", name: "Starter", monthlyCentsPerSeat: 800, minSeats: 1 },
+  { id: "team", name: "Team", monthlyCentsPerSeat: 1600, minSeats: 3 },
+  { id: "enterprise", name: "Enterprise", monthlyCentsPerSeat: 3200, minSeats: 25 },
+];
+
+export const ANNUAL_DISCOUNT = 0.2;
+'''
+
+[[files]]
+path = "src/billing/quote.ts"
+head = '''
+import { Router } from "express";
+import { ANNUAL_DISCOUNT, PLANS } from "./plans";
+
+export const router = Router();
+
+router.post("/billing/quote", (req, res) => {
+  const { planId, seats } = req.body ?? {};
+  if (!Number.isInteger(seats) || seats < 1 || seats > 10_000) {
+    return res.status(400).json({ error: "seats must be an integer between 1 and 10000" });
+  }
+  const plan = PLANS.find((p) => p.id === planId)!;
+  const billableSeats = Math.max(seats, plan.minSeats);
+  const monthlyCents = billableSeats * plan.monthlyCentsPerSeat;
+  const annualCents = Math.round(monthlyCents * 12 * (1 - ANNUAL_DISCOUNT));
+  return res.json({
+    plan: plan.id,
+    seats: billableSeats,
+    monthlyCents,
+    annualCents,
+  });
+});
+'''
+
+[[bugs]]
+path = "src/billing/quote.ts"
+line_contains = "const plan = PLANS.find((p) => p.id === planId)!;"
+categories = ["null_reference", "error_handling"]
+severity = "medium"
+summary = "planId comes straight from the request body, but the find() result is force-unwrapped with `!`; an unknown planId makes plan undefined and `plan.minSeats` throws a TypeError (500) instead of returning 400."

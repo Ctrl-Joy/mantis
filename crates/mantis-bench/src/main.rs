@@ -96,11 +96,22 @@ async fn main() -> Result<()> {
             let cases = case::load_dir(&cases_dir)?;
             let out = args.opts.get("out").map(PathBuf::from).context("--out DIR is required")?;
             std::fs::create_dir_all(&out)?;
+            let mut index = BTreeMap::new();
             for c in &cases {
                 let dir = repos::materialize(c, &out)?;
+                index.insert(repos::opaque(&c.id), c.id.clone());
                 println!("{}", dir.display());
             }
-            println!("{} repositories: branch `{}` = base, `{}` = the pull request", cases.len(), repos::BASE_BRANCH, repos::PR_BRANCH);
+            // The answer key stays outside the repositories; keep it away from the reviewer.
+            let key = out.with_file_name(format!("{}-index.json", out.file_name().and_then(|n| n.to_str()).unwrap_or("repos")));
+            std::fs::write(&key, serde_json::to_string_pretty(&index)?)?;
+            println!(
+                "{} repositories (opaque names): branch `{}` = base, `{}` = the pull request\nopaque name → case id: {}",
+                cases.len(),
+                repos::BASE_BRANCH,
+                repos::PR_BRANCH,
+                key.display()
+            );
         }
         "run" => {
             let mut cases = case::load_dir(&cases_dir)?;
@@ -179,8 +190,12 @@ async fn main() -> Result<()> {
             let cases = case::load_dir(&cases_dir)?;
             let file = args.opts.get("findings").context("--findings FILE.json is required")?;
             let tool = args.opts.get("tool").cloned().context("--tool NAME is required")?;
+            let raw: HashMap<String, Vec<score::ReportedFinding>> = serde_json::from_str(&std::fs::read_to_string(file)?)
+                .context("findings file: {\"<case id or opaque name>\": [finding, ...]}")?;
+            // Keys may be case ids or the opaque repository names from `generate`.
+            let by_opaque: HashMap<String, String> = cases.iter().map(|c| (repos::opaque(&c.id), c.id.clone())).collect();
             let map: HashMap<String, Vec<score::ReportedFinding>> =
-                serde_json::from_str(&std::fs::read_to_string(file)?).context("findings file: {\"<case id>\": [finding, ...]}")?;
+                raw.into_iter().map(|(k, v)| (by_opaque.get(&k).cloned().unwrap_or(k), v)).collect();
             let results: Vec<score::CaseResult> =
                 cases.iter().map(|c| score::score_case(c, map.get(&c.id).map(Vec::as_slice).unwrap_or(&[]), None)).collect();
             let label = args.opts.get("label").cloned().unwrap_or_else(|| format!("{tool}-{}", chrono::Utc::now().format("%Y%m%d")));

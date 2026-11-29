@@ -1,0 +1,115 @@
+id = "java-swapped-args-001"
+language = "java"
+kind = "bug"
+title = "Put backoff first in RetryPolicy and bump inventory client retries"
+description = "RetryPolicy's constructor now takes (backoffMillis, maxAttempts) to match the order used in retry.yml and the new RetryPolicy.fromConfig. Also raises the inventory client's retry count from 3 to 5 after last week's timeouts."
+
+[[files]]
+path = "src/main/java/com/acme/http/RetryPolicy.java"
+base = '''
+package com.acme.http;
+
+public final class RetryPolicy {
+
+    private final int maxAttempts;
+    private final long backoffMillis;
+
+    public RetryPolicy(int maxAttempts, long backoffMillis) {
+        if (maxAttempts < 1) throw new IllegalArgumentException("maxAttempts must be >= 1");
+        if (backoffMillis < 0) throw new IllegalArgumentException("backoffMillis must be >= 0");
+        this.maxAttempts = maxAttempts;
+        this.backoffMillis = backoffMillis;
+    }
+
+    public int maxAttempts() { return maxAttempts; }
+
+    /** Exponential backoff before the given (1-based) retry attempt. */
+    public long delayBefore(int attempt) {
+        return backoffMillis << Math.min(attempt - 1, 10);
+    }
+}
+'''
+head = '''
+package com.acme.http;
+
+import java.util.Map;
+
+public final class RetryPolicy {
+
+    private final long backoffMillis;
+    private final int maxAttempts;
+
+    public RetryPolicy(long backoffMillis, int maxAttempts) {
+        if (maxAttempts < 1) throw new IllegalArgumentException("maxAttempts must be >= 1");
+        if (backoffMillis < 0) throw new IllegalArgumentException("backoffMillis must be >= 0");
+        this.backoffMillis = backoffMillis;
+        this.maxAttempts = maxAttempts;
+    }
+
+    /** Build from a retry.yml section: {backoffMillis: 200, maxAttempts: 3}. */
+    public static RetryPolicy fromConfig(Map<String, Object> section) {
+        long backoff = ((Number) section.getOrDefault("backoffMillis", 200)).longValue();
+        int attempts = ((Number) section.getOrDefault("maxAttempts", 3)).intValue();
+        return new RetryPolicy(backoff, attempts);
+    }
+
+    public int maxAttempts() { return maxAttempts; }
+
+    /** Exponential backoff before the given (1-based) retry attempt. */
+    public long delayBefore(int attempt) {
+        return backoffMillis << Math.min(attempt - 1, 10);
+    }
+}
+'''
+
+[[files]]
+path = "src/main/java/com/acme/inventory/InventoryClient.java"
+base = '''
+package com.acme.inventory;
+
+import com.acme.http.JsonHttp;
+import com.acme.http.RetryPolicy;
+
+public class InventoryClient {
+
+    private static final RetryPolicy RETRY = new RetryPolicy(3, 200);
+
+    private final JsonHttp http;
+
+    public InventoryClient(JsonHttp http) {
+        this.http = http;
+    }
+
+    public StockLevel stockFor(String sku) {
+        return http.get("/stock/" + sku, StockLevel.class, RETRY);
+    }
+}
+'''
+head = '''
+package com.acme.inventory;
+
+import com.acme.http.JsonHttp;
+import com.acme.http.RetryPolicy;
+
+public class InventoryClient {
+
+    private static final RetryPolicy RETRY = new RetryPolicy(5, 200);
+
+    private final JsonHttp http;
+
+    public InventoryClient(JsonHttp http) {
+        this.http = http;
+    }
+
+    public StockLevel stockFor(String sku) {
+        return http.get("/stock/" + sku, StockLevel.class, RETRY);
+    }
+}
+'''
+
+[[bugs]]
+path = "src/main/java/com/acme/inventory/InventoryClient.java"
+line_contains = "new RetryPolicy(5, 200)"
+categories = ["api_contract", "regression"]
+severity = "medium"
+summary = "Cross-file: RetryPolicy's constructor parameters were swapped to (backoffMillis, maxAttempts), but InventoryClient still passes (attempts, backoff); because int widens to long it compiles silently and now means 200 attempts with 5 ms base backoff, hammering the inventory service on failures."

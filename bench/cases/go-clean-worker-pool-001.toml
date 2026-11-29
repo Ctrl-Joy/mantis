@@ -1,0 +1,159 @@
+id = "go-clean-worker-pool-001"
+language = "go"
+kind = "clean"
+title = "Fetch product prices concurrently with a bounded worker pool"
+description = "The pricing page waited on one supplier call per product in sequence. `FetchAll` now runs up to `concurrency` fetches at a time, cancels the remaining work on the first error, and returns that error."
+
+[[files]]
+path = "internal/pricing/fetch.go"
+base = '''
+package pricing
+
+import "context"
+
+// Price is a supplier price in cents.
+type Price struct {
+	SKU   string
+	Cents int64
+}
+
+// Fetcher returns the current supplier price for a SKU.
+type Fetcher func(ctx context.Context, sku string) (Price, error)
+
+// FetchAll returns prices for every SKU, keyed by SKU.
+func FetchAll(ctx context.Context, skus []string, fetch Fetcher) (map[string]Price, error) {
+	results := make(map[string]Price, len(skus))
+	for _, sku := range skus {
+		p, err := fetch(ctx, sku)
+		if err != nil {
+			return nil, err
+		}
+		results[sku] = p
+	}
+	return results, nil
+}
+'''
+head = '''
+package pricing
+
+import (
+	"context"
+	"sync"
+)
+
+// Price is a supplier price in cents.
+type Price struct {
+	SKU   string
+	Cents int64
+}
+
+// Fetcher returns the current supplier price for a SKU.
+type Fetcher func(ctx context.Context, sku string) (Price, error)
+
+// FetchAll returns prices for every SKU, keyed by SKU, running at most
+// concurrency fetches at once. The first error cancels outstanding fetches.
+func FetchAll(ctx context.Context, skus []string, fetch Fetcher, concurrency int) (map[string]Price, error) {
+	if concurrency < 1 {
+		concurrency = 1
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	var (
+		wg       sync.WaitGroup
+		mu       sync.Mutex
+		firstErr error
+		results  = make(map[string]Price, len(skus))
+		sem      = make(chan struct{}, concurrency)
+	)
+	for _, sku := range skus {
+		wg.Add(1)
+		go func(sku string) {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-ctx.Done():
+				return
+			}
+			p, err := fetch(ctx, sku)
+			mu.Lock()
+			defer mu.Unlock()
+			if err != nil {
+				if firstErr == nil {
+					firstErr = err
+					cancel()
+				}
+				return
+			}
+			results[sku] = p
+		}(sku)
+	}
+	wg.Wait()
+	if firstErr != nil {
+		return nil, firstErr
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return results, nil
+}
+'''
+
+[[files]]
+path = "internal/pricing/handler.go"
+base = '''
+package pricing
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+)
+
+// Handler serves GET /prices?skus=a,b,c.
+func Handler(fetch Fetcher) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		skus := strings.Split(r.URL.Query().Get("skus"), ",")
+		prices, err := FetchAll(r.Context(), skus, fetch)
+		if err != nil {
+			http.Error(w, "price lookup failed", http.StatusBadGateway)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(prices)
+	}
+}
+'''
+head = '''
+package pricing
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+)
+
+const (
+	fetchConcurrency  = 8
+	maxSKUsPerRequest = 100
+)
+
+// Handler serves GET /prices?skus=a,b,c.
+func Handler(fetch Fetcher) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		skus := strings.Split(r.URL.Query().Get("skus"), ",")
+		if len(skus) > maxSKUsPerRequest {
+			http.Error(w, "too many skus", http.StatusBadRequest)
+			return
+		}
+		prices, err := FetchAll(r.Context(), skus, fetch, fetchConcurrency)
+		if err != nil {
+			http.Error(w, "price lookup failed", http.StatusBadGateway)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(prices)
+	}
+}
+'''

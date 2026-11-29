@@ -1,0 +1,64 @@
+id = "py-swallowed-exception-001"
+language = "python"
+kind = "bug"
+title = "Don't let one failed payout abort the whole batch"
+description = "Previously a single gateway error aborted the nightly payout run and left every later payout unprocessed until the next night. Each transfer is now handled independently so the batch always runs to the end."
+
+[[files]]
+path = "jobs/payouts.py"
+base = '''
+"""Nightly job that pays out seller balances."""
+import logging
+from datetime import datetime, timezone
+
+from payments.gateway import Gateway
+from payments.models import Payout
+
+log = logging.getLogger(__name__)
+
+
+def run_payouts(session, gateway: Gateway) -> int:
+    """Transfer every pending payout; return how many were processed."""
+    pending = session.query(Payout).filter_by(status="pending").all()
+    now = datetime.now(timezone.utc)
+    for payout in pending:
+        gateway.transfer(payout.account_id, payout.amount_cents)
+        payout.status = "paid"
+        payout.paid_at = now
+        session.commit()
+    log.info("processed %d payouts", len(pending))
+    return len(pending)
+'''
+head = '''
+"""Nightly job that pays out seller balances."""
+import logging
+from datetime import datetime, timezone
+
+from payments.gateway import Gateway
+from payments.models import Payout
+
+log = logging.getLogger(__name__)
+
+
+def run_payouts(session, gateway: Gateway) -> int:
+    """Transfer every pending payout; return how many were processed."""
+    pending = session.query(Payout).filter_by(status="pending").all()
+    now = datetime.now(timezone.utc)
+    for payout in pending:
+        try:
+            gateway.transfer(payout.account_id, payout.amount_cents)
+        except Exception:
+            log.debug("transfer failed for payout %s", payout.id)
+        payout.status = "paid"
+        payout.paid_at = now
+        session.commit()
+    log.info("processed %d payouts", len(pending))
+    return len(pending)
+'''
+
+[[bugs]]
+path = "jobs/payouts.py"
+line_contains = "except Exception:"
+categories = ["error_handling", "logic_error"]
+severity = "high"
+summary = "Every exception from the transfer is swallowed (logged only at debug) and execution falls through to mark the payout as paid, so failed transfers are recorded as paid and never retried."

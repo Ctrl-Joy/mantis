@@ -1,0 +1,69 @@
+id = "js-off-by-one-001"
+language = "javascript"
+kind = "bug"
+title = "Paginate the product listing endpoint"
+description = "The product catalogue is too large to return in one response. GET /api/products now accepts `page` (1-based, default 1) and `perPage` (default 20, max 100) and returns pagination metadata."
+
+[[files]]
+path = "server/routes/products.js"
+base = '''
+'use strict';
+
+const express = require('express');
+const catalog = require('../services/catalog');
+
+const router = express.Router();
+
+// GET /api/products
+router.get('/api/products', async (req, res, next) => {
+  try {
+    const products = await catalog.listActive();
+    res.json({ items: products });
+  } catch (err) {
+    next(err);
+  }
+});
+
+module.exports = router;
+'''
+head = '''
+'use strict';
+
+const express = require('express');
+const catalog = require('../services/catalog');
+
+const router = express.Router();
+const DEFAULT_PER_PAGE = 20;
+const MAX_PER_PAGE = 100;
+
+// GET /api/products?page=1&perPage=20   (page is 1-based)
+router.get('/api/products', async (req, res, next) => {
+  try {
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const perPage = Math.min(
+      MAX_PER_PAGE,
+      Math.max(1, parseInt(req.query.perPage, 10) || DEFAULT_PER_PAGE),
+    );
+    const products = await catalog.listActive();
+    const offset = page * perPage;
+    res.json({
+      items: products.slice(offset, offset + perPage),
+      page,
+      perPage,
+      total: products.length,
+      totalPages: Math.ceil(products.length / perPage),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+module.exports = router;
+'''
+
+[[bugs]]
+path = "server/routes/products.js"
+line_contains = "const offset = page * perPage;"
+categories = ["logic_error", "edge_case"]
+severity = "medium"
+summary = "Off-by-one: page is 1-based but the offset is computed as page * perPage, so page 1 starts at item 20; the first page of products is never returned and the last page is always empty."

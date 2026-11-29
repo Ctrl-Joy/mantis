@@ -1,0 +1,84 @@
+id = "rs-path-traversal-001"
+language = "rust"
+kind = "bug"
+title = "Serve ticket attachments from local storage"
+description = "Attachments were proxied from S3; small self-hosted installs keep them on local disk. Adds GET /attachments?name=... which streams the file from the attachments directory."
+
+[[files]]
+path = "src/routes/attachments.rs"
+head = '''
+use std::path::PathBuf;
+
+use axum::{
+    extract::Query,
+    http::{header, StatusCode},
+    response::IntoResponse,
+};
+use serde::Deserialize;
+
+const ATTACHMENTS_DIR: &str = "/var/lib/helpdesk/attachments";
+
+#[derive(Deserialize)]
+pub struct AttachmentQuery {
+    name: String,
+}
+
+/// GET /attachments?name=<ticket-id>/<file>
+pub async fn get_attachment(
+    Query(q): Query<AttachmentQuery>,
+) -> Result<impl IntoResponse, StatusCode> {
+    if q.name.is_empty() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let path = PathBuf::from(ATTACHMENTS_DIR).join(&q.name);
+    let bytes = tokio::fs::read(&path).await.map_err(|err| match err.kind() {
+        std::io::ErrorKind::NotFound => StatusCode::NOT_FOUND,
+        _ => StatusCode::INTERNAL_SERVER_ERROR,
+    })?;
+    let mime = mime_guess::from_path(&path).first_or_octet_stream();
+    Ok((
+        [
+            (header::CONTENT_TYPE, mime.to_string()),
+            (header::CONTENT_DISPOSITION, "attachment".to_string()),
+        ],
+        bytes,
+    ))
+}
+'''
+
+[[files]]
+path = "src/router.rs"
+base = '''
+use axum::{routing::get, Router};
+
+use crate::routes::{health, tickets};
+
+/// Build the HTTP router for the helpdesk API.
+pub fn build() -> Router {
+    Router::new()
+        .route("/health", get(health::check))
+        .route("/tickets", get(tickets::index))
+        .route("/tickets/:id", get(tickets::show))
+}
+'''
+head = '''
+use axum::{routing::get, Router};
+
+use crate::routes::{attachments, health, tickets};
+
+/// Build the HTTP router for the helpdesk API.
+pub fn build() -> Router {
+    Router::new()
+        .route("/health", get(health::check))
+        .route("/tickets", get(tickets::index))
+        .route("/tickets/:id", get(tickets::show))
+        .route("/attachments", get(attachments::get_attachment))
+}
+'''
+
+[[bugs]]
+path = "src/routes/attachments.rs"
+line_contains = "PathBuf::from(ATTACHMENTS_DIR).join(&q.name)"
+categories = ["injection", "auth_z"]
+severity = "high"
+summary = "Path traversal: the user-supplied name is joined onto the attachments directory unchecked; `../../../etc/passwd` escapes it and an absolute path replaces the base entirely (PathBuf::join semantics), so any file readable by the service can be downloaded."

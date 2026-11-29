@@ -1,0 +1,91 @@
+id = "rs-mutex-await-001"
+language = "rust"
+kind = "bug"
+title = "Move OAuth token refresh to the async HTTP client"
+description = "The token cache still used reqwest::blocking, which is not allowed inside the Tokio runtime. Ports `TokenCache::token` to async reqwest; the cached token is reused until 60 s before expiry."
+
+[[files]]
+path = "src/auth/token_cache.rs"
+base = '''
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+struct TokenResponse {
+    access_token: String,
+    expires_in: u64,
+}
+
+struct Cached {
+    value: String,
+    expires_at: Instant,
+}
+
+pub struct TokenCache {
+    client: reqwest::blocking::Client,
+    token_url: String,
+    inner: Mutex<Option<Cached>>,
+}
+
+impl TokenCache {
+    pub fn token(&self) -> Result<String, reqwest::Error> {
+        let mut guard = self.inner.lock().unwrap();
+        if let Some(cached) = guard.as_ref() {
+            if cached.expires_at > Instant::now() {
+                return Ok(cached.value.clone());
+            }
+        }
+        let resp: TokenResponse = self.client.post(&self.token_url).send()?.json()?;
+        let expires_at = Instant::now() + Duration::from_secs(resp.expires_in.saturating_sub(60));
+        *guard = Some(Cached { value: resp.access_token.clone(), expires_at });
+        Ok(resp.access_token)
+    }
+}
+'''
+head = '''
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+struct TokenResponse {
+    access_token: String,
+    expires_in: u64,
+}
+
+struct Cached {
+    value: String,
+    expires_at: Instant,
+}
+
+pub struct TokenCache {
+    client: reqwest::Client,
+    token_url: String,
+    inner: Mutex<Option<Cached>>,
+}
+
+impl TokenCache {
+    pub async fn token(&self) -> Result<String, reqwest::Error> {
+        let mut guard = self.inner.lock().unwrap();
+        if let Some(cached) = guard.as_ref() {
+            if cached.expires_at > Instant::now() {
+                return Ok(cached.value.clone());
+            }
+        }
+        let resp: TokenResponse = self.client.post(&self.token_url).send().await?.json().await?;
+        let expires_at = Instant::now() + Duration::from_secs(resp.expires_in.saturating_sub(60));
+        *guard = Some(Cached { value: resp.access_token.clone(), expires_at });
+        Ok(resp.access_token)
+    }
+}
+'''
+
+[[bugs]]
+path = "src/auth/token_cache.rs"
+line_contains = ".send().await?.json().await?"
+categories = ["concurrency"]
+severity = "high"
+summary = "A std::sync::MutexGuard is held across the token request's .await points (clippy::await_holding_lock). While one task awaits the HTTP call, other tasks calling token() block their executor thread on lock(), which can deadlock the runtime; the future is also !Send. Release the guard before awaiting or use tokio::sync::Mutex."

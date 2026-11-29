@@ -1,0 +1,84 @@
+id = "js-ssrf-001"
+language = "javascript"
+kind = "bug"
+title = "Proxy external images in rendered markdown"
+description = "Mixed-content warnings appear when users embed http:// images in posts. Adds GET /api/image-proxy?src=... which fetches the image server-side and streams it back over HTTPS with a cache header."
+
+[[files]]
+path = "server/routes/imageProxy.js"
+head = '''
+'use strict';
+
+const express = require('express');
+
+const router = express.Router();
+const MAX_BYTES = 5 * 1024 * 1024;
+
+router.get('/api/image-proxy', async (req, res, next) => {
+  const src = req.query.src;
+  if (typeof src !== 'string' || !/^https?:\/\//i.test(src)) {
+    return res.status(400).json({ error: 'src must be an absolute http(s) URL' });
+  }
+  try {
+    const upstream = await fetch(src, { redirect: 'follow' });
+    if (!upstream.ok) {
+      return res.status(502).json({ error: `upstream returned ${upstream.status}` });
+    }
+    const type = upstream.headers.get('content-type') || '';
+    if (!/^image\/(png|jpeg|gif|webp)$/.test(type)) {
+      return res.status(415).json({ error: 'not a supported image type' });
+    }
+    if (Number(upstream.headers.get('content-length') || 0) > MAX_BYTES) {
+      return res.status(413).json({ error: 'image too large' });
+    }
+    const body = Buffer.from(await upstream.arrayBuffer());
+    if (body.length > MAX_BYTES) {
+      return res.status(413).json({ error: 'image too large' });
+    }
+    res.set('Content-Type', type);
+    res.set('X-Content-Type-Options', 'nosniff');
+    res.set('Cache-Control', 'public, max-age=86400');
+    return res.send(body);
+  } catch (err) {
+    return next(err);
+  }
+});
+
+module.exports = router;
+'''
+
+[[files]]
+path = "server/app.js"
+base = '''
+'use strict';
+
+const express = require('express');
+const postsRouter = require('./routes/posts');
+
+const app = express();
+app.use(express.json());
+app.use(postsRouter);
+
+module.exports = app;
+'''
+head = '''
+'use strict';
+
+const express = require('express');
+const postsRouter = require('./routes/posts');
+const imageProxyRouter = require('./routes/imageProxy');
+
+const app = express();
+app.use(express.json());
+app.use(postsRouter);
+app.use(imageProxyRouter);
+
+module.exports = app;
+'''
+
+[[bugs]]
+path = "server/routes/imageProxy.js"
+line_contains = "await fetch(src, { redirect: 'follow' })"
+categories = ["injection", "insecure_config"]
+severity = "high"
+summary = "SSRF: the server fetches any user-supplied URL (following redirects) with no host allowlist or private/loopback/link-local range blocking, so an anonymous caller can make the server send requests to internal services and cloud metadata (169.254.169.254), probe them via the echoed upstream status, and read any image-typed internal response."

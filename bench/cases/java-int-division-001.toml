@@ -1,0 +1,87 @@
+id = "java-int-division-001"
+language = "java"
+kind = "bug"
+title = "Show onboarding checklist progress as a percentage"
+description = "The onboarding widget now shows a progress bar. Adds `completionPercent()` to the checklist and includes it in the API response."
+
+[[files]]
+path = "src/main/java/com/acme/onboarding/Checklist.java"
+base = '''
+package com.acme.onboarding;
+
+import java.util.List;
+
+public final class Checklist {
+
+    private final List<Task> tasks;
+
+    public Checklist(List<Task> tasks) {
+        this.tasks = List.copyOf(tasks);
+    }
+
+    public List<Task> tasks() {
+        return tasks;
+    }
+
+    public long completedCount() {
+        return tasks.stream().filter(Task::done).count();
+    }
+}
+'''
+head = '''
+package com.acme.onboarding;
+
+import java.util.List;
+
+public final class Checklist {
+
+    private final List<Task> tasks;
+
+    public Checklist(List<Task> tasks) {
+        this.tasks = List.copyOf(tasks);
+    }
+
+    public List<Task> tasks() {
+        return tasks;
+    }
+
+    public long completedCount() {
+        return tasks.stream().filter(Task::done).count();
+    }
+
+    /** Percentage of tasks done, from 0 to 100. An empty checklist counts as complete. */
+    public int completionPercent() {
+        int total = tasks.size();
+        if (total == 0) {
+            return 100;
+        }
+        int completed = (int) completedCount();
+        return completed / total * 100;
+    }
+}
+'''
+
+[[files]]
+path = "src/main/java/com/acme/onboarding/ChecklistResponse.java"
+head = '''
+package com.acme.onboarding;
+
+import java.util.List;
+
+public record ChecklistResponse(List<Task> tasks, long completed, int percent) {
+
+    public static ChecklistResponse from(Checklist checklist) {
+        return new ChecklistResponse(
+            checklist.tasks(),
+            checklist.completedCount(),
+            checklist.completionPercent());
+    }
+}
+'''
+
+[[bugs]]
+path = "src/main/java/com/acme/onboarding/Checklist.java"
+line_contains = "return completed / total * 100;"
+categories = ["logic_error"]
+severity = "medium"
+summary = "Integer division happens before the multiplication, so completed / total is 0 for any partially finished checklist and the percentage is always 0 until every task is done (then 100); it should be completed * 100 / total."

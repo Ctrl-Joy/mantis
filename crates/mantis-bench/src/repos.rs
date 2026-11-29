@@ -10,6 +10,14 @@ use std::process::Command;
 pub const BASE_BRANCH: &str = "main";
 pub const PR_BRANCH: &str = "pr";
 
+/// Opaque, stable name for a case. Case ids describe the planted defect
+/// (`py-sqli-001`), so nothing a reviewer can see — directory, repository
+/// name, README, branch, PR title — may contain them.
+pub fn opaque(case_id: &str) -> String {
+    use sha2::{Digest, Sha256};
+    format!("case-{}", &hex::encode(Sha256::digest(case_id.as_bytes()))[..10])
+}
+
 fn git(dir: &Path, args: &[&str]) -> Result<()> {
     let out = Command::new("git")
         .args(args)
@@ -42,15 +50,16 @@ fn write(dir: &Path, rel: &str, content: &str) -> Result<()> {
     Ok(())
 }
 
-/// Create `<root>/<case id>` (replacing an existing one) and return its path.
+/// Create `<root>/<opaque name>` (replacing an existing one) and return its path.
 pub fn materialize(case: &Case, root: &Path) -> Result<PathBuf> {
-    let dir = root.join(&case.id);
+    let name = opaque(&case.id);
+    let dir = root.join(&name);
     if dir.exists() {
         std::fs::remove_dir_all(&dir)?;
     }
     std::fs::create_dir_all(&dir)?;
     git(&dir, &["init", "-q", "-b", BASE_BRANCH])?;
-    write(&dir, "README.md", &format!("# {}\n\nMANTIS benchmark case `{}` ({}).\n", case.id, case.id, case.language))?;
+    write(&dir, "README.md", &format!("# {name}\n\nA small {} project.\n", case.language))?;
     for f in &case.files {
         if let Some(base) = f.base.as_deref().filter(|b| !b.is_empty()) {
             write(&dir, &f.path, base)?;

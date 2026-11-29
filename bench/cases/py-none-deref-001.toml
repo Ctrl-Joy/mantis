@@ -1,0 +1,111 @@
+id = "py-none-deref-001"
+language = "python"
+kind = "bug"
+title = "Return None from find_by_email instead of raising; block disabled accounts"
+description = "Exceptions for a normal \"not found\" case made the repository awkward to use, so `UserRepository.find_by_email` now returns `Optional[User]`. Login also normalises the email and rejects disabled accounts."
+
+[[files]]
+path = "accounts/repository.py"
+base = '''
+"""In-memory user repository used by the auth service."""
+from dataclasses import dataclass
+
+
+class UserNotFound(Exception):
+    pass
+
+
+@dataclass
+class User:
+    id: int
+    email: str
+    password_hash: str
+    disabled: bool = False
+
+
+class UserRepository:
+    def __init__(self) -> None:
+        self._by_email: dict[str, User] = {}
+
+    def add(self, user: User) -> None:
+        self._by_email[user.email] = user
+
+    def find_by_email(self, email: str) -> User:
+        """Return the user with this email or raise UserNotFound."""
+        try:
+            return self._by_email[email]
+        except KeyError:
+            raise UserNotFound(email) from None
+'''
+head = '''
+"""In-memory user repository used by the auth service."""
+from dataclasses import dataclass
+from typing import Optional
+
+
+@dataclass
+class User:
+    id: int
+    email: str
+    password_hash: str
+    disabled: bool = False
+
+
+class UserRepository:
+    def __init__(self) -> None:
+        self._by_email: dict[str, User] = {}
+
+    def add(self, user: User) -> None:
+        self._by_email[user.email.lower()] = user
+
+    def find_by_email(self, email: str) -> Optional[User]:
+        """Return the user with this email, or None if there is none."""
+        return self._by_email.get(email.lower())
+'''
+
+[[files]]
+path = "accounts/auth.py"
+base = '''
+"""Credential checks for the login endpoint."""
+from accounts.passwords import check_password
+from accounts.repository import User, UserNotFound, UserRepository
+
+
+class InvalidCredentials(Exception):
+    pass
+
+
+def login(repo: UserRepository, email: str, password: str) -> User:
+    """Return the user for valid credentials, else raise InvalidCredentials."""
+    try:
+        user = repo.find_by_email(email)
+    except UserNotFound:
+        raise InvalidCredentials() from None
+    if not check_password(password, user.password_hash):
+        raise InvalidCredentials()
+    return user
+'''
+head = '''
+"""Credential checks for the login endpoint."""
+from accounts.passwords import check_password
+from accounts.repository import User, UserRepository
+
+
+class InvalidCredentials(Exception):
+    pass
+
+
+def login(repo: UserRepository, email: str, password: str) -> User:
+    """Return the user for valid credentials, else raise InvalidCredentials."""
+    user = repo.find_by_email(email.strip())
+    if user.disabled or not check_password(password, user.password_hash):
+        raise InvalidCredentials()
+    return user
+'''
+
+[[bugs]]
+path = "accounts/auth.py"
+line_contains = "if user.disabled or not check_password"
+categories = ["null_reference", "error_handling", "api_contract"]
+severity = "medium"
+summary = "Cross-file: repository.py changes find_by_email to return None for unknown emails, but auth.login dereferences the result without a None check, so a login attempt with an unknown email raises AttributeError (500) instead of InvalidCredentials."

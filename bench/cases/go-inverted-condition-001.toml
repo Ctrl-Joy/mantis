@@ -1,0 +1,63 @@
+id = "go-inverted-condition-001"
+language = "go"
+kind = "bug"
+title = "Send Retry-After header on rate-limited responses"
+description = "Clients had no way to know when to retry after a 429. The rate-limit middleware now sets Retry-After to the limiter window and logs rejected keys."
+
+[[files]]
+path = "internal/httpx/ratelimit.go"
+base = '''
+package httpx
+
+import (
+	"net/http"
+
+	"example.com/api/internal/limiter"
+)
+
+// RateLimit rejects requests from clients that exceed lim.
+func RateLimit(lim *limiter.Limiter, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		key := ClientKey(r)
+		if !lim.Allow(key) {
+			http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+'''
+head = '''
+package httpx
+
+import (
+	"log/slog"
+	"net/http"
+	"strconv"
+
+	"example.com/api/internal/limiter"
+)
+
+// RateLimit rejects requests from clients that exceed lim.
+func RateLimit(lim *limiter.Limiter, next http.Handler) http.Handler {
+	retryAfter := strconv.Itoa(int(lim.Window().Seconds()))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		key := ClientKey(r)
+		allowed := lim.Allow(key)
+		if !allowed {
+			next.ServeHTTP(w, r)
+			return
+		}
+		slog.Warn("rate limit exceeded", "key", key, "path", r.URL.Path)
+		w.Header().Set("Retry-After", retryAfter)
+		http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
+	})
+}
+'''
+
+[[bugs]]
+path = "internal/httpx/ratelimit.go"
+line_contains = "if !allowed {"
+categories = ["logic_error"]
+severity = "high"
+summary = "Inverted condition after the restructure: requests that the limiter rejects are now served, and every request within the limit gets a 429, so normal clients are blocked and abusive ones are not limited."

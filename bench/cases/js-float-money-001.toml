@@ -1,0 +1,70 @@
+id = "js-float-money-001"
+language = "javascript"
+kind = "bug"
+title = "Mark invoices paid when partial payments cover the total"
+description = "Customers can now pay an invoice in several instalments. `settleInvoice` sums the recorded payments and sets the status to paid, partially_paid or overpaid."
+
+[[files]]
+path = "billing/settle.js"
+head = '''
+'use strict';
+
+/**
+ * @typedef {{ id: string, total: number, status: string }} Invoice  total in dollars, e.g. 30.3
+ * @typedef {{ invoiceId: string, amount: number }} Payment          amount in dollars, e.g. 10.1
+ */
+
+/**
+ * Update the invoice status from the payments recorded against it.
+ * @param {Invoice} invoice
+ * @param {Payment[]} payments
+ * @returns {Invoice}
+ */
+function settleInvoice(invoice, payments) {
+  const paid = payments
+    .filter((p) => p.invoiceId === invoice.id)
+    .reduce((sum, p) => sum + p.amount, 0);
+
+  let status;
+  if (paid === invoice.total) {
+    status = 'paid';
+  } else if (paid > invoice.total) {
+    status = 'overpaid';
+  } else {
+    status = paid > 0 ? 'partially_paid' : 'open';
+  }
+  return { ...invoice, status };
+}
+
+module.exports = { settleInvoice };
+'''
+
+[[files]]
+path = "billing/settle.test.js"
+head = '''
+'use strict';
+
+const { settleInvoice } = require('./settle');
+
+test('single full payment marks the invoice paid', () => {
+  const inv = { id: 'i1', total: 50, status: 'open' };
+  expect(settleInvoice(inv, [{ invoiceId: 'i1', amount: 50 }]).status).toBe('paid');
+});
+
+test('partial payment', () => {
+  const inv = { id: 'i1', total: 50, status: 'open' };
+  expect(settleInvoice(inv, [{ invoiceId: 'i1', amount: 20 }]).status).toBe('partially_paid');
+});
+
+test('ignores payments for other invoices', () => {
+  const inv = { id: 'i1', total: 50, status: 'open' };
+  expect(settleInvoice(inv, [{ invoiceId: 'i2', amount: 50 }]).status).toBe('open');
+});
+'''
+
+[[bugs]]
+path = "billing/settle.js"
+line_contains = "if (paid === invoice.total) {"
+categories = ["logic_error", "edge_case"]
+severity = "medium"
+summary = "Dollar amounts are summed as binary floats and compared with ===; instalments such as 10.1 + 20.2 sum to 30.299999999999997, so an exactly paid 30.30 invoice is classified partially_paid (or overpaid). Use integer cents or a tolerance."
