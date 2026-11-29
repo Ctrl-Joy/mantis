@@ -43,7 +43,12 @@ fn cfg() -> OrchestratorConfig {
     OrchestratorConfig { task_timeout: Duration::from_secs(20), ..Default::default() }
 }
 
-async fn run(orch: &Orchestrator, c: FakeCodeContext, config: ReviewConfig, workdir: Option<PathBuf>) -> (ReviewReport, Arc<RecordingSink>) {
+async fn run(
+    orch: &Orchestrator,
+    c: FakeCodeContext,
+    config: ReviewConfig,
+    workdir: Option<PathBuf>,
+) -> (ReviewReport, Arc<RecordingSink>) {
     let req = request(&c, config);
     let sink = Arc::new(RecordingSink::default());
     let rep = orch.run_detailed(Arc::new(c), req, sink.clone(), CancellationToken::new(), workdir).await.unwrap();
@@ -55,7 +60,12 @@ async fn a_sql_injection_secret_and_swallowed_error() {
     let orch = Orchestrator::new(Arc::new(ProviderRouter::mock()), None, cfg());
     let (rep, sink) = run(&orch, ctx(), ReviewConfig::default(), None).await;
     let o = &rep.outcome;
-    let find = |cat: FindingCategory| o.findings.iter().find(|f| f.category == cat).unwrap_or_else(|| panic!("no {cat:?} in {:#?}\nrejected: {:#?}", o.findings, o.rejected));
+    let find = |cat: FindingCategory| {
+        o.findings
+            .iter()
+            .find(|f| f.category == cat)
+            .unwrap_or_else(|| panic!("no {cat:?} in {:#?}\nrejected: {:#?}", o.findings, o.rejected))
+    };
 
     let sqli = find(FindingCategory::Injection);
     assert_eq!(sqli.location.path, "app/db.py");
@@ -82,7 +92,11 @@ async fn a_sql_injection_secret_and_swallowed_error() {
     assert!(o.summary.contains("mock provider"));
     assert_eq!(rep.resolved_fingerprints, vec!["stale-fingerprint".to_string()]);
     // runtime validation disabled by default → blocked note, never a pass
-    let verify = rep.task_results.iter().find(|r| r.agent == AgentKind::Testing && r.notes.iter().any(|n| n.text.starts_with("blocked:"))).expect("blocked note");
+    let verify = rep
+        .task_results
+        .iter()
+        .find(|r| r.agent == AgentKind::Testing && r.notes.iter().any(|n| n.text.starts_with("blocked:")))
+        .expect("blocked note");
     assert_eq!(verify.status, TaskStatus::Succeeded);
     assert!(!sink.events.lock().unwrap().is_empty());
     assert!(sink.finished.lock().unwrap().iter().all(|r| r.status == TaskStatus::Succeeded));
@@ -119,7 +133,17 @@ fn scripted(kind: AgentKind, findings: Vec<Finding>) -> Arc<dyn Agent> {
 
 fn finding_at(agent: AgentKind, title: &str, cat: FindingCategory, line: u32, snippet: &str) -> Finding {
     let loc = CodeLocation { path: "app/db.py".into(), lines: LineRange::single(line) };
-    new_finding(agent, title, "body", cat, Severity::Medium, 0.6, FindingSource::Static, loc.clone(), vec![Evidence::Code { location: loc, snippet: snippet.into() }])
+    new_finding(
+        agent,
+        title,
+        "body",
+        cat,
+        Severity::Medium,
+        0.6,
+        FindingSource::Static,
+        loc.clone(),
+        vec![Evidence::Code { location: loc, snippet: snippet.into() }],
+    )
 }
 
 #[tokio::test]
@@ -127,7 +151,8 @@ async fn b_duplicates_from_two_agents_merge() {
     let l = line_of(HEAD, "except Exception");
     let a = finding_at(AgentKind::Logic, "Exception swallowed", FindingCategory::ErrorHandling, l, "except Exception:");
     let b = finding_at(AgentKind::Quality, "Silent except block", FindingCategory::ErrorHandling, l, "except Exception:");
-    let orch = Orchestrator::new(Arc::new(ProviderRouter::mock()), None, cfg()).with_agents(vec![scripted(AgentKind::Logic, vec![a]), scripted(AgentKind::Quality, vec![b])]);
+    let orch = Orchestrator::new(Arc::new(ProviderRouter::mock()), None, cfg())
+        .with_agents(vec![scripted(AgentKind::Logic, vec![a]), scripted(AgentKind::Quality, vec![b])]);
     let (rep, _) = run(&orch, ctx(), ReviewConfig::default(), None).await;
     let o = rep.outcome;
     assert_eq!(o.findings.len(), 1, "{:#?}", o.findings);
@@ -163,7 +188,8 @@ async fn d_timeout_and_cancellation_keep_remaining_results() {
     let slow: Arc<dyn Agent> = Arc::new(Scripted { kind: AgentKind::Logic, findings: vec![], delay: Duration::from_secs(30), fail: false });
     let mut c = cfg();
     c.task_timeout = Duration::from_millis(200);
-    let orch = Orchestrator::new(Arc::new(ProviderRouter::mock()), None, c).with_agents(vec![slow.clone(), scripted(AgentKind::Quality, vec![ok.clone()])]);
+    let orch = Orchestrator::new(Arc::new(ProviderRouter::mock()), None, c)
+        .with_agents(vec![slow.clone(), scripted(AgentKind::Quality, vec![ok.clone()])]);
     let (rep, _) = run(&orch, ctx(), ReviewConfig::default(), None).await;
     let st = |k| rep.task_results.iter().find(|r| r.agent == k).unwrap().status;
     assert_eq!(st(AgentKind::Logic), TaskStatus::TimedOut);
@@ -172,7 +198,8 @@ async fn d_timeout_and_cancellation_keep_remaining_results() {
     assert_eq!(rep.outcome.stats.tasks_failed, 1);
 
     // cancellation
-    let orch = Orchestrator::new(Arc::new(ProviderRouter::mock()), None, cfg()).with_agents(vec![slow, scripted(AgentKind::Quality, vec![ok])]);
+    let orch =
+        Orchestrator::new(Arc::new(ProviderRouter::mock()), None, cfg()).with_agents(vec![slow, scripted(AgentKind::Quality, vec![ok])]);
     let c = ctx();
     let req = request(&c, ReviewConfig::default());
     let cancel = CancellationToken::new();
@@ -199,7 +226,16 @@ impl LlmProvider for GenTest {
     }
     async fn complete(&self, req: &CompletionRequest) -> Result<CompletionResponse> {
         let v = serde_json::json!({"files": [{"path": "tests/test_repro.py", "content": "def test_repro():\n    assert False\n"}], "command": "pytest -q tests/test_repro.py", "rationale": "repro"});
-        Ok(CompletionResponse { text: v.to_string(), json: Some(v), input_tokens: 10, output_tokens: 10, model: req.model.clone(), provider: "gen".into(), latency_ms: 1, stop_reason: None })
+        Ok(CompletionResponse {
+            text: v.to_string(),
+            json: Some(v),
+            input_tokens: 10,
+            output_tokens: 10,
+            model: req.model.clone(),
+            provider: "gen".into(),
+            latency_ms: 1,
+            stop_reason: None,
+        })
     }
     async fn stream(&self, _: &CompletionRequest) -> Result<BoxStream<'static, Result<StreamChunk>>> {
         Err(MantisError::Internal("unused".into()))
@@ -207,7 +243,12 @@ impl LlmProvider for GenTest {
 }
 
 fn testing_router() -> Arc<ProviderRouter> {
-    Arc::new(ProviderRouter::builder().provider("gen", Arc::new(GenTest), "gen-1", ProviderLimits::default()).role("testing", vec![RoleTarget::new("gen", "gen-1")]).build())
+    Arc::new(
+        ProviderRouter::builder()
+            .provider("gen", Arc::new(GenTest), "gen-1", ProviderLimits::default())
+            .role("testing", vec![RoleTarget::new("gen", "gen-1")])
+            .build(),
+    )
 }
 
 #[tokio::test]
@@ -241,7 +282,13 @@ async fn f_failed_dependency_skips_dependents() {
     let (rep, sink) = run(&orch, ctx(), ReviewConfig::default(), None).await;
     let logic = rep.task_results.iter().find(|r| r.agent == AgentKind::Logic).unwrap();
     assert_eq!(logic.status, TaskStatus::Failed);
-    let verify = rep.task_results.iter().find(|r| r.agent == AgentKind::Testing && rep.tasks.iter().any(|t| t.id == r.task_id && matches!(t.scope, TaskScope::Verify { .. }))).unwrap();
+    let verify = rep
+        .task_results
+        .iter()
+        .find(|r| {
+            r.agent == AgentKind::Testing && rep.tasks.iter().any(|t| t.id == r.task_id && matches!(t.scope, TaskScope::Verify { .. }))
+        })
+        .unwrap();
     assert_eq!(verify.status, TaskStatus::Skipped);
     assert!(verify.error.as_ref().unwrap().contains("dependency"));
     let coverage = rep.task_results.iter().find(|r| r.agent == AgentKind::Testing && r.task_id != verify.task_id).unwrap();
@@ -271,7 +318,11 @@ async fn g_static_findings_survive_a_hanging_model() {
         .provider("hang", Arc::new(Hang), "hang-1", ProviderLimits::default())
         .role("security", vec![RoleTarget::new("hang", "hang-1")])
         .build();
-    let orch = Orchestrator::new(Arc::new(router), None, OrchestratorConfig { task_timeout: Duration::from_secs(2), max_retries: 0, ..Default::default() });
+    let orch = Orchestrator::new(
+        Arc::new(router),
+        None,
+        OrchestratorConfig { task_timeout: Duration::from_secs(2), max_retries: 0, ..Default::default() },
+    );
     let (rep, _) = run(&orch, ctx(), ReviewConfig::default(), None).await;
     let sec: Vec<_> = rep.task_results.iter().filter(|r| r.agent == AgentKind::Security).collect();
     assert!(sec.iter().all(|r| r.status == TaskStatus::TimedOut), "security should time out: {sec:#?}");

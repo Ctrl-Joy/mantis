@@ -235,10 +235,7 @@ impl<'s> Extractor<'s> {
             qualified_name,
             kind: def.kind,
             language: self.lang,
-            location: CodeLocation {
-                path: self.path.to_string(),
-                lines: LineRange::new(start_line(def.outer), end_line(def.outer)),
-            },
+            location: CodeLocation { path: self.path.to_string(), lines: LineRange::new(start_line(def.outer), end_line(def.outer)) },
             signature,
             doc,
             parent: parent_id,

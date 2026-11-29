@@ -33,7 +33,14 @@ fn remove_container() {
 /// Remove containers whose owning test process no longer exists.
 fn sweep_orphans() {
     let Ok(out) = Command::new("docker")
-        .args(["ps", "-a", "--filter", &format!("label={OWNER_LABEL}"), "--format", &format!("{{{{.ID}}}} {{{{.Label \"{OWNER_LABEL}\"}}}}")])
+        .args([
+            "ps",
+            "-a",
+            "--filter",
+            &format!("label={OWNER_LABEL}"),
+            "--format",
+            &format!("{{{{.ID}}}} {{{{.Label \"{OWNER_LABEL}\"}}}}"),
+        ])
         .output()
     else {
         return;

@@ -155,13 +155,7 @@ impl Db {
                AND f.status <> 'rejected' AND f.created_at >= now() - make_interval(days => $3)
              GROUP BY 1 ORDER BY 2 DESC, 1"
         );
-        sqlx::query_as::<_, Bucket>(&sql)
-            .bind(s.org_id)
-            .bind(s.repo_id)
-            .bind(s.days)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(db_err)
+        sqlx::query_as::<_, Bucket>(&sql).bind(s.org_id).bind(s.repo_id).bind(s.days).fetch_all(&self.pool).await.map_err(db_err)
     }
 
     pub async fn repo_breakdown(&self, s: Scope) -> Result<Vec<RepoBreakdown>> {
@@ -246,13 +240,7 @@ impl Db {
              SELECT days.day, COALESCE(agg.v, 0)::float8 AS value FROM days LEFT JOIN agg ON agg.d = days.day
              ORDER BY days.day"
         );
-        sqlx::query_as::<_, DayPoint>(&sql)
-            .bind(s.org_id)
-            .bind(s.repo_id)
-            .bind(s.days.max(1))
-            .fetch_all(&self.pool)
-            .await
-            .map_err(db_err)
+        sqlx::query_as::<_, DayPoint>(&sql).bind(s.org_id).bind(s.repo_id).bind(s.days.max(1)).fetch_all(&self.pool).await.map_err(db_err)
     }
 }
 
@@ -283,12 +271,6 @@ impl Db {
                    AND f.created_at >= now() - make_interval(days => $3) GROUP BY 1 HAVING count(*) FILTER (WHERE f.status IN ('open','resolved','dismissed')) > 0",
             other => return Err(MantisError::Invalid(format!("unknown keyed metric '{other}'"))),
         };
-        sqlx::query_as::<_, KeyedPoint>(sql)
-            .bind(s.org_id)
-            .bind(s.repo_id)
-            .bind(s.days.max(1))
-            .fetch_all(&self.pool)
-            .await
-            .map_err(db_err)
+        sqlx::query_as::<_, KeyedPoint>(sql).bind(s.org_id).bind(s.repo_id).bind(s.days.max(1)).fetch_all(&self.pool).await.map_err(db_err)
     }
 }

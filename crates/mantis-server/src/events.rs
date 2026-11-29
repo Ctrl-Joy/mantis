@@ -87,10 +87,7 @@ impl EventBus {
     /// Health probe (PING).
     pub async fn ping(&self) -> bool {
         let Some(mut c) = self.ensure_conn().await else { return false };
-        let ok = matches!(
-            tokio::time::timeout(CONNECT_TIMEOUT, redis::cmd("PING").query_async::<String>(&mut c)).await,
-            Ok(Ok(_))
-        );
+        let ok = matches!(tokio::time::timeout(CONNECT_TIMEOUT, redis::cmd("PING").query_async::<String>(&mut c)).await, Ok(Ok(_)));
         self.redis_up.store(ok, Ordering::Relaxed);
         ok
     }
@@ -99,11 +96,7 @@ impl EventBus {
     pub async fn publish_raw(&self, channel: &str, msg: &Value) {
         let text = msg.to_string();
         if let Some(mut c) = self.ensure_conn().await {
-            let r = tokio::time::timeout(
-                CONNECT_TIMEOUT,
-                redis::cmd("PUBLISH").arg(channel).arg(&text).query_async::<i64>(&mut c),
-            )
-            .await;
+            let r = tokio::time::timeout(CONNECT_TIMEOUT, redis::cmd("PUBLISH").arg(channel).arg(&text).query_async::<i64>(&mut c)).await;
             if matches!(r, Ok(Ok(_))) {
                 self.redis_up.store(true, Ordering::Relaxed);
                 return;

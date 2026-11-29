@@ -24,7 +24,11 @@ pub struct RegressionAgent;
 const RESPONSIBILITY: &str = "changes that break dependents: removed or renamed exported symbols that are still used, signature/arity changes versus their call sites, and changed return types or nullability.";
 
 fn needs_symbol_task(c: &ChangedSymbol) -> bool {
-    c.change == SymbolChange::Modified && c.is_callable() && !c.dependents.is_empty() && (c.arity_changed() || c.old_signature.as_deref().map(crate::util::normalize_ws) != c.new_signature.as_deref().map(crate::util::normalize_ws))
+    c.change == SymbolChange::Modified
+        && c.is_callable()
+        && !c.dependents.is_empty()
+        && (c.arity_changed()
+            || c.old_signature.as_deref().map(crate::util::normalize_ws) != c.new_signature.as_deref().map(crate::util::normalize_ws))
 }
 
 /// Anchor (head line in the diff) for a changed symbol: its first added line, else its start.
@@ -33,7 +37,9 @@ fn anchor(ws: &ReviewWorkspace, cs: &ChangedSymbol) -> (CodeLocation, String) {
     let fc = ws.analysis.file(&path);
     let line = match cs.change {
         SymbolChange::Removed => cs.anchor_line,
-        _ => fc.and_then(|f| f.added_lines.iter().copied().find(|l| cs.symbol.location.lines.contains(*l))).unwrap_or(cs.symbol.location.lines.start),
+        _ => fc
+            .and_then(|f| f.added_lines.iter().copied().find(|l| cs.symbol.location.lines.contains(*l)))
+            .unwrap_or(cs.symbol.location.lines.start),
     };
     let text = fc.map(|f| f.head_lines().get(line as usize - 1).copied().unwrap_or("").to_string()).unwrap_or_default();
     (CodeLocation { path, lines: LineRange::single(line) }, text)
@@ -52,12 +58,21 @@ impl Agent for RegressionAgent {
             .iter()
             .filter(|c| needs_symbol_task(c))
             .map(|c| {
-                TaskSpec::new(format!("regression:symbol:{}", c.symbol.id), TaskScope::Symbol { symbol_id: c.symbol.id.clone() },
-                    format!("Check {} dependent(s) of changed `{}`", c.dependents.len(), c.symbol.name), 85)
+                TaskSpec::new(
+                    format!("regression:symbol:{}", c.symbol.id),
+                    TaskScope::Symbol { symbol_id: c.symbol.id.clone() },
+                    format!("Check {} dependent(s) of changed `{}`", c.dependents.len(), c.symbol.name),
+                    85,
+                )
             })
             .collect();
         if ws.analysis.changed_symbols.iter().any(|c| c.change == SymbolChange::Removed && c.symbol.exported) {
-            specs.push(TaskSpec::new("regression:removed", TaskScope::ChangeSet, "Find remaining references to removed exported symbols", 85));
+            specs.push(TaskSpec::new(
+                "regression:removed",
+                TaskScope::ChangeSet,
+                "Find remaining references to removed exported symbols",
+                85,
+            ));
         }
         specs
     }
@@ -76,13 +91,20 @@ impl Agent for RegressionAgent {
                 let imp = input.tools.dependents(&cs.symbol.id, ws.config.dependents_depth).await?;
                 context.push_str(&format!(
                     "## Changed symbol `{}` ({})\nOld signature: {}\nNew signature: {}\n\n## Call sites\n",
-                    name, cs.symbol.location.path, cs.old_signature.clone().unwrap_or_default(), cs.new_signature.clone().unwrap_or_default()
+                    name,
+                    cs.symbol.location.path,
+                    cs.old_signature.clone().unwrap_or_default(),
+                    cs.new_signature.clone().unwrap_or_default()
                 ));
                 let mut broken: Vec<(CodeLocation, String, String, u32)> = vec![];
-                let direct: Vec<_> = imp.paths.iter().filter(|e| e.to == cs.symbol.id && matches!(e.kind, EdgeKind::Calls | EdgeKind::References)).collect();
+                let direct: Vec<_> =
+                    imp.paths.iter().filter(|e| e.to == cs.symbol.id && matches!(e.kind, EdgeKind::Calls | EdgeKind::References)).collect();
                 for e in &direct {
                     let Some(site) = &e.site else { continue };
-                    let Some(text) = input.tools.read_lines(&site.path, LineRange::new(site.lines.start, site.lines.start + 4)).await? else { continue };
+                    let Some(text) = input.tools.read_lines(&site.path, LineRange::new(site.lines.start, site.lines.start + 4)).await?
+                    else {
+                        continue;
+                    };
                     let first = text.lines().next().unwrap_or("").to_string();
                     context.push_str(&format!("- {} at {}:{}: {}\n", e.from, site.path, site.lines.start, first.trim()));
                     // Only a genuine signature change can break callers; a mismatch on an
@@ -97,7 +119,12 @@ impl Agent for RegressionAgent {
                     }
                     let (Some(new), Some(n)) = (cs.new_arity, call_arg_count(&text, &name)) else { continue };
                     if !new.accepts(n) && find_word(&first, &name).is_some() {
-                        broken.push((CodeLocation { path: site.path.clone(), lines: LineRange::single(site.lines.start) }, first, e.from.clone(), n));
+                        broken.push((
+                            CodeLocation { path: site.path.clone(), lines: LineRange::single(site.lines.start) },
+                            first,
+                            e.from.clone(),
+                            n,
+                        ));
                     }
                 }
                 input.emitter.emit(AgentStep::Analyze { analyzer: "arity_vs_call_sites".into(), candidates: broken.len() as u32 }).await;
@@ -108,7 +135,11 @@ impl Agent for RegressionAgent {
                     let sites: Vec<String> = broken.iter().map(|(l, _, _, n)| format!("{}:{} ({n} args)", l.path, l.lines.start)).collect();
                     let mut ev = vec![Evidence::Code { location: loc.clone(), snippet: text }];
                     for (l, t, from, n) in &broken {
-                        ev.push(Evidence::Relationship { from: from.clone(), to: cs.symbol.id.clone(), relation: format!("calls with {n} argument(s)") });
+                        ev.push(Evidence::Relationship {
+                            from: from.clone(),
+                            to: cs.symbol.id.clone(),
+                            relation: format!("calls with {n} argument(s)"),
+                        });
                         ev.push(Evidence::Code { location: l.clone(), snippet: t.clone() });
                     }
                     let mut f = new_finding(AgentKind::Regression, &format!("Call sites still use the old signature of `{name}`"),
@@ -120,8 +151,17 @@ impl Agent for RegressionAgent {
                 }
                 notes.push(AgentNote {
                     location: Some(cs.symbol.location.clone()),
-                    text: format!("`{name}` changed signature; {} direct call site(s), {} dependent(s) within depth {}", direct.len(), imp.dependents.len(), ws.config.dependents_depth),
-                    evidence: direct.iter().take(10).map(|e| Evidence::Relationship { from: e.from.clone(), to: e.to.clone(), relation: "calls".into() }).collect(),
+                    text: format!(
+                        "`{name}` changed signature; {} direct call site(s), {} dependent(s) within depth {}",
+                        direct.len(),
+                        imp.dependents.len(),
+                        ws.config.dependents_depth
+                    ),
+                    evidence: direct
+                        .iter()
+                        .take(10)
+                        .map(|e| Evidence::Relationship { from: e.from.clone(), to: e.to.clone(), relation: "calls".into() })
+                        .collect(),
                 });
             }
             _ => {
@@ -156,15 +196,31 @@ impl Agent for RegressionAgent {
                     let (loc, text) = if deleted_file { (refs[0].0.clone(), refs[0].1.clone()) } else { anchor(&ws, cs) };
                     let mut ev = vec![Evidence::Code { location: loc.clone(), snippet: text }];
                     for (l, t) in refs.iter().take(8) {
-                        ev.push(Evidence::Relationship { from: l.path.clone(), to: cs.symbol.id.clone(), relation: "still references removed symbol".into() });
+                        ev.push(Evidence::Relationship {
+                            from: l.path.clone(),
+                            to: cs.symbol.id.clone(),
+                            relation: "still references removed symbol".into(),
+                        });
                         if l != &loc {
                             ev.push(Evidence::Code { location: l.clone(), snippet: t.clone() });
                         }
                     }
-                    let mut f = new_finding(AgentKind::Regression, &format!("Removed exported `{name}` is still referenced"),
-                        &format!("`{name}` was removed from `{}`, but {} reference(s) remain: {}.", cs.symbol.location.path, refs.len(),
-                            refs.iter().take(5).map(|(l, _)| format!("{}:{}", l.path, l.lines.start)).collect::<Vec<_>>().join(", ")),
-                        FindingCategory::Regression, Severity::High, 0.8, FindingSource::Static, loc, ev);
+                    let mut f = new_finding(
+                        AgentKind::Regression,
+                        &format!("Removed exported `{name}` is still referenced"),
+                        &format!(
+                            "`{name}` was removed from `{}`, but {} reference(s) remain: {}.",
+                            cs.symbol.location.path,
+                            refs.len(),
+                            refs.iter().take(5).map(|(l, _)| format!("{}:{}", l.path, l.lines.start)).collect::<Vec<_>>().join(", ")
+                        ),
+                        FindingCategory::Regression,
+                        Severity::High,
+                        0.8,
+                        FindingSource::Static,
+                        loc,
+                        ev,
+                    );
                     f.related = refs.iter().map(|r| r.0.clone()).take(8).collect();
                     if deleted_file {
                         f.related.push(CodeLocation { path: cs.symbol.location.path.clone(), lines: LineRange::single(1) });
@@ -172,7 +228,10 @@ impl Agent for RegressionAgent {
                     f.rule_id = Some("regression/removed-symbol-referenced".into());
                     findings.push(f);
                 }
-                input.emitter.emit(AgentStep::Analyze { analyzer: "removed_symbol_references".into(), candidates: findings.len() as u32 }).await;
+                input
+                    .emitter
+                    .emit(AgentStep::Analyze { analyzer: "removed_symbol_references".into(), candidates: findings.len() as u32 })
+                    .await;
             }
         }
         let files = common::scope_files(&ws, &input.task.scope);

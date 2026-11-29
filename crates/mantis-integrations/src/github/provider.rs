@@ -8,7 +8,10 @@ use std::sync::Arc;
 
 #[derive(Clone)]
 enum Auth {
-    Installation { app: Arc<GitHubApp>, installation_id: i64 },
+    Installation {
+        app: Arc<GitHubApp>,
+        installation_id: i64,
+    },
     /// Static token (personal access token / tests).
     Token(String),
 }
@@ -82,7 +85,12 @@ impl GitHubProvider {
     /// Run a GraphQL query/mutation; GraphQL-level `errors` become an error.
     pub async fn graphql(&self, query: &str, variables: Value) -> Result<Value> {
         let body = serde_json::json!({ "query": query, "variables": variables });
-        let v: Value = self.send(Method::POST, &self.graphql_url(), Some(&body), "application/vnd.github+json").await?.json().await.map_err(net_err)?;
+        let v: Value = self
+            .send(Method::POST, &self.graphql_url(), Some(&body), "application/vnd.github+json")
+            .await?
+            .json()
+            .await
+            .map_err(net_err)?;
         if let Some(errors) = v.get("errors").and_then(Value::as_array).filter(|e| !e.is_empty()) {
             let msg: Vec<&str> = errors.iter().filter_map(|e| e["message"].as_str()).collect();
             return Err(MantisError::Integration(format!("github graphql: {}", msg.join("; "))));
@@ -105,9 +113,8 @@ impl GitHubProvider {
         let mut out = Vec::new();
         let mut after: Option<String> = None;
         for _ in 0..MAX_PAGES {
-            let data = self
-                .graphql(Q, serde_json::json!({"owner": repo.owner, "name": repo.name, "number": number, "after": after}))
-                .await?;
+            let data =
+                self.graphql(Q, serde_json::json!({"owner": repo.owner, "name": repo.name, "number": number, "after": after})).await?;
             let threads = &data["repository"]["pullRequest"]["reviewThreads"];
             for n in threads["nodes"].as_array().into_iter().flatten() {
                 out.push(ReviewThread {
@@ -131,11 +138,7 @@ impl GitHubProvider {
     }
 
     async fn json<T: serde::de::DeserializeOwned>(&self, method: Method, path: &str, body: Option<&Value>) -> Result<T> {
-        self.send(method, path, body, "application/vnd.github+json")
-            .await?
-            .json()
-            .await
-            .map_err(net_err)
+        self.send(method, path, body, "application/vnd.github+json").await?.json().await.map_err(net_err)
     }
 
     async fn paginate<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<Vec<T>> {
@@ -162,13 +165,8 @@ impl GitHubProvider {
             id: i64,
             body: String,
         }
-        let comments: Vec<C> = self
-            .paginate(&format!("{}/pulls/{number}/reviews/{review_id}/comments", Self::repo_path(repo)))
-            .await?;
-        Ok(comments
-            .into_iter()
-            .filter_map(|c| extract_fingerprint(&c.body).map(|fp| (fp, c.id.to_string())))
-            .collect())
+        let comments: Vec<C> = self.paginate(&format!("{}/pulls/{number}/reviews/{review_id}/comments", Self::repo_path(repo))).await?;
+        Ok(comments.into_iter().filter_map(|c| extract_fingerprint(&c.body).map(|fp| (fp, c.id.to_string()))).collect())
     }
 }
 
@@ -348,18 +346,13 @@ impl ScmProvider for GitHubProvider {
         }
         let payload = json!({"body": body});
         if let Some(id) = existing_id {
-            match self
-                .json::<C>(Method::PATCH, &format!("{}/issues/comments/{id}", Self::repo_path(repo)), Some(&payload))
-                .await
-            {
+            match self.json::<C>(Method::PATCH, &format!("{}/issues/comments/{id}", Self::repo_path(repo)), Some(&payload)).await {
                 Ok(c) => return Ok(c.id.to_string()),
                 Err(MantisError::NotFound(_)) => {} // deleted by a user: recreate
                 Err(e) => return Err(e),
             }
         }
-        let c: C = self
-            .json(Method::POST, &format!("{}/issues/{number}/comments", Self::repo_path(repo)), Some(&payload))
-            .await?;
+        let c: C = self.json(Method::POST, &format!("{}/issues/{number}/comments", Self::repo_path(repo)), Some(&payload)).await?;
         Ok(c.id.to_string())
     }
 
@@ -370,10 +363,7 @@ impl ScmProvider for GitHubProvider {
             body: Option<String>,
         }
         let comments: Vec<C> = self.paginate(&format!("{}/issues/{number}/comments", Self::repo_path(repo))).await?;
-        Ok(comments
-            .into_iter()
-            .find(|c| c.body.as_deref().is_some_and(|b| b.contains(marker)))
-            .map(|c| c.id.to_string()))
+        Ok(comments.into_iter().find(|c| c.body.as_deref().is_some_and(|b| b.contains(marker))).map(|c| c.id.to_string()))
     }
 
     async fn upsert_check_run(&self, repo: &RepoRef, check: &CheckRun) -> Result<String> {
@@ -453,9 +443,7 @@ impl ScmProvider for GitHubProvider {
         }
         let mut out = Vec::new();
         for page in 1..=MAX_PAGES {
-            let p: Page = self
-                .json(Method::GET, &format!("/installation/repositories?per_page=100&page={page}"), None)
-                .await?;
+            let p: Page = self.json(Method::GET, &format!("/installation/repositories?per_page=100&page={page}"), None).await?;
             let n = p.repositories.len();
             out.extend(p.repositories.into_iter().map(|r| InstallationRepo {
                 external_id: r.id.to_string(),

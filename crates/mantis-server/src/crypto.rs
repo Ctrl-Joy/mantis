@@ -30,10 +30,8 @@ impl Crypto {
     pub fn encrypt(&self, plaintext: &[u8]) -> Result<(Vec<u8>, Vec<u8>)> {
         let mut nonce = [0u8; 12];
         rand::thread_rng().fill_bytes(&mut nonce);
-        let ct = self
-            .cipher
-            .encrypt(Nonce::from_slice(&nonce), plaintext)
-            .map_err(|_| MantisError::Internal("encryption failed".into()))?;
+        let ct =
+            self.cipher.encrypt(Nonce::from_slice(&nonce), plaintext).map_err(|_| MantisError::Internal("encryption failed".into()))?;
         Ok((ct, nonce.to_vec()))
     }
 

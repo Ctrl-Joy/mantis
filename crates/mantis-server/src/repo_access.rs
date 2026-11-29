@@ -41,10 +41,7 @@ pub fn open_repo(state: &AppState, repo: &RepoRow) -> Result<GitRepo> {
         _ => {
             let dir = clone_dir(state, repo.id);
             if !dir.exists() {
-                return Err(MantisError::NotFound(format!(
-                    "repository {} has not been cloned yet (run an index first)",
-                    repo.full_name()
-                )));
+                return Err(MantisError::NotFound(format!("repository {} has not been cloned yet (run an index first)", repo.full_name())));
             }
             GitRepo::open(&dir)
         }
@@ -55,10 +52,7 @@ pub fn open_repo(state: &AppState, repo: &RepoRow) -> Result<GitRepo> {
 pub async fn github_token(state: &AppState, repo: &RepoRow) -> Result<Option<String>> {
     let Some(integration_id) = repo.integration_id else { return Ok(None) };
     let integration = state.db.get_integration(integration_id).await?;
-    let app = state
-        .github_app
-        .as_ref()
-        .ok_or_else(|| MantisError::Integration("GitHub App is not configured on this server".into()))?;
+    let app = state.github_app.as_ref().ok_or_else(|| MantisError::Integration("GitHub App is not configured on this server".into()))?;
     let inst: i64 = integration
         .external_id
         .as_deref()

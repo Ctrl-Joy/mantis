@@ -34,7 +34,14 @@ pub struct OrchestratorConfig {
 
 impl Default for OrchestratorConfig {
     fn default() -> Self {
-        Self { max_parallel_tasks: 6, task_timeout: Duration::from_secs(300), max_retries: 2, max_files_per_task: 8, dependents_depth: 2, token_budget: 400_000 }
+        Self {
+            max_parallel_tasks: 6,
+            task_timeout: Duration::from_secs(300),
+            max_retries: 2,
+            max_files_per_task: 8,
+            dependents_depth: 2,
+            token_budget: 400_000,
+        }
     }
 }
 
@@ -119,7 +126,12 @@ impl Orchestrator {
         let started = Instant::now();
         sink.stage("analyze", &format!("analyzing {} changed file(s)", req.changes.files.len())).await;
         let analysis = analysis::analyze(ctx.as_ref(), &req, self.cfg.dependents_depth).await?;
-        tracing::info!(files = analysis.files.len(), ignored = analysis.ignored_files.len(), changed_symbols = analysis.changed_symbols.len(), "change analysis done");
+        tracing::info!(
+            files = analysis.files.len(),
+            ignored = analysis.ignored_files.len(),
+            changed_symbols = analysis.changed_symbols.len(),
+            "change analysis done"
+        );
 
         let ws = Arc::new(ReviewWorkspace {
             run_id,
@@ -157,7 +169,9 @@ impl Orchestrator {
         let calls = ws.call_log.records();
         let s = &mut outcome.stats;
         s.agent_tasks = results.len() as u32;
-        s.tasks_failed = results.iter().filter(|r| matches!(r.status, mantis_core::TaskStatus::Failed | mantis_core::TaskStatus::TimedOut)).count() as u32;
+        s.tasks_failed =
+            results.iter().filter(|r| matches!(r.status, mantis_core::TaskStatus::Failed | mantis_core::TaskStatus::TimedOut)).count()
+                as u32;
         s.llm_requests = calls.len() as u32;
         s.llm_failed = calls.iter().filter(|c| !c.ok).count() as u32;
         if s.llm_failed > 0 || s.tasks_failed > 0 {
@@ -167,7 +181,10 @@ impl Orchestrator {
                 parts.push(format!("{} of {} model call(s) failed after retries and fallbacks", s.llm_failed, s.llm_requests));
             }
             if s.tasks_failed > 0 {
-                parts.push(format!("{} of {} agent task(s) timed out or failed (their static findings were kept, unjudged)", s.tasks_failed, s.agent_tasks));
+                parts.push(format!(
+                    "{} of {} agent task(s) timed out or failed (their static findings were kept, unjudged)",
+                    s.tasks_failed, s.agent_tasks
+                ));
             }
             let notice = format!(
                 "> **Analysis degraded:** {}. Affected steps used MANTIS's deterministic analysis only; check provider configuration, quotas and connectivity.\n\n",
@@ -184,8 +201,19 @@ impl Orchestrator {
         providers.sort();
         providers.dedup();
         let is_mock = calls.iter().any(|c| c.is_mock);
-        sink.stage("done", &format!("{} finding(s), {} rejected, merge score {}", outcome.findings.len(), outcome.rejected.len(), outcome.merge_score.0)).await;
-        tracing::info!(findings = outcome.findings.len(), rejected = outcome.rejected.len(), llm_requests = s.llm_requests, is_mock, cancelled, "review finished");
+        sink.stage(
+            "done",
+            &format!("{} finding(s), {} rejected, merge score {}", outcome.findings.len(), outcome.rejected.len(), outcome.merge_score.0),
+        )
+        .await;
+        tracing::info!(
+            findings = outcome.findings.len(),
+            rejected = outcome.rejected.len(),
+            llm_requests = s.llm_requests,
+            is_mock,
+            cancelled,
+            "review finished"
+        );
 
         Ok(ReviewReport {
             run_id,

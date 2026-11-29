@@ -161,9 +161,8 @@ impl Cache {
         let token = uuid::Uuid::new_v4().to_string();
         let mut backoff = Duration::from_millis(25);
         loop {
-            let set: Option<Option<String>> = self
-                .run(redis::cmd("SET").arg(&key).arg(&token).arg("NX").arg("PX").arg(ttl.as_millis().max(1) as u64).clone())
-                .await;
+            let set: Option<Option<String>> =
+                self.run(redis::cmd("SET").arg(&key).arg(&token).arg("NX").arg("PX").arg(ttl.as_millis().max(1) as u64).clone()).await;
             match set {
                 Some(Some(_)) => return Some(LockGuard { cache: self.clone(), key, token: Some(token), _local: local }),
                 // Redis went away mid-acquire: the in-process lock still holds.

@@ -52,19 +52,41 @@ pub struct IndexPlan {
 
 /// Directory names that hold vendored, generated or build output.
 const SKIP_DIRS: &[&str] = &[
-    "node_modules", "target", "dist", "build", "vendor", ".git", "__pycache__", ".venv", "venv", ".tox", ".next",
-    "bower_components", ".mypy_cache", ".pytest_cache", ".gradle",
+    "node_modules",
+    "target",
+    "dist",
+    "build",
+    "vendor",
+    ".git",
+    "__pycache__",
+    ".venv",
+    "venv",
+    ".tox",
+    ".next",
+    "bower_components",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".gradle",
 ];
 
 const BINARY_EXTS: &[&str] = &[
-    "png", "jpg", "jpeg", "gif", "bmp", "ico", "webp", "tiff", "psd", "pdf", "zip", "gz", "tgz", "bz2", "xz", "7z", "rar",
-    "jar", "war", "class", "so", "dylib", "dll", "exe", "bin", "o", "a", "lib", "wasm", "woff", "woff2", "ttf", "otf", "eot",
-    "mp3", "mp4", "mov", "avi", "webm", "wav", "flac", "ogg", "sqlite", "db", "pyc", "pyo", "node", "dat", "pack", "idx",
+    "png", "jpg", "jpeg", "gif", "bmp", "ico", "webp", "tiff", "psd", "pdf", "zip", "gz", "tgz", "bz2", "xz", "7z", "rar", "jar", "war",
+    "class", "so", "dylib", "dll", "exe", "bin", "o", "a", "lib", "wasm", "woff", "woff2", "ttf", "otf", "eot", "mp3", "mp4", "mov", "avi",
+    "webm", "wav", "flac", "ogg", "sqlite", "db", "pyc", "pyo", "node", "dat", "pack", "idx",
 ];
 
 const LOCKFILES: &[&str] = &[
-    "Cargo.lock", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "poetry.lock", "Pipfile.lock", "go.sum", "composer.lock",
-    "Gemfile.lock", "bun.lockb", "uv.lock",
+    "Cargo.lock",
+    "package-lock.json",
+    "yarn.lock",
+    "pnpm-lock.yaml",
+    "poetry.lock",
+    "Pipfile.lock",
+    "go.sum",
+    "composer.lock",
+    "Gemfile.lock",
+    "bun.lockb",
+    "uv.lock",
 ];
 
 /// Why a path is never indexed, judged from the path alone.
@@ -130,9 +152,7 @@ pub fn plan(git: &GitRepo, sha: &str, prev: Option<&PreviousIndex>, limits: &Ind
     // Paths changed since the previous index (cheap tree diff). If the old sha
     // is gone (force-push, gc) fall back to comparing content hashes.
     let changed: Option<HashSet<String>> = prev.and_then(|p| {
-        git.changed_paths(&p.sha, sha)
-            .ok()
-            .map(|c| c.into_iter().flat_map(|c| std::iter::once(c.path).chain(c.old_path)).collect())
+        git.changed_paths(&p.sha, sha).ok().map(|c| c.into_iter().flat_map(|c| std::iter::once(c.path).chain(c.old_path)).collect())
     });
 
     let mut need_read: Vec<String> = Vec::new();

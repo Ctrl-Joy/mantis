@@ -129,13 +129,11 @@ impl Db {
             if let Some(job) = inserted {
                 return Ok((job, true));
             }
-            let existing = sqlx::query_as::<_, Job>(
-                "SELECT * FROM jobs WHERE dedupe_key=$1 AND status IN ('queued','running') LIMIT 1",
-            )
-            .bind(&j.dedupe_key)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(db_err)?;
+            let existing = sqlx::query_as::<_, Job>("SELECT * FROM jobs WHERE dedupe_key=$1 AND status IN ('queued','running') LIMIT 1")
+                .bind(&j.dedupe_key)
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(db_err)?;
             if let Some(job) = existing {
                 return Ok((job, false));
             }
@@ -284,14 +282,12 @@ impl Db {
     }
 
     pub async fn list_jobs(&self, status: Option<&str>, limit: i64) -> Result<Vec<Job>> {
-        sqlx::query_as::<_, Job>(
-            "SELECT * FROM jobs WHERE ($1::text IS NULL OR status=$1) ORDER BY created_at DESC LIMIT $2",
-        )
-        .bind(status)
-        .bind(limit.clamp(1, 1000))
-        .fetch_all(&self.pool)
-        .await
-        .map_err(db_err)
+        sqlx::query_as::<_, Job>("SELECT * FROM jobs WHERE ($1::text IS NULL OR status=$1) ORDER BY created_at DESC LIMIT $2")
+            .bind(status)
+            .bind(limit.clamp(1, 1000))
+            .fetch_all(&self.pool)
+            .await
+            .map_err(db_err)
     }
 
     pub async fn job_counts(&self) -> Result<JobCounts> {

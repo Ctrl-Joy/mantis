@@ -7,16 +7,23 @@ use mantis_core::{FindingCategory as C, Language, LineRange, Severity as S};
 use once_cell::sync::Lazy;
 use regex::Regex;
 
-static LOOP_HEAD: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(^\s*for\b|^\s*while\b|\.forEach\(|\.map\(\s*(async\s*)?\(?[\w, ]*\)?\s*=>|^\s*loop\s*\{)").unwrap()
-});
+static LOOP_HEAD: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"(^\s*for\b|^\s*while\b|\.forEach\(|\.map\(\s*(async\s*)?\(?[\w, ]*\)?\s*=>|^\s*loop\s*\{)").unwrap());
 static DB_CALL: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"(\.(execute|query|query_one|query_row|fetch_one|fetch_all|fetch_optional|findOne|findById|findUnique|findFirst|find_one|get_or_none)\(|\bobjects\.(get|filter)\(|\bcursor\.execute\(|\bdb\.(Query|QueryRow|Exec|get)\(|\bsession\.(get|query)\()").unwrap()
 });
-static RUST_BLOCKING: Lazy<Regex> = Lazy::new(|| Regex::new(r"(std::thread::sleep|\bthread::sleep\(|std::fs::|reqwest::blocking|std::net::TcpStream|std::process::Command)").unwrap());
-static PY_BLOCKING: Lazy<Regex> = Lazy::new(|| Regex::new(r"(\btime\.sleep\(|\brequests\.(get|post|put|delete|patch|head|request)\(|urllib\.request\.urlopen\(|\bsubprocess\.(run|call|check_call|check_output)\()").unwrap());
-static JS_BLOCKING: Lazy<Regex> = Lazy::new(|| Regex::new(r"\b(readFileSync|writeFileSync|appendFileSync|execSync|spawnSync|readdirSync|statSync|existsSync|mkdirSync)\(").unwrap());
-static UNBOUNDED: Lazy<Regex> = Lazy::new(|| Regex::new(r"(unbounded_channel\s*(::<[^>]*>)?\(\)|mpsc::unbounded\b|crossbeam(_channel)?::unbounded\b|channel::unbounded\b)").unwrap());
+static RUST_BLOCKING: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(std::thread::sleep|\bthread::sleep\(|std::fs::|reqwest::blocking|std::net::TcpStream|std::process::Command)").unwrap()
+});
+static PY_BLOCKING: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(\btime\.sleep\(|\brequests\.(get|post|put|delete|patch|head|request)\(|urllib\.request\.urlopen\(|\bsubprocess\.(run|call|check_call|check_output)\()").unwrap()
+});
+static JS_BLOCKING: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"\b(readFileSync|writeFileSync|appendFileSync|execSync|spawnSync|readdirSync|statSync|existsSync|mkdirSync)\(").unwrap()
+});
+static UNBOUNDED: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(unbounded_channel\s*(::<[^>]*>)?\(\)|mpsc::unbounded\b|crossbeam(_channel)?::unbounded\b|channel::unbounded\b)").unwrap()
+});
 
 /// Query calls in the body of a loop (classic N+1).
 pub fn query_in_loop(v: &FileView) -> Vec<Candidate> {

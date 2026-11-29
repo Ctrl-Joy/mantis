@@ -229,7 +229,9 @@ impl HybridSearch {
                     return Ok(0);
                 }
                 let n = chunks.len();
-                tokio::task::spawn_blocking(move || RepoSearchIndex::open_or_create(&dir)?.rebuild(&docs(&chunks))).await.map_err(join_err)??;
+                tokio::task::spawn_blocking(move || RepoSearchIndex::open_or_create(&dir)?.rebuild(&docs(&chunks)))
+                    .await
+                    .map_err(join_err)??;
                 Ok::<_, mantis_core::MantisError>(n)
             }
             .await;
@@ -303,7 +305,12 @@ pub fn embedder(cfg: &crate::config::AppConfig) -> Option<Arc<dyn Embedder>> {
                 tracing::warn!("MANTIS_EMBEDDINGS=gemini but GEMINI_API_KEY is not set; falling back to the local hashing embedder");
                 return Some(Arc::new(mantis_ai::HashingEmbedder));
             }
-            Some(Arc::new(mantis_ai::GeminiEmbedder::new(key, cfg.embeddings.base_url.clone(), cfg.embeddings.model.clone(), Duration::from_secs(60))))
+            Some(Arc::new(mantis_ai::GeminiEmbedder::new(
+                key,
+                cfg.embeddings.base_url.clone(),
+                cfg.embeddings.model.clone(),
+                Duration::from_secs(60),
+            )))
         }
         _ => Some(Arc::new(mantis_ai::HashingEmbedder)),
     }

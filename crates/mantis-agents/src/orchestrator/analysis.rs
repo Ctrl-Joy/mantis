@@ -11,8 +11,7 @@
 
 use crate::util::{glob_match, is_test_path, signature_arity, Arity};
 use mantis_core::{
-    CodeContext, CodeLocation, DiffLineKind, Edge, FileChangeKind, FileDiff, Language, LineRange, Result, ReviewRequest,
-    Symbol, SymbolKind,
+    CodeContext, CodeLocation, DiffLineKind, Edge, FileChangeKind, FileDiff, Language, LineRange, Result, ReviewRequest, Symbol, SymbolKind,
 };
 use once_cell::sync::Lazy;
 use regex::Regex;
@@ -71,7 +70,10 @@ impl FileChange {
     }
     pub fn is_manifest(&self) -> bool {
         let name = self.path.rsplit('/').next().unwrap_or(&self.path);
-        matches!(name, "package.json" | "requirements.txt" | "Cargo.toml" | "go.mod" | "pyproject.toml" | "Pipfile" | "pom.xml" | "build.gradle")
+        matches!(
+            name,
+            "package.json" | "requirements.txt" | "Cargo.toml" | "go.mod" | "pyproject.toml" | "Pipfile" | "pom.xml" | "build.gradle"
+        )
     }
     pub fn is_code(&self) -> bool {
         self.language != Language::Unknown && self.diff.change != FileChangeKind::Deleted && !self.diff.is_binary
@@ -120,10 +122,9 @@ pub fn definition_on_line(line: &str, lang: Language) -> Option<(String, bool)> 
             let exported = !n.starts_with('_');
             (n, exported)
         }),
-        Language::JavaScript | Language::TypeScript | Language::Tsx => JS_FN
-            .captures(line)
-            .or_else(|| JS_ARROW.captures(line))
-            .map(|c| (c["name"].to_string(), c.name("export").is_some())),
+        Language::JavaScript | Language::TypeScript | Language::Tsx => {
+            JS_FN.captures(line).or_else(|| JS_ARROW.captures(line)).map(|c| (c["name"].to_string(), c.name("export").is_some()))
+        }
         Language::Go => GO_DEF.captures(line).map(|c| {
             let n = c["name"].to_string();
             let exported = n.chars().next().is_some_and(|ch| ch.is_uppercase());
@@ -271,13 +272,15 @@ pub async fn analyze(ctx: &dyn CodeContext, req: &ReviewRequest, dependents_dept
                     continue;
                 }
                 let r = s.location.lines;
-                let touched = fc.added_lines.iter().any(|l| r.contains(*l)) || fc.deletion_points.iter().any(|l| r.contains(*l) && *l > r.start);
+                let touched =
+                    fc.added_lines.iter().any(|l| r.contains(*l)) || fc.deletion_points.iter().any(|l| r.contains(*l) && *l > r.start);
                 if !touched {
                     continue;
                 }
                 // Containers (class/struct...) count only when wholly new; their members are tracked individually.
                 let base_def = fc.base.as_deref().and_then(|b| find_definition(b, &s.name, fc.language));
-                let is_container = matches!(s.kind, SymbolKind::Class | SymbolKind::Struct | SymbolKind::Enum | SymbolKind::Interface | SymbolKind::Trait);
+                let is_container =
+                    matches!(s.kind, SymbolKind::Class | SymbolKind::Struct | SymbolKind::Enum | SymbolKind::Interface | SymbolKind::Trait);
                 if is_container && base_def.is_some() {
                     continue;
                 }
@@ -312,7 +315,13 @@ pub async fn analyze(ctx: &dyn CodeContext, req: &ReviewRequest, dependents_dept
         let removed_old_lines: Vec<u32> = if fc.diff.change == FileChangeKind::Deleted {
             (1..=base_lines.len() as u32).collect()
         } else {
-            fc.diff.hunks.iter().flat_map(|h| h.lines.iter()).filter(|l| l.kind == DiffLineKind::Removed).filter_map(|l| l.old_line).collect()
+            fc.diff
+                .hunks
+                .iter()
+                .flat_map(|h| h.lines.iter())
+                .filter(|l| l.kind == DiffLineKind::Removed)
+                .filter_map(|l| l.old_line)
+                .collect()
         };
         for old in removed_old_lines {
             let Some(line) = base_lines.get(old as usize - 1) else { continue };

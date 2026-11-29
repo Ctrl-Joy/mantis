@@ -83,13 +83,9 @@ fn summary_template(meta: &Value) -> Value {
         }
     }
     let files = meta["files"].as_array().cloned().unwrap_or_default();
-    let (adds, dels) = files.iter().fold((0u64, 0u64), |(a, d), f| {
-        (a + f["additions"].as_u64().unwrap_or(0), d + f["deletions"].as_u64().unwrap_or(0))
-    });
-    let mut summary = format!(
-        "This change touches {} file(s) (+{adds}/-{dels} lines). ",
-        files.len()
-    );
+    let (adds, dels) =
+        files.iter().fold((0u64, 0u64), |(a, d), f| (a + f["additions"].as_u64().unwrap_or(0), d + f["deletions"].as_u64().unwrap_or(0)));
+    let mut summary = format!("This change touches {} file(s) (+{adds}/-{dels} lines). ", files.len());
     if total == 0 {
         summary.push_str("The review produced no findings that passed validation.");
     } else {

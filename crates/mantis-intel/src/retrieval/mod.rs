@@ -128,10 +128,7 @@ fn score_chunks(chunks: &[IndexedChunk], query: &str, limit: usize) -> Vec<Searc
             let len = (c.chunk.end_line - c.chunk.start_line + 1) as f32;
             score /= 1.0 + 0.1 * len.ln();
             Some(SearchHit {
-                location: CodeLocation {
-                    path: c.chunk.path.clone(),
-                    lines: LineRange::new(c.chunk.start_line, c.chunk.end_line),
-                },
+                location: CodeLocation { path: c.chunk.path.clone(), lines: LineRange::new(c.chunk.start_line, c.chunk.end_line) },
                 snippet: snippet(&c.chunk.content, &terms),
                 score,
                 symbol_id: c.chunk.symbol_key.clone(),
@@ -277,7 +274,12 @@ mod fusion_tests {
     use super::*;
 
     fn hit(path: &str, line: u32) -> SearchHit {
-        SearchHit { location: CodeLocation { path: path.into(), lines: LineRange::new(line, line + 1) }, snippet: String::new(), score: 1.0, symbol_id: None }
+        SearchHit {
+            location: CodeLocation { path: path.into(), lines: LineRange::new(line, line + 1) },
+            snippet: String::new(),
+            score: 1.0,
+            symbol_id: None,
+        }
     }
 
     #[test]

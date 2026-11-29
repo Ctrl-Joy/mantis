@@ -67,7 +67,13 @@ fn upsert_from(repo: &RepoRow, p: &PullRequest) -> UpsertPullRequest {
         head_ref: p.head.ref_name.clone(),
         base_sha: p.base.sha.clone(),
         head_sha: p.head.sha.clone(),
-        state: if merged { "merged".into() } else if p.state == "closed" { "closed".into() } else { "open".into() },
+        state: if merged {
+            "merged".into()
+        } else if p.state == "closed" {
+            "closed".into()
+        } else {
+            "open".into()
+        },
         draft: p.draft,
         url: p.html_url.clone(),
         labels: p.labels.iter().map(|l| l.name.clone()).collect(),
@@ -159,12 +165,20 @@ async fn handle(state: &AppState, ev: WebhookEvent) -> ApiResult<(&'static str, 
                 MantisCommand::Review | MantisCommand::ReReview => {
                     let force = cmd == MantisCommand::ReReview;
                     jobs::enqueue_review_by_number(state, repo.id, number, "mention", force).await?;
-                    jobs::enqueue_reply(state, jobs::ReplyPayload { repo_id: repo.id, pr_number: number, comment_id: Some(e.comment.id), body: String::new() }).await?;
+                    jobs::enqueue_reply(
+                        state,
+                        jobs::ReplyPayload { repo_id: repo.id, pr_number: number, comment_id: Some(e.comment.id), body: String::new() },
+                    )
+                    .await?;
                     Ok(("processed", "review requested".into()))
                 }
                 MantisCommand::Help | MantisCommand::Unknown(_) => {
                     let body = webhook::help_text(&state.cfg.bot_handle);
-                    jobs::enqueue_reply(state, jobs::ReplyPayload { repo_id: repo.id, pr_number: number, comment_id: Some(e.comment.id), body }).await?;
+                    jobs::enqueue_reply(
+                        state,
+                        jobs::ReplyPayload { repo_id: repo.id, pr_number: number, comment_id: Some(e.comment.id), body },
+                    )
+                    .await?;
                     Ok(("processed", "help reply queued".into()))
                 }
             }

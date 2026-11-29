@@ -21,13 +21,90 @@ const MAX_AMBIGUOUS_TARGETS: usize = 3;
 /// Method names so common (std/collections/framework APIs) that a
 /// repository-wide unique match is almost always a false positive.
 const GENERIC_NAMES: &[&str] = &[
-    "new", "default", "get", "set", "len", "is_empty", "push", "pop", "insert", "remove", "contains", "clone", "map",
-    "from", "into", "to_string", "to_owned", "iter", "into_iter", "collect", "unwrap", "expect", "ok", "err", "fmt",
-    "write", "read", "open", "close", "join", "split", "parse", "send", "recv", "run", "start", "stop", "init", "update",
-    "delete", "add", "append", "extend", "keys", "values", "items", "format", "print", "println", "log", "toString",
-    "then", "catch", "forEach", "filter", "reduce", "find", "some", "every", "slice", "concat", "apply", "call", "bind",
-    "equals", "hashCode", "size", "put", "Println", "Printf", "Sprintf", "Errorf", "New", "Close", "Error", "String",
-    "main", "test", "setUp", "tearDown", "__init__", "__str__", "__repr__", "super",
+    "new",
+    "default",
+    "get",
+    "set",
+    "len",
+    "is_empty",
+    "push",
+    "pop",
+    "insert",
+    "remove",
+    "contains",
+    "clone",
+    "map",
+    "from",
+    "into",
+    "to_string",
+    "to_owned",
+    "iter",
+    "into_iter",
+    "collect",
+    "unwrap",
+    "expect",
+    "ok",
+    "err",
+    "fmt",
+    "write",
+    "read",
+    "open",
+    "close",
+    "join",
+    "split",
+    "parse",
+    "send",
+    "recv",
+    "run",
+    "start",
+    "stop",
+    "init",
+    "update",
+    "delete",
+    "add",
+    "append",
+    "extend",
+    "keys",
+    "values",
+    "items",
+    "format",
+    "print",
+    "println",
+    "log",
+    "toString",
+    "then",
+    "catch",
+    "forEach",
+    "filter",
+    "reduce",
+    "find",
+    "some",
+    "every",
+    "slice",
+    "concat",
+    "apply",
+    "call",
+    "bind",
+    "equals",
+    "hashCode",
+    "size",
+    "put",
+    "Println",
+    "Printf",
+    "Sprintf",
+    "Errorf",
+    "New",
+    "Close",
+    "Error",
+    "String",
+    "main",
+    "test",
+    "setUp",
+    "tearDown",
+    "__init__",
+    "__str__",
+    "__repr__",
+    "super",
 ];
 
 #[derive(Debug, Clone, PartialEq)]
@@ -203,8 +280,7 @@ impl CodeGraph {
         let same: Vec<&Symbol> = cands.iter().copied().filter(|s| s.location.path == file).collect();
         if !same.is_empty() {
             if same.len() > 1 {
-                let siblings: Vec<&Symbol> =
-                    same.iter().copied().filter(|s| s.parent.is_some() && s.parent == caller.parent).collect();
+                let siblings: Vec<&Symbol> = same.iter().copied().filter(|s| s.parent.is_some() && s.parent == caller.parent).collect();
                 if siblings.len() == 1 {
                     return (vec![siblings[0].id.clone()], true);
                 }
@@ -399,8 +475,7 @@ impl CodeGraph {
 
     /// The `n` symbols with the highest fan-in (ties broken by id), fan-in > 0 only.
     pub fn top_by_fan_in(&self, n: usize) -> Vec<(&Symbol, usize)> {
-        let mut v: Vec<(&Symbol, usize)> =
-            self.symbols().map(|s| (s, self.fan_in(&s.id))).filter(|(_, f)| *f > 0).collect();
+        let mut v: Vec<(&Symbol, usize)> = self.symbols().map(|s| (s, self.fan_in(&s.id))).filter(|(_, f)| *f > 0).collect();
         v.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.id.cmp(&b.0.id)));
         v.truncate(n);
         v

@@ -51,7 +51,9 @@ fn uniq(p: &str) -> String {
 
 fn git_repo() -> tempfile::TempDir {
     let d = tempfile::tempdir().unwrap();
-    let run = |args: &[&str]| assert!(std::process::Command::new("git").args(args).current_dir(d.path()).output().unwrap().status.success(), "{args:?}");
+    let run = |args: &[&str]| {
+        assert!(std::process::Command::new("git").args(args).current_dir(d.path()).output().unwrap().status.success(), "{args:?}")
+    };
     run(&["init", "-q", "-b", "main"]);
     std::fs::write(d.path().join("lib.py"), "def add(a, b):\n    return a + b\n").unwrap();
     run(&["add", "-A"]);
@@ -129,8 +131,16 @@ async fn local_repo_settings_and_rbac() {
     let resp = t
         .app
         .clone()
-        .oneshot(Request::builder().method("POST").uri("/api/rules").header("cookie", &owner).header("origin", "https://evil.example")
-            .header("content-type", "application/json").body(Body::from("{\"text\":\"x\"}")).unwrap())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/rules")
+                .header("cookie", &owner)
+                .header("origin", "https://evil.example")
+                .header("content-type", "application/json")
+                .body(Body::from("{\"text\":\"x\"}"))
+                .unwrap(),
+        )
         .await
         .unwrap();
     assert_eq!(resp.status().as_u16(), 403);
@@ -143,7 +153,8 @@ async fn local_repo_settings_and_rbac() {
 async fn rules_crud_and_findings_filters() {
     let t = setup().await;
     let c = t.login("dev").await;
-    let (s, rule, _) = t.req("POST", "/api/rules", Some(&c), Some(json!({"text": "No println in libs", "scope": ["src/**"], "severity": "low"}))).await;
+    let (s, rule, _) =
+        t.req("POST", "/api/rules", Some(&c), Some(json!({"text": "No println in libs", "scope": ["src/**"], "severity": "low"}))).await;
     assert_eq!(s, 201, "{rule}");
     let rid = rule["id"].as_str().unwrap();
     let (_, rules, _) = t.req("GET", "/api/rules", Some(&c), None).await;
@@ -159,25 +170,58 @@ async fn rules_crud_and_findings_filters() {
 
     // Seed a repo/PR/review/finding directly, then filter through the API.
     let org = t.state.db.get_org_by_slug("local").await.unwrap().unwrap();
-    let repo = t.state.db.create_repo(&mantis_db::repos::NewRepo {
-        org_id: org.id, integration_id: None, provider: "local".into(), owner: "t".into(), name: uniq("r"),
-        clone_url: "/tmp/none".into(), default_branch: "main".into(), external_id: None, private: true,
-    }).await.unwrap();
-    let pr = t.state.db.upsert_pull_request(&mantis_db::pulls::UpsertPullRequest {
-        repo_id: repo.id, title: "t".into(), author: "a".into(), base_ref: "main".into(), head_ref: "f".into(),
-        base_sha: "b".into(), head_sha: "h".into(), state: "open".into(), ..Default::default()
-    }).await.unwrap();
+    let repo = t
+        .state
+        .db
+        .create_repo(&mantis_db::repos::NewRepo {
+            org_id: org.id,
+            integration_id: None,
+            provider: "local".into(),
+            owner: "t".into(),
+            name: uniq("r"),
+            clone_url: "/tmp/none".into(),
+            default_branch: "main".into(),
+            external_id: None,
+            private: true,
+        })
+        .await
+        .unwrap();
+    let pr = t
+        .state
+        .db
+        .upsert_pull_request(&mantis_db::pulls::UpsertPullRequest {
+            repo_id: repo.id,
+            title: "t".into(),
+            author: "a".into(),
+            base_ref: "main".into(),
+            head_ref: "f".into(),
+            base_sha: "b".into(),
+            head_sha: "h".into(),
+            state: "open".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
     let rv = t.state.db.create_review(pr.id, repo.id, "h", "b", "manual").await.unwrap();
     let title = uniq("Injected-SQL");
     let f = mantis_core::Finding {
-        id: mantis_core::FindingId::new(), title: title.clone(), body: "b".into(),
-        category: mantis_core::FindingCategory::Injection, severity: mantis_core::Severity::High,
-        confidence: mantis_core::Confidence::new(0.9), source: mantis_core::FindingSource::Static,
+        id: mantis_core::FindingId::new(),
+        title: title.clone(),
+        body: "b".into(),
+        category: mantis_core::FindingCategory::Injection,
+        severity: mantis_core::Severity::High,
+        confidence: mantis_core::Confidence::new(0.9),
+        source: mantis_core::FindingSource::Static,
         location: mantis_core::CodeLocation { path: "a.py".into(), lines: mantis_core::LineRange::single(1) },
-        related: vec![], evidence: vec![], suggested_fix: None, agents: vec![mantis_core::AgentKind::Security],
-        provider: Some("mock:deterministic".into()), rule_id: None,
+        related: vec![],
+        evidence: vec![],
+        suggested_fix: None,
+        agents: vec![mantis_core::AgentKind::Security],
+        provider: Some("mock:deterministic".into()),
+        rule_id: None,
         fingerprint: mantis_core::Finding::compute_fingerprint(mantis_core::FindingCategory::Injection, "a.py", &title),
-        status: mantis_core::FindingStatus::Open, validation: None,
+        status: mantis_core::FindingStatus::Open,
+        validation: None,
     };
     t.state.db.insert_findings(rv.id, pr.id, repo.id, std::slice::from_ref(&f)).await.unwrap();
     let q = format!("/api/findings?repo={}&severity=high&category=injection&q={}", repo.id, &title[..12]);
@@ -208,10 +252,15 @@ async fn webhook_signature_and_idempotency() {
     let send = |sig: String, delivery: String, body: String| {
         let app = t.app.clone();
         async move {
-            let r = Request::builder().method("POST").uri("/api/webhooks/github")
-                .header("x-github-event", "ping").header("x-github-delivery", delivery)
-                .header("x-hub-signature-256", sig).header("content-type", "application/json")
-                .body(Body::from(body)).unwrap();
+            let r = Request::builder()
+                .method("POST")
+                .uri("/api/webhooks/github")
+                .header("x-github-event", "ping")
+                .header("x-github-delivery", delivery)
+                .header("x-hub-signature-256", sig)
+                .header("content-type", "application/json")
+                .body(Body::from(body))
+                .unwrap();
             let resp = app.oneshot(r).await.unwrap();
             let s = resp.status().as_u16();
             let b = resp.into_body().collect().await.unwrap().to_bytes();
@@ -238,7 +287,9 @@ async fn index_then_hybrid_search_uses_tantivy_pgvector_and_postgres() {
         .await
         .unwrap();
     let d = tempfile::tempdir().unwrap();
-    let run = |args: &[&str]| assert!(std::process::Command::new("git").args(args).current_dir(d.path()).output().unwrap().status.success(), "{args:?}");
+    let run = |args: &[&str]| {
+        assert!(std::process::Command::new("git").args(args).current_dir(d.path()).output().unwrap().status.success(), "{args:?}")
+    };
     run(&["init", "-q", "-b", "main"]);
     std::fs::create_dir_all(d.path().join("src")).unwrap();
     std::fs::write(
@@ -250,7 +301,8 @@ async fn index_then_hybrid_search_uses_tantivy_pgvector_and_postgres() {
     run(&["add", "-A"]);
     run(&["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init"]);
 
-    let (s, repo, _) = t.req("POST", "/api/repos", Some(&user), Some(json!({"provider": "local", "path": d.path(), "name": uniq("search")}))).await;
+    let (s, repo, _) =
+        t.req("POST", "/api/repos", Some(&user), Some(json!({"provider": "local", "path": d.path(), "name": uniq("search")}))).await;
     assert_eq!(s, 201, "{repo}");
     let id: Uuid = repo["id"].as_str().unwrap().parse().unwrap();
     let res = mantis_server::pipeline::index::run(&t.state, id, Some("full"), &tokio_util::sync::CancellationToken::new()).await.unwrap();
@@ -308,7 +360,6 @@ async fn request_validation_rejects_bad_input_with_field_messages() {
     assert_eq!(s, 200);
 }
 
-
 #[tokio::test]
 async fn embedding_provider_outage_degrades_to_lexical_search() {
     let t = setup().await;
@@ -318,12 +369,15 @@ async fn embedding_provider_outage_degrades_to_lexical_search() {
         .await
         .unwrap();
     let d = tempfile::tempdir().unwrap();
-    let run = |args: &[&str]| assert!(std::process::Command::new("git").args(args).current_dir(d.path()).output().unwrap().status.success(), "{args:?}");
+    let run = |args: &[&str]| {
+        assert!(std::process::Command::new("git").args(args).current_dir(d.path()).output().unwrap().status.success(), "{args:?}")
+    };
     run(&["init", "-q", "-b", "main"]);
     std::fs::write(d.path().join("billing.py"), "def apply_discount(total, pct):\n    return total * (1 - pct / 100)\n").unwrap();
     run(&["add", "-A"]);
     run(&["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init"]);
-    let (s, repo, _) = t.req("POST", "/api/repos", Some(&user), Some(json!({"provider": "local", "path": d.path(), "name": uniq("outage")}))).await;
+    let (s, repo, _) =
+        t.req("POST", "/api/repos", Some(&user), Some(json!({"provider": "local", "path": d.path(), "name": uniq("outage")}))).await;
     assert_eq!(s, 201, "{repo}");
     let id: Uuid = repo["id"].as_str().unwrap().parse().unwrap();
     mantis_server::pipeline::index::run(&t.state, id, Some("full"), &tokio_util::sync::CancellationToken::new()).await.unwrap();
@@ -333,7 +387,9 @@ async fn embedding_provider_outage_degrades_to_lexical_search() {
     emb.expect_model_id().return_const("vendor:down:384".to_string());
     emb.expect_min_similarity().return_const(0.5f32);
     emb.expect_max_batch().return_const(16usize);
-    emb.expect_embed().returning(|_, _| Err(mantis_core::MantisError::Provider { provider: "vendor".into(), message: "HTTP 503".into(), retryable: true }));
+    emb.expect_embed().returning(|_, _| {
+        Err(mantis_core::MantisError::Provider { provider: "vendor".into(), message: "HTTP 503".into(), retryable: true })
+    });
     let dir = tempfile::tempdir().unwrap();
     let search = mantis_server::search::HybridSearch::new(
         t.state.db.clone(),

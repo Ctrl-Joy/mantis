@@ -91,10 +91,7 @@ struct RateLimiter {
 
 impl RateLimiter {
     fn new(rpm: u32) -> Self {
-        Self {
-            interval: (rpm > 0).then(|| Duration::from_secs_f64(60.0 / rpm as f64)),
-            next: tokio::sync::Mutex::new(Instant::now()),
-        }
+        Self { interval: (rpm > 0).then(|| Duration::from_secs_f64(60.0 / rpm as f64)), next: tokio::sync::Mutex::new(Instant::now()) }
     }
     async fn wait(&self) {
         let Some(iv) = self.interval else { return };
@@ -204,8 +201,7 @@ impl RouterBuilder {
                 mock: mock_slot(),
                 log: Arc::new(CallLog::new()),
                 seed: AtomicU64::new(
-                    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(7)
-                        | 1,
+                    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(7) | 1,
                 ),
             }),
         }
@@ -334,14 +330,16 @@ impl ProviderRouter {
                     }
                 }
             }
-            out.push(ProviderStatus { id: id.clone(), configured: slot.configured, models: models.into_iter().collect(), roles: roles.into_iter().collect() });
+            out.push(ProviderStatus {
+                id: id.clone(),
+                configured: slot.configured,
+                models: models.into_iter().collect(),
+                roles: roles.into_iter().collect(),
+            });
         }
         let mock_roles: Vec<String> = {
-            let mut r: Vec<String> = crate::ai_providers::config::ROLES
-                .iter()
-                .filter(|role| self.client(role).is_mock())
-                .map(|s| s.to_string())
-                .collect();
+            let mut r: Vec<String> =
+                crate::ai_providers::config::ROLES.iter().filter(|role| self.client(role).is_mock()).map(|s| s.to_string()).collect();
             r.sort();
             r
         };
@@ -444,7 +442,11 @@ impl RoleClient {
             let is_mock = target.provider == "mock";
             let mut r = req.clone();
             r.model = target.model.clone().filter(|m| !m.is_empty()).unwrap_or_else(|| {
-                if req.model.is_empty() { slot.default_model.clone() } else { req.model.clone() }
+                if req.model.is_empty() {
+                    slot.default_model.clone()
+                } else {
+                    req.model.clone()
+                }
             });
             if r.max_tokens == 0 {
                 r.max_tokens = target.max_tokens.unwrap_or(d.max_tokens);
@@ -512,7 +514,11 @@ impl RoleClient {
                                         )));
                                         continue;
                                     }
-                                    last_err = Some(provider_error(&target.provider, format!("invalid structured output after repair: {problem}"), false));
+                                    last_err = Some(provider_error(
+                                        &target.provider,
+                                        format!("invalid structured output after repair: {problem}"),
+                                        false,
+                                    ));
                                     break;
                                 }
                             }
@@ -543,11 +549,9 @@ impl RoleClient {
             }
         }
         Err(match last_err {
-            Some(MantisError::Provider { provider, message, retryable }) => MantisError::Provider {
-                provider,
-                message: format!("all targets failed for role '{}': {message}", self.role),
-                retryable,
-            },
+            Some(MantisError::Provider { provider, message, retryable }) => {
+                MantisError::Provider { provider, message: format!("all targets failed for role '{}': {message}", self.role), retryable }
+            }
             Some(e) => e,
             None => MantisError::Internal(format!("role '{}' has no targets", self.role)),
         })
@@ -583,7 +587,11 @@ mod tests {
             self.calls.fetch_add(1, Ordering::SeqCst);
             let next = {
                 let mut s = self.script.lock().unwrap();
-                if s.len() > 1 { s.remove(0) } else { s[0].as_ref().map(|x| x.clone()).map_err(|e| provider_error(&self.id, e.to_string(), e.is_retryable())) }
+                if s.len() > 1 {
+                    s.remove(0)
+                } else {
+                    s[0].as_ref().map(|x| x.clone()).map_err(|e| provider_error(&self.id, e.to_string(), e.is_retryable()))
+                }
             };
             next.map(|text| CompletionResponse {
                 text,
@@ -668,7 +676,10 @@ mod tests {
         let p1 = Scripted::new("p1", vec![Ok(bad)]);
         let router = ProviderRouter::builder()
             .provider("p1", p1.clone(), "m1", ProviderLimits::default())
-            .role("summary", vec![RoleTarget::new("p1", "m1"), RoleTarget { provider: "mock".into(), model: None, max_tokens: None, temperature: None }])
+            .role(
+                "summary",
+                vec![RoleTarget::new("p1", "m1"), RoleTarget { provider: "mock".into(), model: None, max_tokens: None, temperature: None }],
+            )
             .defaults(fast_defaults())
             .build();
         let resp = router.client("summary").complete(summary_req()).await.unwrap();
@@ -688,12 +699,22 @@ mod tests {
         assert!(st.iter().find(|s| s.id == "mock").unwrap().roles.contains(&"logic".to_string()));
 
         let budget = Arc::new(Budget::new(5));
-        let err = client.clone().with_budget(budget).complete(CompletionRequest::new("logic.judge", "a long system prompt here", "and user text")).await.unwrap_err();
+        let err = client
+            .clone()
+            .with_budget(budget)
+            .complete(CompletionRequest::new("logic.judge", "a long system prompt here", "and user text"))
+            .await
+            .unwrap_err();
         assert!(is_budget_exceeded(&err));
 
         let budget = Arc::new(Budget::new(10_000));
         let log = Arc::new(CallLog::new());
-        let r = client.with_budget(budget.clone()).with_log(log.clone()).complete(CompletionRequest::new("logic.judge", "s", "u")).await.unwrap();
+        let r = client
+            .with_budget(budget.clone())
+            .with_log(log.clone())
+            .complete(CompletionRequest::new("logic.judge", "s", "u"))
+            .await
+            .unwrap();
         assert_eq!(r.provider, "mock");
         assert_eq!(budget.requests(), 1);
         assert!(log.records()[0].is_mock);
@@ -731,10 +752,7 @@ mod tests {
         let mut p = MockLlmProvider::new();
         p.expect_id().return_const("p1".to_string());
         let mut seq = mockall::Sequence::new();
-        p.expect_complete()
-            .times(2)
-            .in_sequence(&mut seq)
-            .returning(|_| Err(provider_error("p1", "HTTP 529: overloaded", true)));
+        p.expect_complete().times(2).in_sequence(&mut seq).returning(|_| Err(provider_error("p1", "HTTP 529: overloaded", true)));
         p.expect_complete()
             .times(1)
             .in_sequence(&mut seq)

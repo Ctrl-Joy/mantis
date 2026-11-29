@@ -13,7 +13,8 @@ use mantis_core::{AgentKind, Evidence, Result, SymbolKind};
 
 pub struct PerformanceAgent;
 
-const RESPONSIBILITY: &str = "N+1 queries, queries or awaits inside loops, blocking calls inside async code, unbounded growth and needless quadratic work.";
+const RESPONSIBILITY: &str =
+    "N+1 queries, queries or awaits inside loops, blocking calls inside async code, unbounded growth and needless quadratic work.";
 
 #[async_trait]
 impl Agent for PerformanceAgent {
@@ -34,15 +35,25 @@ impl Agent for PerformanceAgent {
             let enclosing = fc
                 .symbols
                 .iter()
-                .filter(|s| matches!(s.kind, SymbolKind::Function | SymbolKind::Method) && s.location.lines.contains(f.location.lines.start))
+                .filter(|s| {
+                    matches!(s.kind, SymbolKind::Function | SymbolKind::Method) && s.location.lines.contains(f.location.lines.start)
+                })
                 .min_by_key(|s| s.location.lines.len())
                 .cloned();
             if let Some(sym) = enclosing {
                 if let Ok(imp) = input.tools.dependents(&sym.id, 1).await {
                     if !imp.dependents.is_empty() {
-                        f.evidence.push(Evidence::Relationship { from: sym.id.clone(), to: format!("{} caller(s)", imp.dependents.len()), relation: "is called by".into() });
+                        f.evidence.push(Evidence::Relationship {
+                            from: sym.id.clone(),
+                            to: format!("{} caller(s)", imp.dependents.len()),
+                            relation: "is called by".into(),
+                        });
                         if imp.dependents.len() >= 3 {
-                            f.body.push_str(&format!(" `{}` is called from {} places, so the cost multiplies.", sym.name, imp.dependents.len()));
+                            f.body.push_str(&format!(
+                                " `{}` is called from {} places, so the cost multiplies.",
+                                sym.name,
+                                imp.dependents.len()
+                            ));
                         }
                     }
                 }

@@ -8,12 +8,12 @@ pub mod auth;
 pub mod deps;
 pub mod secrets;
 
-use std::ops::Deref;
 use crate::bug_detection::{Analyzer, Candidate, FileView};
 use crate::util::mask_strings;
 use mantis_core::{FindingCategory as C, Language, LineRange, Severity as S};
 use once_cell::sync::Lazy;
 use regex::Regex;
+use std::ops::Deref;
 
 macro_rules! re {
     ($name:ident, $pat:expr) => {
@@ -31,11 +31,14 @@ re!(DOT_FORMAT, r#"["']\s*\.format\("#);
 re!(RUST_FORMAT, r#"\bformat!\s*\(\s*"[^"]*\{[^}]*\}"#);
 re!(GO_SPRINTF, r#"\bfmt\.Sprintf\(\s*"[^"]*%[sdvq]"#);
 re!(JAVA_FORMAT, r#"\bString\.format\(\s*"[^"]*%[sd]"#);
-re!(SQL_SINK, r"(\.(execute|executemany|executescript|query|raw|exec|prepare|query_row|query_one|fetch_one|fetch_all|fetch_optional|executeQuery|executeUpdate|createQuery|createNativeQuery|Query|QueryRow|Exec|sql)\s*\(|\bsqlx::query(_as)?(::<[^>]*>)?\s*\(|\bknex\.raw\(|\$queryRawUnsafe\(|\$executeRawUnsafe\()");
+re!(
+    SQL_SINK,
+    r"(\.(execute|executemany|executescript|query|raw|exec|prepare|query_row|query_one|fetch_one|fetch_all|fetch_optional|executeQuery|executeUpdate|createQuery|createNativeQuery|Query|QueryRow|Exec|sql)\s*\(|\bsqlx::query(_as)?(::<[^>]*>)?\s*\(|\bknex\.raw\(|\$queryRawUnsafe\(|\$executeRawUnsafe\()"
+);
 // Bare helper calls (`query(sql)`, `execute(sql)`) — common thin DB wrappers. Only
 // consulted after the SQL-keyword and interpolation checks pass, so precision holds.
 re!(BARE_SQL_SINK, r"(^|[^\w.$])(query|execute|exec_sql|run_query|raw_query|db_query|sql_query)\s*\(");
-re!(ASSIGN_VAR,r"^\s*(?:let\s+(?:mut\s+)?|const\s+|var\s+|final\s+String\s+|String\s+)?([A-Za-z_$][\w$]*)\s*(?::=|=)[^=]");
+re!(ASSIGN_VAR, r"^\s*(?:let\s+(?:mut\s+)?|const\s+|var\s+|final\s+String\s+|String\s+)?([A-Za-z_$][\w$]*)\s*(?::=|=)[^=]");
 
 re!(PY_SHELL_TRUE, r"\bsubprocess\.\w+\(.*shell\s*=\s*True");
 re!(PY_OS_SYSTEM, r"\bos\.(system|popen)\(");
@@ -44,14 +47,35 @@ re!(RUST_SHELL, r#"Command::new\(\s*"(sh|bash|zsh|cmd|powershell|/bin/sh|/bin/ba
 re!(GO_SHELL, r#"exec\.Command\(\s*"(sh|bash|/bin/sh|/bin/bash|cmd)"\s*,\s*"(-c|/C)""#);
 re!(JAVA_EXEC, r"Runtime\.getRuntime\(\)\.exec\(");
 
-re!(USER_INPUT, r#"(\breq\.(params|query|body|headers|cookies)\b|\brequest\.(args|form|values|json|GET|POST|query_params|files|data|path_params)\b|\bparams\[|\bc\.(Param|Query|PostForm|FormValue)\(|\br\.(URL\.Query\(\)|FormValue\(|PostFormValue\()|\bctx\.(params|query|request\.body)\b|@PathVariable|@RequestParam|\bQuery\(|\bPath\(|\binput\(|\bsys\.argv\b|\bprocess\.argv\b|\bos\.Args\b|\bargs\.\w+)"#);
-re!(FS_SINK, r#"(\bopen\(|\bos\.path\.join\(|\bpath\.(join|resolve)\(|\bfs\.(readFile|readFileSync|createReadStream|writeFile|writeFileSync|unlink|readdir)\(|\bsendFile\(|\bres\.download\(|\bFile::(open|create)\(|\bfs::(read|read_to_string|write|remove_file)\(|\bPathBuf::from\(|\.join\(|\bfilepath\.Join\(|\bos\.(Open|ReadFile|Create|Remove)\(|\bhttp\.ServeFile\(|\bnew\s+File\(|\bPaths\.get\(|\bsend_file\(|\bsend_from_directory\()"#);
-re!(PATH_SANITIZE, r"(basename|secure_filename|canonicalize|realpath|normpath|filepath\.Clean|filepath\.Base|path\.normalize|startsWith|starts_with|HasPrefix|is_relative_to|safe_join|resolve\(\)\.is_relative_to)");
+re!(
+    USER_INPUT,
+    r#"(\breq\.(params|query|body|headers|cookies)\b|\brequest\.(args|form|values|json|GET|POST|query_params|files|data|path_params)\b|\bparams\[|\bc\.(Param|Query|PostForm|FormValue)\(|\br\.(URL\.Query\(\)|FormValue\(|PostFormValue\()|\bctx\.(params|query|request\.body)\b|@PathVariable|@RequestParam|\bQuery\(|\bPath\(|\binput\(|\bsys\.argv\b|\bprocess\.argv\b|\bos\.Args\b|\bargs\.\w+)"#
+);
+re!(
+    FS_SINK,
+    r#"(\bopen\(|\bos\.path\.join\(|\bpath\.(join|resolve)\(|\bfs\.(readFile|readFileSync|createReadStream|writeFile|writeFileSync|unlink|readdir)\(|\bsendFile\(|\bres\.download\(|\bFile::(open|create)\(|\bfs::(read|read_to_string|write|remove_file)\(|\bPathBuf::from\(|\.join\(|\bfilepath\.Join\(|\bos\.(Open|ReadFile|Create|Remove)\(|\bhttp\.ServeFile\(|\bnew\s+File\(|\bPaths\.get\(|\bsend_file\(|\bsend_from_directory\()"#
+);
+re!(
+    PATH_SANITIZE,
+    r"(basename|secure_filename|canonicalize|realpath|normpath|filepath\.Clean|filepath\.Base|path\.normalize|startsWith|starts_with|HasPrefix|is_relative_to|safe_join|resolve\(\)\.is_relative_to)"
+);
 
-re!(TLS_OFF, r#"(\bverify\s*=\s*False\b|rejectUnauthorized\s*:\s*false|danger_accept_invalid_certs\s*\(\s*true\s*\)|danger_accept_invalid_hostnames\s*\(\s*true\s*\)|InsecureSkipVerify\s*:\s*true|NODE_TLS_REJECT_UNAUTHORIZED["']?\s*\]?\s*=\s*["']?0|ssl\._create_unverified_context|\bCERT_NONE\b|check_hostname\s*=\s*False|setHostnameVerifier\(\s*\(?[^)]*\)?\s*->\s*true|TrustAllCerts|NoopHostnameVerifier)"#);
-re!(CORS_ANY, r#"(Access-Control-Allow-Origin["']?\s*[,:]\s*["']\*["']|\borigin\s*:\s*["']\*["']|\borigin\s*:\s*true\b|allow_origins\s*=\s*\[\s*["']\*["']\s*\]|AllowOrigins\s*:\s*\[\]string\{\s*"\*"\s*\}|AllowAllOrigins\s*:\s*true|allow_origin\(\s*(Any|AllowOrigin::any\(\)|"\*")\s*\)|CorsLayer::permissive\(\)|allowedOrigins\(\s*"\*"\s*\)|CORS_ORIGIN_ALLOW_ALL\s*=\s*True)"#);
-re!(CORS_CREDS, r#"(credentials\s*:\s*true|allow_credentials\s*=\s*True|Access-Control-Allow-Credentials["']?\s*[,:]\s*["']?true|AllowCredentials\s*:\s*true|allow_credentials\(\s*true\s*\)|allowCredentials\(\s*true\s*\)|CORS_ALLOW_CREDENTIALS\s*=\s*True|supports_credentials\s*=\s*True)"#);
-re!(WEAK_HASH, r#"(?i)(\bhashlib\.(md5|sha1)\(|\bcreateHash\(\s*["'](md5|sha1)["']|\bMd5::|\bSha1::|\bmd5::compute\(|\bmd5\.(New|Sum)\(|\bsha1\.(New|Sum)\(|MessageDigest\.getInstance\(\s*"(MD5|SHA-?1)"|\bmd5\(|\bsha1\()"#);
+re!(
+    TLS_OFF,
+    r#"(\bverify\s*=\s*False\b|rejectUnauthorized\s*:\s*false|danger_accept_invalid_certs\s*\(\s*true\s*\)|danger_accept_invalid_hostnames\s*\(\s*true\s*\)|InsecureSkipVerify\s*:\s*true|NODE_TLS_REJECT_UNAUTHORIZED["']?\s*\]?\s*=\s*["']?0|ssl\._create_unverified_context|\bCERT_NONE\b|check_hostname\s*=\s*False|setHostnameVerifier\(\s*\(?[^)]*\)?\s*->\s*true|TrustAllCerts|NoopHostnameVerifier)"#
+);
+re!(
+    CORS_ANY,
+    r#"(Access-Control-Allow-Origin["']?\s*[,:]\s*["']\*["']|\borigin\s*:\s*["']\*["']|\borigin\s*:\s*true\b|allow_origins\s*=\s*\[\s*["']\*["']\s*\]|AllowOrigins\s*:\s*\[\]string\{\s*"\*"\s*\}|AllowAllOrigins\s*:\s*true|allow_origin\(\s*(Any|AllowOrigin::any\(\)|"\*")\s*\)|CorsLayer::permissive\(\)|allowedOrigins\(\s*"\*"\s*\)|CORS_ORIGIN_ALLOW_ALL\s*=\s*True)"#
+);
+re!(
+    CORS_CREDS,
+    r#"(credentials\s*:\s*true|allow_credentials\s*=\s*True|Access-Control-Allow-Credentials["']?\s*[,:]\s*["']?true|AllowCredentials\s*:\s*true|allow_credentials\(\s*true\s*\)|allowCredentials\(\s*true\s*\)|CORS_ALLOW_CREDENTIALS\s*=\s*True|supports_credentials\s*=\s*True)"#
+);
+re!(
+    WEAK_HASH,
+    r#"(?i)(\bhashlib\.(md5|sha1)\(|\bcreateHash\(\s*["'](md5|sha1)["']|\bMd5::|\bSha1::|\bmd5::compute\(|\bmd5\.(New|Sum)\(|\bsha1\.(New|Sum)\(|MessageDigest\.getInstance\(\s*"(MD5|SHA-?1)"|\bmd5\(|\bsha1\()"#
+);
 re!(PASSWORDISH, r"(?i)(passw(or)?d|passwd|\bpwd\b|credential|secret)");
 re!(EVAL, r"(^|[^\w.$])(eval|exec|Function)\s*\(");
 
@@ -79,7 +103,12 @@ pub fn sql_injection(v: &FileView) -> Vec<Candidate> {
             continue;
         }
         // A Python `execute("... %s", params)` with a separate params tuple is parameterized.
-        if v.lang == Language::Python && { static R: Lazy<Regex> = Lazy::new(|| Regex::new(r#"execute\(\s*["'][^"']*%s[^"']*["']\s*,"#).unwrap()); R.deref() }.is_match(line) {
+        if v.lang == Language::Python && {
+            static R: Lazy<Regex> = Lazy::new(|| Regex::new(r#"execute\(\s*["'][^"']*%s[^"']*["']\s*,"#).unwrap());
+            R.deref()
+        }
+        .is_match(line)
+        {
             continue;
         }
         let (sink_line, conf) = if SQL_SINK.is_match(&m) {
@@ -87,7 +116,9 @@ pub fn sql_injection(v: &FileView) -> Vec<Candidate> {
         } else if BARE_SQL_SINK.is_match(&m) {
             (n, 0.8)
         } else if let Some(var) = ASSIGN_VAR.captures(&m).map(|c| c[1].to_string()) {
-            let use_re = Regex::new(&format!(r"{}\s*\(\s*{}\b|\(\s*{}\s*[,)]", SQL_SINK.as_str(), regex::escape(&var), regex::escape(&var))).unwrap();
+            let use_re =
+                Regex::new(&format!(r"{}\s*\(\s*{}\b|\(\s*{}\s*[,)]", SQL_SINK.as_str(), regex::escape(&var), regex::escape(&var)))
+                    .unwrap();
             match (n + 1..=v.len().min(n + 12)).find(|k| {
                 let lk = mask_strings(v.line(*k));
                 SQL_SINK.is_match(&lk) && use_re.is_match(&lk)
@@ -116,10 +147,25 @@ pub fn command_injection(v: &FileView) -> Vec<Candidate> {
         let interp = interpolated(&m, line, v.lang);
         let window = v.text(LineRange::new(n, (n + 3).min(v.len())));
         let hit = match v.lang {
-            Language::Python => (PY_OS_SYSTEM.is_match(&m) && (interp || { static R: Lazy<Regex> = Lazy::new(|| Regex::new(r"(system|popen)\(\s*[A-Za-z_]").unwrap()); R.deref() }.is_match(&m)))
-                || (PY_SHELL_TRUE.is_match(&m) && (interp || !{ static R: Lazy<Regex> = Lazy::new(|| Regex::new(r#"\(\s*["']"#).unwrap()); R.deref() }.is_match(&m))),
+            Language::Python => {
+                (PY_OS_SYSTEM.is_match(&m)
+                    && (interp || {
+                        static R: Lazy<Regex> = Lazy::new(|| Regex::new(r"(system|popen)\(\s*[A-Za-z_]").unwrap());
+                        R.deref()
+                    }
+                    .is_match(&m)))
+                    || (PY_SHELL_TRUE.is_match(&m)
+                        && (interp
+                            || !{
+                                static R: Lazy<Regex> = Lazy::new(|| Regex::new(r#"\(\s*["']"#).unwrap());
+                                R.deref()
+                            }
+                            .is_match(&m)))
+            }
             Language::JavaScript | Language::TypeScript | Language::Tsx => JS_EXEC.is_match(&m) && interp,
-            Language::Rust => RUST_SHELL.is_match(line) && (RUST_FORMAT.is_match(&window) || window.contains(".arg(&") && window.contains("\"-c\"")),
+            Language::Rust => {
+                RUST_SHELL.is_match(line) && (RUST_FORMAT.is_match(&window) || window.contains(".arg(&") && window.contains("\"-c\""))
+            }
             Language::Go => GO_SHELL.is_match(line) && (interp || GO_SPRINTF.is_match(&window)),
             Language::Java => JAVA_EXEC.is_match(&m) && interp,
             Language::Unknown => false,
@@ -154,7 +200,9 @@ pub fn path_traversal(v: &FileView) -> Vec<Candidate> {
             continue;
         }
         let direct = USER_INPUT.is_match(line);
-        let via_var = tainted.iter().find(|(var, at)| *at < n && n - *at <= 25 && crate::util::find_word(&m, var).is_some() && !m.trim_start().starts_with(&format!("{var} =")));
+        let via_var = tainted.iter().find(|(var, at)| {
+            *at < n && n - *at <= 25 && crate::util::find_word(&m, var).is_some() && !m.trim_start().starts_with(&format!("{var} ="))
+        });
         if !direct && via_var.is_none() {
             continue;
         }
@@ -162,7 +210,8 @@ pub fn path_traversal(v: &FileView) -> Vec<Candidate> {
         if PATH_SANITIZE.is_match(&ctx) {
             continue;
         }
-        let what = via_var.map(|(var, at)| format!("`{var}` (from request input on line {at})")).unwrap_or_else(|| "request input".to_string());
+        let what =
+            via_var.map(|(var, at)| format!("`{var}` (from request input on line {at})")).unwrap_or_else(|| "request input".to_string());
         out.push(v.candidate("path_traversal", "security/path-traversal", C::Injection, S::High, if direct { 0.75 } else { 0.7 }, LineRange::single(n),
             "User-controlled value used in a filesystem path (path traversal)",
             format!("{what} flows into a filesystem path without normalization or a base-directory check; `../` sequences or absolute paths escape the intended directory.")));
@@ -231,7 +280,11 @@ pub fn dynamic_eval(v: &FileView) -> Vec<Candidate> {
             None => continue,
         };
         let arg = crate::util::paren_contents(&rest[open..]).unwrap_or("").trim().to_string();
-        if arg.is_empty() || arg.starts_with('"') || arg.starts_with('\'') && !arg.contains('+') || arg.starts_with('`') && !line.contains("${") {
+        if arg.is_empty()
+            || arg.starts_with('"')
+            || arg.starts_with('\'') && !arg.contains('+')
+            || arg.starts_with('`') && !line.contains("${")
+        {
             continue; // literal argument
         }
         if v.lang == Language::JavaScript && m.contains(".exec(") {

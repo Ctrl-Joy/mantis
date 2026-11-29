@@ -15,9 +15,7 @@
 //! marker [`SUMMARY_MARKER`] so it can be found and updated in place.
 
 use crate::InlineComment;
-use mantis_core::{
-    ChangeSet, Evidence, FileDiff, Finding, FindingCategory, FindingSource, MergeScore, Severity,
-};
+use mantis_core::{ChangeSet, Evidence, FileDiff, Finding, FindingCategory, FindingSource, MergeScore, Severity};
 
 pub const SUMMARY_MARKER: &str = "<!-- mantis:summary -->";
 
@@ -139,11 +137,9 @@ pub fn evidence_bullets(f: &Finding) -> Vec<String> {
     f.evidence
         .iter()
         .map(|e| match e {
-            Evidence::Code { location, snippet } => format!(
-                "Code at `{}`: {}",
-                loc(&location.path, location.lines.start, location.lines.end),
-                code_span(snippet, 160)
-            ),
+            Evidence::Code { location, snippet } => {
+                format!("Code at `{}`: {}", loc(&location.path, location.lines.start, location.lines.end), code_span(snippet, 160))
+            }
             Evidence::Relationship { from, to, relation } => {
                 format!("Graph: {} {} {}", code_span(from, 120), cell(relation), code_span(to, 120))
             }
@@ -176,8 +172,7 @@ pub fn render_finding_comment(f: &Finding, suggestion_applies: bool) -> String {
         s.push_str("\n\n");
     }
     if !f.related.is_empty() {
-        let rel: Vec<String> =
-            f.related.iter().map(|l| format!("`{}`", loc(&l.path, l.lines.start, l.lines.end))).collect();
+        let rel: Vec<String> = f.related.iter().map(|l| format!("`{}`", loc(&l.path, l.lines.start, l.lines.end))).collect();
         s.push_str(&format!("Related: {}\n\n", rel.join(", ")));
     }
     let ev = evidence_bullets(f);
@@ -215,9 +210,9 @@ pub fn render_finding_comment(f: &Finding, suggestion_applies: bool) -> String {
 
 fn range_commentable(fd: &FileDiff, start: u32, end: u32) -> bool {
     // Every line in range visible, and all inside one hunk (GitHub requirement).
-    fd.hunks.iter().any(|h| {
-        (start..=end).all(|l| h.lines.iter().any(|dl| dl.new_line == Some(l) && dl.kind != mantis_core::DiffLineKind::Removed))
-    })
+    fd.hunks
+        .iter()
+        .any(|h| (start..=end).all(|l| h.lines.iter().any(|dl| dl.new_line == Some(l) && dl.kind != mantis_core::DiffLineKind::Removed)))
 }
 
 /// Decide where each finding goes: an inline comment (anchored to commentable
@@ -285,17 +280,15 @@ pub fn render_summary(i: &SummaryInput<'_>) -> String {
     s.push_str("\n## MANTIS review\n\n");
     let mock = i.providers.is_empty() || i.providers.iter().any(|p| p.starts_with("mock:"));
     if mock {
-        s.push_str("> **Mock AI — not real model analysis.** Findings below come from deterministic static analyzers; \
-                    the summary is template-generated. Configure a model provider for full reviews.\n\n");
+        s.push_str(
+            "> **Mock AI — not real model analysis.** Findings below come from deterministic static analyzers; \
+                    the summary is template-generated. Configure a model provider for full reviews.\n\n",
+        );
     }
     s.push_str("### Summary\n\n");
     s.push_str(if i.summary.trim().is_empty() { "_No summary produced._" } else { i.summary.trim() });
     s.push_str("\n\n");
-    s.push_str(&format!(
-        "### Merge confidence: **{}/5** — {}\n\n",
-        i.merge_score.0.clamp(1, 5),
-        merge_score_label(i.merge_score)
-    ));
+    s.push_str(&format!("### Merge confidence: **{}/5** — {}\n\n", i.merge_score.0.clamp(1, 5), merge_score_label(i.merge_score)));
 
     let mut sorted: Vec<&Finding> = i.findings.iter().collect();
     sorted.sort_by(|a, b| {
@@ -324,15 +317,9 @@ pub fn render_summary(i: &SummaryInput<'_>) -> String {
         s.push('\n');
     }
     if !i.summary_only.is_empty() {
-        s.push_str(&format!(
-            "<details><summary>Findings outside the diff ({})</summary>\n\n",
-            i.summary_only.len()
-        ));
+        s.push_str(&format!("<details><summary>Findings outside the diff ({})</summary>\n\n", i.summary_only.len()));
         for f in i.summary_only {
-            s.push_str(&format!(
-                "#### `{}`\n\n",
-                loc(&f.location.path, f.location.lines.start, f.location.lines.end)
-            ));
+            s.push_str(&format!("#### `{}`\n\n", loc(&f.location.path, f.location.lines.start, f.location.lines.end)));
             s.push_str(&render_finding_comment(f, false));
             s.push_str("\n\n");
         }

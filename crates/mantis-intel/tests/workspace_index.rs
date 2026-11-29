@@ -6,8 +6,8 @@ use common::{commit, git, write};
 use mantis_core::{EdgeKind, Language, SymbolKind};
 use mantis_git::GitRepo;
 use mantis_intel::{
-    build_repo_knowledge, chunk_file, detect_test_commands, generate_static, parse_files, plan, resolve_imports, CodeGraph,
-    IndexLimits, PreviousIndex,
+    build_repo_knowledge, chunk_file, detect_test_commands, generate_static, parse_files, plan, resolve_imports, CodeGraph, IndexLimits,
+    PreviousIndex,
 };
 use std::collections::{HashMap, HashSet};
 use std::path::Path;

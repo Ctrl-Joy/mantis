@@ -50,10 +50,13 @@ pub fn finding_record(row: FindingRow, votes: Option<&VoteCounts>) -> Value {
 pub async fn finding_records(state: &AppState, rows: Vec<FindingRow>, user: Option<Uuid>) -> ApiResult<Vec<Value>> {
     let ids: Vec<Uuid> = rows.iter().map(|r| r.id).collect();
     let votes: HashMap<Uuid, VoteCounts> = state.db.vote_counts(&ids, user).await?.into_iter().map(|v| (v.finding_id, v)).collect();
-    Ok(rows.into_iter().map(|r| {
-        let v = votes.get(&r.id).cloned();
-        finding_record(r, v.as_ref())
-    }).collect())
+    Ok(rows
+        .into_iter()
+        .map(|r| {
+            let v = votes.get(&r.id).cloned();
+            finding_record(r, v.as_ref())
+        })
+        .collect())
 }
 
 pub async fn review_briefs(state: &AppState, reviews: &[ReviewRow]) -> ApiResult<HashMap<Uuid, Value>> {
@@ -65,11 +68,14 @@ pub async fn review_briefs(state: &AppState, reviews: &[ReviewRow]) -> ApiResult
     Ok(reviews
         .iter()
         .map(|r| {
-            (r.id, json!({
-                "id": r.id, "status": r.status, "merge_score": r.merge_score,
-                "finding_counts": counts.remove(&r.id).unwrap_or_default(),
-                "providers": r.providers, "created_at": r.created_at, "finished_at": r.finished_at,
-            }))
+            (
+                r.id,
+                json!({
+                    "id": r.id, "status": r.status, "merge_score": r.merge_score,
+                    "finding_counts": counts.remove(&r.id).unwrap_or_default(),
+                    "providers": r.providers, "created_at": r.created_at, "finished_at": r.finished_at,
+                }),
+            )
         })
         .collect())
 }
@@ -87,7 +93,9 @@ pub async fn pull_request(state: &AppState, pr: &PullRequestRow, repo: &RepoRow)
 
 pub fn job_label(kind: &str, payload: &Value) -> String {
     match kind {
-        "index_repo" => format!("Index repository{}", payload.get("mode").and_then(|m| m.as_str()).map(|m| format!(" ({m})")).unwrap_or_default()),
+        "index_repo" => {
+            format!("Index repository{}", payload.get("mode").and_then(|m| m.as_str()).map(|m| format!(" ({m})")).unwrap_or_default())
+        }
         "review_pr" => match payload.get("pr_number") {
             Some(n) => format!("Review PR #{n}"),
             None => "Review pull request".into(),

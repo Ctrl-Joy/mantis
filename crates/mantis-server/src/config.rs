@@ -169,9 +169,7 @@ impl AppConfig {
             _ => LogFormat::Pretty,
         };
         let cfg = Self {
-            database_url: Secret::new(
-                var("DATABASE_URL").unwrap_or_else(|| "postgres://postgres@localhost:5432/mantis".into()),
-            ),
+            database_url: Secret::new(var("DATABASE_URL").unwrap_or_else(|| "postgres://postgres@localhost:5432/mantis".into())),
             redis_url: var("REDIS_URL"),
             bind: parse_or("MANTIS_BIND", "127.0.0.1:8080".parse().expect("valid default"))?,
             cookie_secure: bool_or("MANTIS_COOKIE_SECURE", public_url.starts_with("https://"))?,
@@ -277,9 +275,9 @@ impl AppConfig {
 
     pub fn load_github_key(&self) -> Result<Option<String>> {
         match &self.github.private_key_path {
-            Some(p) => Ok(Some(
-                std::fs::read_to_string(p).with_context(|| format!("reading GITHUB_APP_PRIVATE_KEY_PATH {}", p.display()))?,
-            )),
+            Some(p) => {
+                Ok(Some(std::fs::read_to_string(p).with_context(|| format!("reading GITHUB_APP_PRIVATE_KEY_PATH {}", p.display()))?))
+            }
             None => Ok(None),
         }
     }

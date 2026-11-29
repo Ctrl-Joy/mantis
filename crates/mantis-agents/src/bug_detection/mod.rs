@@ -12,8 +12,8 @@ pub mod quality;
 use crate::orchestrator::analysis::FileChange;
 use crate::util::mask_strings;
 use mantis_core::{
-    AgentKind, CodeLocation, Confidence, Evidence, Finding, FindingCategory, FindingId, FindingSource, FindingStatus,
-    Language, LineRange, Severity, SuggestedFix, Symbol, SymbolKind,
+    AgentKind, CodeLocation, Confidence, Evidence, Finding, FindingCategory, FindingId, FindingSource, FindingStatus, Language, LineRange,
+    Severity, SuggestedFix, Symbol, SymbolKind,
 };
 use std::collections::BTreeSet;
 
@@ -53,7 +53,17 @@ impl Candidate {
             Evidence::Rule { rule_id: self.rule_id.clone(), detail: format!("analyzer `{}`", self.analyzer) },
         ];
         evidence.extend(self.extra_evidence);
-        let mut f = new_finding(agent, &self.title, &self.body, self.category, self.severity, self.confidence, FindingSource::Static, location, evidence);
+        let mut f = new_finding(
+            agent,
+            &self.title,
+            &self.body,
+            self.category,
+            self.severity,
+            self.confidence,
+            FindingSource::Static,
+            location,
+            evidence,
+        );
         f.related = self.related;
         f.suggested_fix = self.fix;
         f.rule_id = Some(self.rule_id);
@@ -196,7 +206,11 @@ impl<'a> FileView<'a> {
                 return n;
             }
         }
-        if opened { cap } else { start }
+        if opened {
+            cap
+        } else {
+            start
+        }
     }
 
     #[allow(clippy::too_many_arguments)]

@@ -2,9 +2,10 @@ use super::parse_file;
 use mantis_core::{ParsedFile, Symbol, SymbolKind};
 
 fn sym<'a>(f: &'a ParsedFile, id: &str) -> &'a Symbol {
-    f.symbols.iter().find(|s| s.id == id).unwrap_or_else(|| {
-        panic!("{id} not found; have {:?}", f.symbols.iter().map(|s| &s.id).collect::<Vec<_>>())
-    })
+    f.symbols
+        .iter()
+        .find(|s| s.id == id)
+        .unwrap_or_else(|| panic!("{id} not found; have {:?}", f.symbols.iter().map(|s| &s.id).collect::<Vec<_>>()))
 }
 
 fn calls(f: &ParsedFile) -> Vec<(String, Option<String>, u32)> {

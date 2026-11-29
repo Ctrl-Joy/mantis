@@ -150,10 +150,13 @@ pub fn shannon_entropy(s: &str) -> f64 {
     for c in s.chars() {
         *counts.entry(c).or_insert(0usize) += 1;
     }
-    counts.values().map(|&c| {
-        let p = c as f64 / n;
-        -p * p.log2()
-    }).sum()
+    counts
+        .values()
+        .map(|&c| {
+            let p = c as f64 / n;
+            -p * p.log2()
+        })
+        .sum()
 }
 
 /// Given text starting at an opening `(`, return the content up to the matching `)`.

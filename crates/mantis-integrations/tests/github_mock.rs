@@ -1,11 +1,16 @@
 //! Request-shape tests for the GitHub client against a local mock HTTP server.
 //! No real GitHub calls are made.
 
-use axum::{body::Bytes, extract::State, http::{HeaderMap, Method, Uri}, response::IntoResponse, Router};
+use axum::{
+    body::Bytes,
+    extract::State,
+    http::{HeaderMap, Method, Uri},
+    response::IntoResponse,
+    Router,
+};
 use jsonwebtoken::{decode, Algorithm, DecodingKey, Validation};
 use mantis_integrations::{
-    github::AppClaims, CheckRun, GitHubApp, GitHubConfig, GitHubOAuth, InlineComment, ReactionTarget, RepoRef,
-    ReviewPost, ScmProvider,
+    github::AppClaims, CheckRun, GitHubApp, GitHubConfig, GitHubOAuth, InlineComment, ReactionTarget, RepoRef, ReviewPost, ScmProvider,
 };
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
@@ -17,10 +22,24 @@ fn keys() -> &'static (String, String) {
         let dir = std::env::temp_dir().join(format!("mantis-gh-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let (k, p) = (dir.join("k.pem"), dir.join("p.pem"));
-        let ok = std::process::Command::new("openssl").args(["genrsa", "-traditional", "-out"]).arg(&k).arg("2048").output().map(|o| o.status.success()).unwrap_or(false)
+        let ok = std::process::Command::new("openssl")
+            .args(["genrsa", "-traditional", "-out"])
+            .arg(&k)
+            .arg("2048")
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
             || std::process::Command::new("openssl").args(["genrsa", "-out"]).arg(&k).arg("2048").status().unwrap().success();
         assert!(ok, "openssl genrsa failed");
-        assert!(std::process::Command::new("openssl").args(["rsa", "-pubout", "-in"]).arg(&k).arg("-out").arg(&p).output().unwrap().status.success());
+        assert!(std::process::Command::new("openssl")
+            .args(["rsa", "-pubout", "-in"])
+            .arg(&k)
+            .arg("-out")
+            .arg(&p)
+            .output()
+            .unwrap()
+            .status
+            .success());
         let r = (std::fs::read_to_string(&k).unwrap(), std::fs::read_to_string(&p).unwrap());
         let _ = std::fs::remove_dir_all(&dir);
         r
@@ -57,13 +76,9 @@ async fn handler(State(m): State<Mock>, method: Method, uri: Uri, headers: Heade
     let p = uri.path();
     let ok = |v: Value| (axum::http::StatusCode::OK, axum::Json(v)).into_response();
     match (method.as_str(), p) {
-        ("POST", "/app/installations/42/access_tokens") => {
-            ok(json!({"token": "ghs_test", "expires_at": *m.token_expiry.lock().unwrap()}))
-        }
+        ("POST", "/app/installations/42/access_tokens") => ok(json!({"token": "ghs_test", "expires_at": *m.token_expiry.lock().unwrap()})),
         ("GET", "/app/installations/42") => ok(json!({"id": 42, "account": {"login": "acme", "type": "Organization"}})),
-        ("GET", "/repos/acme/app/pulls/7") if h("accept") == "application/vnd.github.v3.diff" => {
-            "diff --git a/x b/x\n".into_response()
-        }
+        ("GET", "/repos/acme/app/pulls/7") if h("accept") == "application/vnd.github.v3.diff" => "diff --git a/x b/x\n".into_response(),
         ("GET", "/repos/acme/app/pulls/7") => ok(json!({
             "number": 7, "title": "Fix", "body": null, "user": {"login": "dev"}, "state": "closed",
             "draft": false, "merged": true, "base": {"ref": "main", "sha": "b0"}, "head": {"ref": "fix", "sha": "h0"},
@@ -72,7 +87,8 @@ async fn handler(State(m): State<Mock>, method: Method, uri: Uri, headers: Heade
             "created_at": "2026-11-01T00:00:00Z", "merged_at": "2026-11-02T00:00:00Z", "closed_at": "2026-11-02T00:00:00Z"
         })),
         ("GET", "/repos/acme/app/pulls/7/files") => {
-            let page: u32 = uri.query().unwrap_or("").split('&').find_map(|kv| kv.strip_prefix("page=")).and_then(|v| v.parse().ok()).unwrap_or(1);
+            let page: u32 =
+                uri.query().unwrap_or("").split('&').find_map(|kv| kv.strip_prefix("page=")).and_then(|v| v.parse().ok()).unwrap_or(1);
             let n = if page == 1 { 100 } else { 3 };
             ok(Value::Array((0..n).map(|i| json!({"filename": format!("f{page}_{i}.rs"), "status": "modified", "additions": 1, "deletions": 0, "patch": "@@"})).collect()))
         }
@@ -121,12 +137,12 @@ async fn handler(State(m): State<Mock>, method: Method, uri: Uri, headers: Heade
                 ok(json!({"data": {"resolveReviewThread": {"thread": {"id": body_json["variables"]["id"], "isResolved": true}}}}))
             } else if body_json["variables"]["after"].is_null() {
                 ok(json!({"data": {"repository": {"pullRequest": {"reviewThreads": {
-                    "pageInfo": {"hasNextPage": true, "endCursor": "c1"},
-                    "nodes": [
-                        {"id": "T_open_ours", "isResolved": false, "comments": {"nodes": [{"databaseId": 111}]}},
-                        {"id": "T_already", "isResolved": true, "comments": {"nodes": [{"databaseId": 222}]}},
-                        {"id": "T_human", "isResolved": false, "comments": {"nodes": [{"databaseId": 999}]}}
-                    ]}}}}}))
+                "pageInfo": {"hasNextPage": true, "endCursor": "c1"},
+                "nodes": [
+                    {"id": "T_open_ours", "isResolved": false, "comments": {"nodes": [{"databaseId": 111}]}},
+                    {"id": "T_already", "isResolved": true, "comments": {"nodes": [{"databaseId": 222}]}},
+                    {"id": "T_human", "isResolved": false, "comments": {"nodes": [{"databaseId": 999}]}}
+                ]}}}}}))
             } else {
                 ok(json!({"data": {"repository": {"pullRequest": {"reviewThreads": {
                     "pageInfo": {"hasNextPage": false, "endCursor": null},
@@ -220,14 +236,24 @@ async fn provider_request_shapes() {
     assert!(gh.get_pr_diff(&repo, 7).await.unwrap().starts_with("diff --git"));
 
     let posted = gh
-        .post_review(&repo, 7, &ReviewPost {
-            commit_sha: "h0".into(),
-            body: "summary".into(),
-            comments: vec![
-                InlineComment { path: "src/a.rs".into(), line: 12, start_line: Some(10), body: "<!-- mantis:finding:fpA -->\nx".into(), fingerprint: Some("fpA".into()) },
-                InlineComment { path: "src/b.rs".into(), line: 3, start_line: None, body: "y".into(), fingerprint: None },
-            ],
-        })
+        .post_review(
+            &repo,
+            7,
+            &ReviewPost {
+                commit_sha: "h0".into(),
+                body: "summary".into(),
+                comments: vec![
+                    InlineComment {
+                        path: "src/a.rs".into(),
+                        line: 12,
+                        start_line: Some(10),
+                        body: "<!-- mantis:finding:fpA -->\nx".into(),
+                        fingerprint: Some("fpA".into()),
+                    },
+                    InlineComment { path: "src/b.rs".into(), line: 3, start_line: None, body: "y".into(), fingerprint: None },
+                ],
+            },
+        )
         .await
         .unwrap();
     assert_eq!(posted.review_id, "555");
@@ -239,7 +265,10 @@ async fn provider_request_shapes() {
     assert_eq!(review_req.accept, "application/vnd.github+json");
     assert_eq!(review_req.body["event"], "COMMENT");
     assert_eq!(review_req.body["commit_id"], "h0");
-    assert_eq!(review_req.body["comments"][0], json!({"path": "src/a.rs", "line": 12, "side": "RIGHT", "start_line": 10, "start_side": "RIGHT", "body": "<!-- mantis:finding:fpA -->\nx"}));
+    assert_eq!(
+        review_req.body["comments"][0],
+        json!({"path": "src/a.rs", "line": 12, "side": "RIGHT", "start_line": 10, "start_side": "RIGHT", "body": "<!-- mantis:finding:fpA -->\nx"})
+    );
     assert!(review_req.body["comments"][1].get("start_line").is_none());
 
     // Summary comment: found by marker and updated in place; recreated if deleted.
@@ -250,8 +279,14 @@ async fn provider_request_shapes() {
     assert_eq!(gh.upsert_issue_comment(&repo, 7, None, "b").await.unwrap(), "77");
 
     let mut check = CheckRun {
-        id: None, name: "MANTIS".into(), head_sha: "h0".into(), status: "in_progress".into(),
-        conclusion: None, title: "Reviewing".into(), summary: "…".into(), details_url: None,
+        id: None,
+        name: "MANTIS".into(),
+        head_sha: "h0".into(),
+        status: "in_progress".into(),
+        conclusion: None,
+        title: "Reviewing".into(),
+        summary: "…".into(),
+        details_url: None,
     };
     assert_eq!(gh.upsert_check_run(&repo, &check).await.unwrap(), "31");
     check.id = Some("31".into());
@@ -282,11 +317,15 @@ async fn invalid_anchors_fall_back_to_body_only_review() {
     let base = start(mock.clone()).await;
     let gh = Arc::new(GitHubApp::new(cfg(&base)).unwrap()).provider(42);
     let posted = gh
-        .post_review(&RepoRef::new("acme", "app"), 7, &ReviewPost {
-            commit_sha: "h0".into(),
-            body: "summary".into(),
-            comments: vec![InlineComment { path: "a".into(), line: 1, start_line: None, body: "c".into(), fingerprint: None }],
-        })
+        .post_review(
+            &RepoRef::new("acme", "app"),
+            7,
+            &ReviewPost {
+                commit_sha: "h0".into(),
+                body: "summary".into(),
+                comments: vec![InlineComment { path: "a".into(), line: 1, start_line: None, body: "c".into(), fingerprint: None }],
+            },
+        )
         .await
         .unwrap();
     assert_eq!(posted.review_id, "555");
@@ -316,7 +355,6 @@ async fn oauth_code_exchange() {
     assert_eq!((user.id, user.login.as_str()), (5, "alice"));
     assert!(GitHubOAuth::new(GitHubConfig { client_secret: None, ..cfg(&base) }).is_err());
 }
-
 
 #[tokio::test]
 async fn graphql_resolves_only_our_unresolved_threads_across_pages() {

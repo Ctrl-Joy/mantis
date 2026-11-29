@@ -38,10 +38,7 @@ impl Db {
                 sizes.push(f.size_bytes.min(i32::MAX as u64) as i32);
                 errs.push(f.parsed.parse_errors.min(i32::MAX as u32) as i32);
                 summaries.push(f.summary.clone());
-                parsed.push(
-                    serde_json::to_string(&f.parsed)
-                        .map_err(|e| MantisError::Internal(format!("serialize parsed file: {e}")))?,
-                );
+                parsed.push(serde_json::to_string(&f.parsed).map_err(|e| MantisError::Internal(format!("serialize parsed file: {e}")))?);
             }
             sqlx::query(
                 "INSERT INTO files (repo_id, path, language, content_hash, line_count, size_bytes,
@@ -97,34 +94,31 @@ impl Db {
 
     /// All parsed files for a repo (graph is rebuilt from these).
     pub async fn load_parsed_files(&self, repo_id: Uuid) -> Result<Vec<ParsedFile>> {
-        let rows: Vec<serde_json::Value> =
-            sqlx::query_scalar("SELECT parsed FROM files WHERE repo_id=$1 ORDER BY path")
-                .bind(repo_id)
-                .fetch_all(&self.pool)
-                .await
-                .map_err(db_err)?;
+        let rows: Vec<serde_json::Value> = sqlx::query_scalar("SELECT parsed FROM files WHERE repo_id=$1 ORDER BY path")
+            .bind(repo_id)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(db_err)?;
         rows.into_iter().map(from_json).collect()
     }
 
     pub async fn load_parsed_file(&self, repo_id: Uuid, path: &str) -> Result<Option<ParsedFile>> {
-        let row: Option<serde_json::Value> =
-            sqlx::query_scalar("SELECT parsed FROM files WHERE repo_id=$1 AND path=$2")
-                .bind(repo_id)
-                .bind(path)
-                .fetch_optional(&self.pool)
-                .await
-                .map_err(db_err)?;
+        let row: Option<serde_json::Value> = sqlx::query_scalar("SELECT parsed FROM files WHERE repo_id=$1 AND path=$2")
+            .bind(repo_id)
+            .bind(path)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(db_err)?;
         row.map(from_json).transpose()
     }
 
     /// path → content_hash, for incremental planning.
     pub async fn file_hashes(&self, repo_id: Uuid) -> Result<HashMap<String, String>> {
-        let rows: Vec<(String, String)> =
-            sqlx::query_as("SELECT path, content_hash FROM files WHERE repo_id=$1")
-                .bind(repo_id)
-                .fetch_all(&self.pool)
-                .await
-                .map_err(db_err)?;
+        let rows: Vec<(String, String)> = sqlx::query_as("SELECT path, content_hash FROM files WHERE repo_id=$1")
+            .bind(repo_id)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(db_err)?;
         Ok(rows.into_iter().collect())
     }
 
@@ -141,39 +135,41 @@ impl Db {
 
     /// Language histogram: (language, file count).
     pub async fn language_counts(&self, repo_id: Uuid) -> Result<Vec<(String, i64)>> {
-        sqlx::query_as(
-            "SELECT language, count(*) FROM files WHERE repo_id=$1 GROUP BY language ORDER BY 2 DESC",
-        )
-        .bind(repo_id)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(db_err)
+        sqlx::query_as("SELECT language, count(*) FROM files WHERE repo_id=$1 GROUP BY language ORDER BY 2 DESC")
+            .bind(repo_id)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(db_err)
     }
 
     // ───── symbols & edges ─────
     /// Replace the full symbol + edge set of a repo atomically.
     pub async fn replace_graph(&self, repo_id: Uuid, symbols: &[Symbol], edges: &[Edge]) -> Result<()> {
         let mut tx = self.pool.begin().await.map_err(db_err)?;
-        sqlx::query("DELETE FROM edges WHERE repo_id=$1")
-            .bind(repo_id)
-            .execute(&mut *tx)
-            .await
-            .map_err(db_err)?;
-        sqlx::query("DELETE FROM symbols WHERE repo_id=$1")
-            .bind(repo_id)
-            .execute(&mut *tx)
-            .await
-            .map_err(db_err)?;
+        sqlx::query("DELETE FROM edges WHERE repo_id=$1").bind(repo_id).execute(&mut *tx).await.map_err(db_err)?;
+        sqlx::query("DELETE FROM symbols WHERE repo_id=$1").bind(repo_id).execute(&mut *tx).await.map_err(db_err)?;
 
         // Symbol ids must be unique per repo; keep the first occurrence.
         let mut seen = std::collections::HashSet::new();
         let unique: Vec<&Symbol> = symbols.iter().filter(|s| seen.insert(s.id.as_str())).collect();
         for chunk in unique.chunks(BATCH) {
             let n = chunk.len();
-            let (mut keys, mut names, mut qn, mut kinds, mut langs, mut paths) =
-                (Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n));
-            let (mut starts, mut ends, mut sigs, mut docs, mut parents, mut exported) =
-                (Vec::with_capacity(n), Vec::with_capacity(n), Vec::<Option<String>>::with_capacity(n), Vec::<Option<String>>::with_capacity(n), Vec::<Option<String>>::with_capacity(n), Vec::with_capacity(n));
+            let (mut keys, mut names, mut qn, mut kinds, mut langs, mut paths) = (
+                Vec::with_capacity(n),
+                Vec::with_capacity(n),
+                Vec::with_capacity(n),
+                Vec::with_capacity(n),
+                Vec::with_capacity(n),
+                Vec::with_capacity(n),
+            );
+            let (mut starts, mut ends, mut sigs, mut docs, mut parents, mut exported) = (
+                Vec::with_capacity(n),
+                Vec::with_capacity(n),
+                Vec::<Option<String>>::with_capacity(n),
+                Vec::<Option<String>>::with_capacity(n),
+                Vec::<Option<String>>::with_capacity(n),
+                Vec::with_capacity(n),
+            );
             for s in chunk {
                 keys.push(s.id.clone());
                 names.push(s.name.clone());
@@ -247,13 +243,7 @@ impl Db {
     }
 
     /// Symbol listing for the API: optional name query (substring/trigram) and path filter.
-    pub async fn list_symbols(
-        &self,
-        repo_id: Uuid,
-        q: Option<&str>,
-        path: Option<&str>,
-        limit: i64,
-    ) -> Result<Vec<SymbolRow>> {
+    pub async fn list_symbols(&self, repo_id: Uuid, q: Option<&str>, path: Option<&str>, limit: i64) -> Result<Vec<SymbolRow>> {
         let q = q.map(str::trim).filter(|s| !s.is_empty());
         sqlx::query_as::<_, SymbolRow>(
             "SELECT symbol_key, name, qualified_name, kind, language, path, start_line, end_line,
@@ -308,11 +298,8 @@ impl Db {
             .fetch_one(&self.pool)
             .await
             .map_err(db_err)?;
-        let e: i64 = sqlx::query_scalar("SELECT count(*) FROM edges WHERE repo_id=$1")
-            .bind(repo_id)
-            .fetch_one(&self.pool)
-            .await
-            .map_err(db_err)?;
+        let e: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM edges WHERE repo_id=$1").bind(repo_id).fetch_one(&self.pool).await.map_err(db_err)?;
         Ok((s, e))
     }
 
@@ -372,11 +359,7 @@ impl Db {
             .execute(&mut *tx)
             .await
             .map_err(db_err)?;
-            sqlx::query("DELETE FROM code_chunks WHERE id = ANY($1)")
-                .bind(&old_ids)
-                .execute(&mut *tx)
-                .await
-                .map_err(db_err)?;
+            sqlx::query("DELETE FROM code_chunks WHERE id = ANY($1)").bind(&old_ids).execute(&mut *tx).await.map_err(db_err)?;
         }
         tx.commit().await.map_err(db_err)
     }
@@ -440,27 +423,25 @@ impl Db {
         .map_err(db_err)?;
         Ok(rows
             .into_iter()
-            .map(|(path, s, e, symbol_key, content)| NewChunk { path, start_line: s.max(0) as u32, end_line: e.max(0) as u32, symbol_key, content })
+            .map(|(path, s, e, symbol_key, content)| NewChunk {
+                path,
+                start_line: s.max(0) as u32,
+                end_line: e.max(0) as u32,
+                symbol_key,
+                content,
+            })
             .collect())
     }
 
     pub async fn count_chunks(&self, repo_id: Uuid) -> Result<i64> {
-        sqlx::query_scalar("SELECT count(*) FROM code_chunks WHERE repo_id=$1")
-            .bind(repo_id)
-            .fetch_one(&self.pool)
-            .await
-            .map_err(db_err)
+        sqlx::query_scalar("SELECT count(*) FROM code_chunks WHERE repo_id=$1").bind(repo_id).fetch_one(&self.pool).await.map_err(db_err)
     }
 
     /// Wipe all index state for a repo (forced full re-index).
     pub async fn clear_index(&self, repo_id: Uuid) -> Result<()> {
         let mut tx = self.pool.begin().await.map_err(db_err)?;
         for t in ["code_chunks", "edges", "symbols", "files"] {
-            sqlx::query(&format!("DELETE FROM {t} WHERE repo_id=$1"))
-                .bind(repo_id)
-                .execute(&mut *tx)
-                .await
-                .map_err(db_err)?;
+            sqlx::query(&format!("DELETE FROM {t} WHERE repo_id=$1")).bind(repo_id).execute(&mut *tx).await.map_err(db_err)?;
         }
         tx.commit().await.map_err(db_err)
     }

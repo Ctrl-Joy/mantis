@@ -23,12 +23,14 @@ pub struct ArchitectureAgent;
 
 const RESPONSIBILITY: &str = "layering violations, cyclic dependencies between modules, and changes to public API contracts.";
 
-static JS_IMPORT: Lazy<Regex> = Lazy::new(|| Regex::new(r#"(?:^\s*import\b[^'"]*['"]([^'"]+)['"]|\brequire\(\s*['"]([^'"]+)['"]\s*\))"#).unwrap());
+static JS_IMPORT: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r#"(?:^\s*import\b[^'"]*['"]([^'"]+)['"]|\brequire\(\s*['"]([^'"]+)['"]\s*\))"#).unwrap());
 static PY_IMPORT: Lazy<Regex> = Lazy::new(|| Regex::new(r"^\s*(?:from\s+([.\w]+)\s+import\b|import\s+([\w.]+))").unwrap());
 static RS_USE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^\s*(?:pub\s+)?use\s+(crate|super|self)::([\w:]+)").unwrap());
 static GO_IMPORT: Lazy<Regex> = Lazy::new(|| Regex::new(r#"^\s*(?:import\s+)?(?:\w+\s+)?"([\w.\-/]+)"\s*$"#).unwrap());
 static LAYER_RULE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?i)`?([\w/.\-]+)`?\s+(?:must|should|may)\s+not\s+(?:import|depend\s+on|use|reference)\s+(?:from\s+)?`?([\w/.\-]+)`?").unwrap()
+    Regex::new(r"(?i)`?([\w/.\-]+)`?\s+(?:must|should|may)\s+not\s+(?:import|depend\s+on|use|reference)\s+(?:from\s+)?`?([\w/.\-]+)`?")
+        .unwrap()
 });
 
 fn dir_of(path: &str) -> &str {
@@ -59,7 +61,10 @@ fn import_targets(fc: &FileChange, line: &str) -> Vec<(String, Vec<String>)> {
                 let spec = c.get(1).or(c.get(2)).map(|m| m.as_str()).unwrap_or("");
                 if spec.starts_with('.') {
                     let base = join(dir, spec);
-                    let cands = ["", ".ts", ".tsx", ".js", ".jsx", ".mjs", "/index.ts", "/index.tsx", "/index.js"].iter().map(|e| format!("{base}{e}")).collect();
+                    let cands = ["", ".ts", ".tsx", ".js", ".jsx", ".mjs", "/index.ts", "/index.tsx", "/index.js"]
+                        .iter()
+                        .map(|e| format!("{base}{e}"))
+                        .collect();
                     out.push((spec.to_string(), cands));
                 }
             }
@@ -116,7 +121,9 @@ impl Agent for ArchitectureAgent {
     }
 
     fn plan(&self, ws: &ReviewWorkspace) -> Vec<TaskSpec> {
-        if ws.analysis.files.iter().any(|f| f.is_code() && !f.added_lines.is_empty()) || ws.analysis.changed_symbols.iter().any(|c| c.symbol.exported) {
+        if ws.analysis.files.iter().any(|f| f.is_code() && !f.added_lines.is_empty())
+            || ws.analysis.changed_symbols.iter().any(|c| c.symbol.exported)
+        {
             vec![TaskSpec::new("architecture:changeset", TaskScope::ChangeSet, "Check import cycles, layering and public API changes", 40)]
         } else {
             vec![]
@@ -147,8 +154,20 @@ impl Agent for ArchitectureAgent {
                     for (from, to, text) in &rules {
                         if fc.path.contains(from.trim_matches('/')) && spec.contains(to.trim_matches('/')) {
                             layering += 1;
-                            let mut f = new_finding(AgentKind::Architecture, &format!("Import of `{spec}` violates layering rule"), &format!("This file is in `{from}` and the repository convention says: \"{text}\"."), FindingCategory::Architecture, Severity::Medium, 0.7, FindingSource::Static, loc.clone(),
-                                vec![Evidence::Code { location: loc.clone(), snippet: line.to_string() }, Evidence::Rule { rule_id: "architecture/layering".into(), detail: text.clone() }]);
+                            let mut f = new_finding(
+                                AgentKind::Architecture,
+                                &format!("Import of `{spec}` violates layering rule"),
+                                &format!("This file is in `{from}` and the repository convention says: \"{text}\"."),
+                                FindingCategory::Architecture,
+                                Severity::Medium,
+                                0.7,
+                                FindingSource::Static,
+                                loc.clone(),
+                                vec![
+                                    Evidence::Code { location: loc.clone(), snippet: line.to_string() },
+                                    Evidence::Rule { rule_id: "architecture/layering".into(), detail: text.clone() },
+                                ],
+                            );
                             f.rule_id = Some("architecture/layering".into());
                             findings.push(f);
                         }
@@ -205,7 +224,8 @@ impl Agent for ArchitectureAgent {
 
         // Public API contract changes.
         let mut api = 0;
-        for cs in ws.analysis.changed_symbols.iter().filter(|c| c.symbol.exported && c.change == SymbolChange::Modified && c.is_callable()) {
+        for cs in ws.analysis.changed_symbols.iter().filter(|c| c.symbol.exported && c.change == SymbolChange::Modified && c.is_callable())
+        {
             let (Some(old), Some(new)) = (&cs.old_signature, &cs.new_signature) else { continue };
             let strip = |s: &str| normalize_ws(s.split('{').next().unwrap_or(s).trim_end_matches(':'));
             if strip(old) == strip(new) {
@@ -221,11 +241,27 @@ impl Agent for ArchitectureAgent {
             let lines = fc.head_lines();
             let loc = CodeLocation { path: fc.path.clone(), lines: LineRange::single(line_no) };
             api += 1;
-            let mut f = new_finding(AgentKind::Architecture, &format!("Public API `{}` signature changed", cs.symbol.name),
-                &format!("The exported signature changed from `{}` to `{}`; {} dependent(s) in other modules rely on this contract.", strip(old), strip(new), external.len()),
-                FindingCategory::ApiContract, Severity::Low, 0.6, FindingSource::Static, loc.clone(),
-                vec![Evidence::Code { location: loc, snippet: lines.get(line_no as usize - 1).copied().unwrap_or("").to_string() }]);
-            f.evidence.extend(external.iter().take(5).map(|d| Evidence::Relationship { from: d.id.clone(), to: cs.symbol.id.clone(), relation: "depends on".into() }));
+            let mut f = new_finding(
+                AgentKind::Architecture,
+                &format!("Public API `{}` signature changed", cs.symbol.name),
+                &format!(
+                    "The exported signature changed from `{}` to `{}`; {} dependent(s) in other modules rely on this contract.",
+                    strip(old),
+                    strip(new),
+                    external.len()
+                ),
+                FindingCategory::ApiContract,
+                Severity::Low,
+                0.6,
+                FindingSource::Static,
+                loc.clone(),
+                vec![Evidence::Code { location: loc, snippet: lines.get(line_no as usize - 1).copied().unwrap_or("").to_string() }],
+            );
+            f.evidence.extend(external.iter().take(5).map(|d| Evidence::Relationship {
+                from: d.id.clone(),
+                to: cs.symbol.id.clone(),
+                relation: "depends on".into(),
+            }));
             f.related = external.iter().take(5).map(|d| d.location.clone()).collect();
             f.rule_id = Some("architecture/public-api-change".into());
             findings.push(f);
