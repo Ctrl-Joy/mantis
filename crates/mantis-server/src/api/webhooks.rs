@@ -251,6 +251,22 @@ async fn handle(state: &AppState, ev: WebhookEvent) -> ApiResult<(&'static str, 
                     .await?;
                     Ok(("processed", "autofix requested".into()))
                 }
+                MantisCommand::Ask(_)
+                    if !github_author_can_write(state, &repo, &e.comment.user.login, e.comment.author_is_maintainer()).await =>
+                {
+                    // Answers cost AI credits and count against the organization's limits.
+                    let body = format!(
+                        "Only people with write access to this repository can ask MANTIS questions with `@{} ask`. \
+                         Anyone can ask from the MANTIS dashboard's Ask tab after signing in.",
+                        state.cfg.bot_handle.trim_start_matches('@')
+                    );
+                    jobs::enqueue_reply(
+                        state,
+                        jobs::ReplyPayload { repo_id: repo.id, pr_number: number, comment_id: Some(e.comment.id), body },
+                    )
+                    .await?;
+                    Ok(("ignored", "ask: author is not a maintainer".into()))
+                }
                 MantisCommand::Ask(question) => {
                     jobs::enqueue_answer(
                         state,

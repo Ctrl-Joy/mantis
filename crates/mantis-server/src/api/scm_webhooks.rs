@@ -195,6 +195,15 @@ async fn command(
             jobs::enqueue_reply(state, jobs::ReplyPayload { repo_id: repo.id, pr_number, comment_id: Some(comment_id), body }).await?;
             Ok(("ignored", "autofix is GitHub-only".into()))
         }
+        MantisCommand::Ask(_) if !author_can_write(state, repo, author_id).await => {
+            let body = format!(
+                "Only people with write access to this repository can ask MANTIS questions with `@{} ask` \
+                 (MANTIS could not confirm yours). Ask from the MANTIS dashboard instead.\n\n{REPLY_MARKER}",
+                state.cfg.bot_handle.trim_start_matches('@')
+            );
+            jobs::enqueue_reply(state, jobs::ReplyPayload { repo_id: repo.id, pr_number, comment_id: Some(comment_id), body }).await?;
+            Ok(("ignored", "ask: author write access not confirmed".into()))
+        }
         MantisCommand::Ask(question) => {
             jobs::enqueue_answer(state, jobs::AskPayload { repo_id: repo.id, pr_number, comment_id, question }).await?;
             Ok(("processed", "question queued".into()))

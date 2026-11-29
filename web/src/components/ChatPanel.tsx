@@ -11,11 +11,15 @@ import { cn } from "@/lib/format";
 const REPO_SUGGESTIONS = ["What does this repository do?", "Where is authentication handled?", "How is the database accessed?", "Which parts have no tests?"];
 const PR_SUGGESTIONS = ["Explain this pull request in simple words", "What could this change break?", "Why did MANTIS flag these findings?", "Is anything missing a test?"];
 
-/** Links each `[path:12-20]` citation to the Files tab at that line. */
-export function linkCitations(text: string, repoId: string): string {
+/** Links each `[path:12-20]` citation to the Files tab at that line, but only
+ * when it points at code the answer was grounded in (`sources`); anything else
+ * is shown as unverified plain text, never as a link. */
+export function linkCitations(text: string, repoId: string, sources: ChatSource[]): string {
   return text.replace(/\[`?([^\]\s`]+?)`?:(\d+)(?:-(\d+))?\](?!\()/g, (_m, path: string, a: string, b?: string) => {
     const label = b && b !== a ? `${path}:${a}-${b}` : `${path}:${a}`;
-    return `[${label}](/repos/${repoId}/files?path=${encodeURIComponent(path)}&line=${a})`;
+    const [lo, hi] = [Number(a), Number(b ?? a)];
+    const grounded = sources.some((s) => s.path === path && s.start_line <= Math.max(lo, hi) && s.end_line >= Math.min(lo, hi));
+    return grounded ? `[${label}](/repos/${repoId}/files?path=${encodeURIComponent(path)}&line=${a})` : `\`${label}\` (unverified)`;
   });
 }
 
@@ -43,7 +47,7 @@ function Answer({ m, repoId, onRetry }: { m: ChatMessage; repoId: string; onRetr
   return (
     <div className="space-y-2">
       {mock && <p className="text-2xs text-sev-medium">No AI model is configured: this lists the most relevant code instead of a written answer.</p>}
-      <Markdown className="text-sm">{linkCitations(m.content, repoId)}</Markdown>
+      <Markdown className="text-sm">{linkCitations(m.content, repoId, sources)}</Markdown>
       {sources.length > 0 && (
         <div className="flex flex-wrap gap-1.5 pt-1" aria-label="Sources">
           {sources.slice(0, 8).map((s) => (
