@@ -218,7 +218,8 @@ pub async fn sync_installation(state: &AppState, integration_id: Uuid) -> Result
             })
             .await?;
         seen.push(row.id);
-        if row.last_indexed_sha.is_none() {
+        // Accounts outside MANTIS_ALLOWED_ACCOUNTS are listed but not cloned or indexed.
+        if row.last_indexed_sha.is_none() && crate::pipeline::limits::account_allowed(&state.cfg.limits, &row.owner) {
             jobs::enqueue_index(state, row.id, None).await?;
         }
     }

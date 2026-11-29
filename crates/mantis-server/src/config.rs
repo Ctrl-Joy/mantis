@@ -120,6 +120,8 @@ pub struct AppConfig {
     pub ai_routing: Option<PathBuf>,
     pub embeddings: EmbeddingSettings,
     pub worker_concurrency: usize,
+    /// Who may use this server's AI reviews, and how much (protects a public GitHub App).
+    pub limits: UsageLimits,
     pub job_poll_ms: u64,
     pub stale_lock_secs: u64,
     pub sandbox: SandboxSettings,
@@ -128,6 +130,24 @@ pub struct AppConfig {
     pub request_timeout_secs: u64,
     pub body_limit_bytes: usize,
     pub db_max_connections: u32,
+}
+
+/// Review quotas, checked before any model call. 0 means unlimited; an empty
+/// allowlist allows every account. Account names compare case-insensitively.
+#[derive(Debug, Clone, Default)]
+pub struct UsageLimits {
+    /// `MANTIS_ALLOWED_ACCOUNTS`: repository owners this server reviews (empty: all).
+    pub allowed_accounts: Vec<String>,
+    /// `MANTIS_UNLIMITED_ACCOUNTS`: owners exempt from the daily per-account limit.
+    pub unlimited_accounts: Vec<String>,
+    /// `MANTIS_DAILY_REVIEWS_PER_ACCOUNT`: reviews per owner in any 24 hours.
+    pub daily_per_account: u32,
+    /// `MANTIS_MONTHLY_REVIEW_LIMIT`: reviews per calendar month (UTC) on the whole server.
+    pub monthly: u32,
+}
+
+fn account_list(k: &str) -> Vec<String> {
+    var(k).map(|v| v.split(',').map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty()).collect()).unwrap_or_default()
 }
 
 fn var(k: &str) -> Option<String> {
@@ -237,6 +257,12 @@ impl AppConfig {
                 base_url: var("MANTIS_EMBEDDING_BASE_URL"),
             },
             worker_concurrency: parse_or::<usize>("MANTIS_WORKER_CONCURRENCY", 2)?.clamp(1, 64),
+            limits: UsageLimits {
+                allowed_accounts: account_list("MANTIS_ALLOWED_ACCOUNTS"),
+                unlimited_accounts: account_list("MANTIS_UNLIMITED_ACCOUNTS"),
+                daily_per_account: parse_or::<u32>("MANTIS_DAILY_REVIEWS_PER_ACCOUNT", 10)?,
+                monthly: parse_or::<u32>("MANTIS_MONTHLY_REVIEW_LIMIT", 300)?,
+            },
             job_poll_ms: parse_or("MANTIS_JOB_POLL_MS", 1000)?,
             stale_lock_secs: parse_or("MANTIS_JOB_STALE_SECS", 900)?,
             sandbox: SandboxSettings {
@@ -290,6 +316,7 @@ impl AppConfig {
             ai_routing: None,
             embeddings: EmbeddingSettings::default(),
             worker_concurrency: 1,
+            limits: UsageLimits::default(),
             job_poll_ms: 200,
             stale_lock_secs: 900,
             sandbox: SandboxSettings { enabled: false, memory_mb: 512, cpus: 1.0, timeout_secs: 60, pull_missing: false },

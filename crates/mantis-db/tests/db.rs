@@ -704,3 +704,57 @@ async fn token_connect_never_takes_over_another_orgs_integration() {
     let owner = db.get_integration_by_external("bitbucket", &ext2).await.unwrap().unwrap().org_id;
     assert_eq!(owner, if ra.is_some() { a.id } else { b.id });
 }
+
+#[tokio::test]
+async fn usage_counts_and_installer_orgs() {
+    let db = db().await;
+    let org = db.create_org("Test", &uniq("org")).await.unwrap().id;
+    let owner = uniq("Owner");
+    let repo = db
+        .create_repo(&NewRepo {
+            org_id: org,
+            integration_id: None,
+            provider: "github".into(),
+            owner: owner.clone(),
+            name: uniq("repo"),
+            clone_url: "https://example.invalid/r.git".into(),
+            default_branch: "main".into(),
+            external_id: None,
+            private: false,
+        })
+        .await
+        .unwrap();
+    let p = pr(&db, repo.id).await;
+    let since = chrono::Utc::now() - chrono::Duration::minutes(1);
+    let outcome = ReviewOutcome {
+        summary: "s".into(),
+        file_summaries: vec![],
+        merge_score: MergeScore(4),
+        diagram: None,
+        findings: vec![],
+        rejected: vec![],
+        stats: Default::default(),
+    };
+    // Counted: a finished model review. Not counted: queued, skipped, the excluded one.
+    let done = db.create_review(p.id, repo.id, "h1", "b", "opened").await.unwrap();
+    db.complete_review(done.id, &outcome, &["anthropic:x".into()]).await.unwrap();
+    let skipped = db.create_review(p.id, repo.id, "h2", "b", "opened").await.unwrap();
+    db.complete_review(skipped.id, &outcome, &["skipped:limit".into()]).await.unwrap();
+    let _queued = db.create_review(p.id, repo.id, "h3", "b", "opened").await.unwrap();
+    let current = db.create_review(p.id, repo.id, "h4", "b", "opened").await.unwrap();
+    db.complete_review(current.id, &outcome, &["anthropic:x".into()]).await.unwrap();
+    assert_eq!(db.count_model_reviews(since, Some(&owner.to_uppercase()), current.id).await.unwrap(), 1, "owner match is case-insensitive");
+    assert_eq!(db.count_model_reviews(since, Some(&uniq("nobody")), current.id).await.unwrap(), 0);
+    assert!(db.count_model_reviews(since, None, current.id).await.unwrap() >= 1);
+
+    let gh_id = 9_000_000_000 + i64::from(rand_u16());
+    db.upsert_integration(org, "github", &uniq("inst"), Some("acct"), "active", &serde_json::json!({ "installed_by_github_id": gh_id }))
+        .await
+        .unwrap();
+    assert_eq!(db.orgs_installed_by(gh_id).await.unwrap(), vec![org]);
+    assert!(db.orgs_installed_by(gh_id + 1).await.unwrap().is_empty());
+}
+
+fn rand_u16() -> u16 {
+    (Uuid::new_v4().as_u128() & 0xffff) as u16
+}

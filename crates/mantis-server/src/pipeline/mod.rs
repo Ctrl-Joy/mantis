@@ -4,6 +4,7 @@
 
 pub mod index;
 pub mod knowledge;
+pub mod limits;
 pub mod review;
 pub mod sink;
 

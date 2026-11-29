@@ -63,6 +63,14 @@ open / ready-for-review, on push when `triggerOnUpdates`, and on `@mantis review
 Inline comments use badges **P0** (critical) · **P1** (high) · **P2** (medium) · **P3** (low) · **Note** (info);
 findings outside the diff go into the summary comment, which is updated in place.
 
+**Making the App public.** Anyone can then install it, and every review uses this server's AI key. Limits apply before
+any model call: `MANTIS_ALLOWED_ACCOUNTS` (owners allowed; empty = all), `MANTIS_DAILY_REVIEWS_PER_ACCOUNT` (default 10
+per owner per 24 hours), `MANTIS_UNLIMITED_ACCOUNTS` (owners exempt from the daily limit) and
+`MANTIS_MONTHLY_REVIEW_LIMIT` (default 300 per calendar month, whole server). A blocked pull request gets a summary
+comment saying why; `@mantis review` runs it once the limit allows. Repositories of accounts outside the allowlist are
+not cloned or indexed. Someone who installs the App before logging in to the dashboard joins the installation's
+organization on their first login.
+
 Per-repo configuration: `mantis.json` or `.mantis/config.json` (camelCase `ReviewConfig` + `rules`), layered
 over org settings and repo settings from the UI.
 
