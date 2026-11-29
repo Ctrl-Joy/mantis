@@ -93,7 +93,6 @@ impl std::fmt::Debug for GitRepo {
 pub(crate) struct BlobEntry {
     pub path: String,
     pub id: ObjectId,
-    pub executable: bool,
 }
 
 impl GitRepo {
@@ -220,7 +219,7 @@ impl GitRepo {
     pub(crate) fn walk_blobs(tree: &gix::Tree<'_>) -> Result<Vec<BlobEntry>> {
         Ok(Self::walk_raw_blobs(tree)?
             .into_iter()
-            .filter_map(|(raw, id, executable)| Some(BlobEntry { path: String::from_utf8(raw).ok()?, id, executable }))
+            .filter_map(|(raw, id, _)| Some(BlobEntry { path: String::from_utf8(raw).ok()?, id }))
             .collect())
     }
 
@@ -349,39 +348,22 @@ impl GitRepo {
     }
 }
 
-/// [`safe_relative`] for raw git path bytes. On Unix any bytes are a valid
-/// file name; elsewhere the path must be UTF-8.
+/// Validate a raw git tree path for export: only normal components, no `..`,
+/// no absolute paths, no `.git` directory, no backslashes or NULs. On Unix
+/// any other bytes are a valid file name; elsewhere the path must be UTF-8.
 pub(crate) fn safe_relative_bytes(raw: &[u8]) -> Option<PathBuf> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::ffi::OsStrExt;
-        if raw.is_empty() || raw.contains(&b'\\') || raw.contains(&0) {
-            return None;
-        }
-        let mut out = PathBuf::new();
-        for c in Path::new(std::ffi::OsStr::from_bytes(raw)).components() {
-            match c {
-                Component::Normal(s) if !s.eq_ignore_ascii_case(".git") => out.push(s),
-                _ => return None,
-            }
-        }
-        Some(out)
-    }
-    #[cfg(not(unix))]
-    {
-        safe_relative(std::str::from_utf8(raw).ok()?)
-    }
-}
-
-/// Validate a tree path: only normal components, no `..`, no absolute paths,
-/// no `.git` directory, no backslashes or NULs.
-pub(crate) fn safe_relative(path: &str) -> Option<PathBuf> {
-    if path.is_empty() || path.contains('\\') || path.contains('\0') {
+    if raw.is_empty() || raw.contains(&b'\\') || raw.contains(&0) {
         return None;
     }
-    let p = Path::new(path);
+    #[cfg(unix)]
+    let path = {
+        use std::os::unix::ffi::OsStrExt;
+        Path::new(std::ffi::OsStr::from_bytes(raw))
+    };
+    #[cfg(not(unix))]
+    let path = Path::new(std::str::from_utf8(raw).ok()?);
     let mut out = PathBuf::new();
-    for c in p.components() {
+    for c in path.components() {
         match c {
             Component::Normal(s) if !s.eq_ignore_ascii_case(".git") => out.push(s),
             _ => return None,
@@ -392,16 +374,16 @@ pub(crate) fn safe_relative(path: &str) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::safe_relative;
+    use super::safe_relative_bytes as safe;
 
     #[test]
     fn rejects_escaping_paths() {
-        assert!(safe_relative("a/b.txt").is_some());
-        assert!(safe_relative("../x").is_none());
-        assert!(safe_relative("a/../../x").is_none());
-        assert!(safe_relative("/etc/passwd").is_none());
-        assert!(safe_relative(".git/config").is_none());
-        assert!(safe_relative("a\\..\\b").is_none());
-        assert!(safe_relative("").is_none());
+        assert!(safe(b"a/b.txt").is_some());
+        assert!(safe(b"../x").is_none());
+        assert!(safe(b"a/../../x").is_none());
+        assert!(safe(b"/etc/passwd").is_none());
+        assert!(safe(b".git/config").is_none());
+        assert!(safe(b"a\\..\\b").is_none());
+        assert!(safe(b"").is_none());
     }
 }
