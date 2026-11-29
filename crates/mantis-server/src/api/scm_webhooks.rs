@@ -64,15 +64,16 @@ where
     if !state.db.record_webhook_delivery(&delivery, provider, d.event, d.action, d.repo_name, d.payload).await? {
         return Ok((StatusCode::OK, Json(json!({"status": "duplicate", "delivery": delivery}))));
     }
-    let (status, detail) = match handle().await {
-        Ok((s, d)) => (s, d),
+    let (status, detail, code) = match handle().await {
+        Ok((s, d)) => (s, d, StatusCode::ACCEPTED),
         Err(e) => {
             tracing::error!(provider, delivery, error = %e.0, "webhook handling failed");
-            ("failed", e.0.to_string())
+            // 5xx: the provider retries the delivery, and a failed delivery id is reclaimable.
+            ("failed", e.0.to_string(), StatusCode::SERVICE_UNAVAILABLE)
         }
     };
     state.db.set_webhook_status(&delivery, status, Some(&detail)).await?;
-    Ok((StatusCode::ACCEPTED, Json(json!({"status": status, "detail": detail, "delivery": delivery}))))
+    Ok((code, Json(json!({"status": status, "detail": detail, "delivery": delivery}))))
 }
 
 /// Review trigger for a PR lifecycle event, applying the same gates as GitHub.
@@ -112,8 +113,36 @@ async fn closed(state: &AppState, repo: &RepoRow, number: u64, merged: bool) -> 
     Ok(("processed", format!("pull request {}", if merged { "merged" } else { "closed" })))
 }
 
-/// `@mantis` commands in a PR comment.
-async fn command(state: &AppState, repo: &RepoRow, number: u64, comment_id: i64, body: &str) -> ApiResult<(&'static str, String)> {
+/// Whether the comment author may add team rules (`@mantis remember`): write
+/// access at the provider. Unknown counts as no.
+async fn author_can_write(state: &AppState, repo: &RepoRow, author_id: Option<&str>) -> bool {
+    let Some(id) = author_id.filter(|s| !s.is_empty()) else { return false };
+    let provider = match crate::repo_access::scm_provider(state, repo).await {
+        Ok(p) => p,
+        Err(e) => {
+            tracing::warn!(error = %e, "remember: no provider client to check the author's access");
+            return false;
+        }
+    };
+    match provider.user_can_write(&mantis_integrations::RepoRef::new(&repo.owner, &repo.name), id).await {
+        Ok(v) => v.unwrap_or(false),
+        Err(e) => {
+            tracing::warn!(error = %e, "remember: could not check the author's access");
+            false
+        }
+    }
+}
+
+/// `@mantis` commands in a PR comment. `author_id` is the provider's user id
+/// (GitLab numeric id, Bitbucket account id), used to authorize `remember`.
+async fn command(
+    state: &AppState,
+    repo: &RepoRow,
+    number: u64,
+    comment_id: i64,
+    body: &str,
+    author_id: Option<&str>,
+) -> ApiResult<(&'static str, String)> {
     if body.contains("<!-- mantis:") {
         return Ok(("ignored", "MANTIS comment".into()));
     }
@@ -131,6 +160,15 @@ async fn command(state: &AppState, repo: &RepoRow, number: u64, comment_id: i64,
             )
             .await?;
             Ok(("processed", "review requested".into()))
+        }
+        MantisCommand::Remember(_) if !author_can_write(state, repo, author_id).await => {
+            let body = format!(
+                "Only people with write access to this repository can add team rules with `@{} remember` \
+                 (MANTIS could not confirm yours). Add the rule in the MANTIS web app instead.\n\n{REPLY_MARKER}",
+                state.cfg.bot_handle.trim_start_matches('@')
+            );
+            jobs::enqueue_reply(state, jobs::ReplyPayload { repo_id: repo.id, pr_number, comment_id: Some(comment_id), body }).await?;
+            Ok(("ignored", "remember: author write access not confirmed".into()))
         }
         MantisCommand::Remember(text) => {
             let body = format!(
@@ -204,7 +242,8 @@ async fn handle_gitlab(state: &AppState, ev: GitLabEvent) -> ApiResult<(&'static
                 return Ok(("ignored", "not a new merge request comment".into()));
             }
             let Some(mr) = &e.merge_request else { return Ok(("ignored", "note without merge request".into())) };
-            command(state, &repo, mr.iid, n.id, &n.note).await
+            let author = e.user.id.map(|id| id.to_string());
+            command(state, &repo, mr.iid, n.id, &n.note, author.as_deref()).await
         }
         GitLabEvent::Other(_) => unreachable!("handled above"),
     }
@@ -214,11 +253,11 @@ async fn handle_gitlab(state: &AppState, ev: GitLabEvent) -> ApiResult<(&'static
 
 pub async fn bitbucket(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> ApiResult<(StatusCode, Json<Value>)> {
     let secret = state.cfg.bitbucket.webhook_secret.expose();
-    if !secret.is_empty() && !bb::verify_signature(secret.as_bytes(), &body, header(&headers, "x-hub-signature")) {
-        return Err(ApiError::unauthorized("invalid webhook signature"));
-    }
     if secret.is_empty() {
-        tracing::warn!("accepting an unsigned Bitbucket webhook: set BITBUCKET_WEBHOOK_SECRET");
+        return Err(ApiError::forbidden("BITBUCKET_WEBHOOK_SECRET is not configured"));
+    }
+    if !bb::verify_signature(secret.as_bytes(), &body, header(&headers, "x-hub-signature")) {
+        return Err(ApiError::unauthorized("invalid webhook signature"));
     }
     let event = header(&headers, "x-event-key").ok_or_else(|| ApiError::invalid("missing X-Event-Key"))?.to_string();
     let delivery = delivery_id("bitbucket", header(&headers, "x-request-uuid"), &body);
@@ -263,10 +302,14 @@ async fn handle_bitbucket(state: &AppState, ev: BitbucketEvent) -> ApiResult<(&'
                     if !e.comment.content.raw.contains("<!-- mantis:") {
                         state.db.add_feedback(f.id, None, Some(&e.actor.login()), "reply", Some(&e.comment.content.raw)).await?;
                     }
-                    return Ok(("processed", "reply recorded".into()));
+                    // A reply can also carry a command (`@mantis re-review`): run it too.
+                    if webhook::parse_command(&e.comment.content.raw, &state.cfg.bot_handle).is_none() {
+                        return Ok(("processed", "reply recorded".into()));
+                    }
                 }
             }
-            command(state, &repo, e.pullrequest.id, e.comment.id, &e.comment.content.raw).await
+            let author = e.actor.account_id.clone().or_else(|| e.actor.uuid.clone());
+            command(state, &repo, e.pullrequest.id, e.comment.id, &e.comment.content.raw, author.as_deref()).await
         }
         BitbucketEvent::Other(_) => unreachable!("handled above"),
     }

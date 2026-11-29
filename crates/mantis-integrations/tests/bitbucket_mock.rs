@@ -258,7 +258,11 @@ async fn review_comments_summary_upsert_status_and_threads() {
 
     let reqs = mock.reqs.lock().unwrap().clone();
     let comments: Vec<&Req> = reqs.iter().filter(|r| r.method == "POST" && r.path == format!("{PR}/comments")).collect();
-    assert_eq!(comments[0].body, json!({"content": {"raw": "MANTIS found 2 issue(s)"}}));
+    assert_eq!(
+        comments[0].body,
+        json!({"content": {"raw": "MANTIS found 2 issue(s)\n\n<!-- mantis:review-note:a1b2c3d4e5f6 -->"}}),
+        "the review note carries a marker so a retried post finds it"
+    );
     assert_eq!(comments[1].body, json!({"content": {"raw": "<!-- mantis:finding:fpA -->\nx"}, "inline": {"path": "src/a.rs", "to": 2}}));
     assert_eq!(comments[2].body["inline"], json!({"path": "stale.rs", "to": 9}));
     let fallback = comments[3].body["content"]["raw"].as_str().unwrap();
@@ -274,6 +278,46 @@ async fn review_comments_summary_upsert_status_and_threads() {
     assert_eq!(statuses[1].body["state"], "FAILED");
     assert_eq!(statuses[1].body["url"], "https://bitbucket.org/ws/app", "url is required: falls back to the repository");
     assert!(!reqs.iter().any(|r| r.path.contains("reaction")), "no reaction requests are made");
+}
+
+#[tokio::test]
+async fn comments_for_an_older_head_are_not_anchored() {
+    let mock = Mock::default();
+    let base = start(mock.clone()).await;
+    let bb = client(&base);
+    let one = |fp: &str| InlineComment {
+        path: "src/a.rs".into(),
+        line: 2,
+        start_line: None,
+        body: format!("<!-- mantis:finding:{fp} -->\nx"),
+        fingerprint: Some(fp.into()),
+    };
+    // The PR head is a1b2c3d4e5f6 (short hash); the review was of an older commit.
+    let posted = bb
+        .post_review(
+            &RepoRef::new("ws", "app"),
+            7,
+            &ReviewPost { commit_sha: "0123456789ab0000".into(), body: String::new(), comments: vec![one("fpA")] },
+        )
+        .await
+        .unwrap();
+    assert!(posted.comment_ids.is_empty());
+    let reqs = mock.reqs.lock().unwrap().clone();
+    let comments: Vec<&Req> = reqs.iter().filter(|r| r.method == "POST" && r.path == format!("{PR}/comments")).collect();
+    assert_eq!(comments.len(), 1, "one unanchored comment, no inline anchors on new code");
+    assert!(comments[0].body.get("inline").is_none());
+    assert!(comments[0].body["content"]["raw"].as_str().unwrap().contains("has new commits since"));
+
+    // Full sha of the current (short) head: anchored as usual.
+    let full = ReviewPost { commit_sha: "a1b2c3d4e5f6a7b8c9d0".into(), body: String::new(), comments: vec![one("fpB")] };
+    let posted = bb.post_review(&RepoRef::new("ws", "app"), 7, &full).await.unwrap();
+    assert_eq!(posted.comment_ids, vec![("fpB".to_string(), "9001".to_string())]);
+}
+
+#[tokio::test]
+async fn plain_http_is_refused_off_loopback() {
+    assert!(BitbucketProvider::new("http://bitbucket.example.com/2.0", "t").is_err());
+    assert!(BitbucketProvider::new("http://127.0.0.1:9/2.0", "t").is_ok());
 }
 
 #[tokio::test]

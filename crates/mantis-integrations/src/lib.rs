@@ -53,6 +53,10 @@ pub struct PrMetadata {
     pub base_sha: String,
     pub head_ref: String,
     pub head_sha: String,
+    /// `owner/name` of the head repository when it is a fork (Bitbucket; GitHub
+    /// and GitLab expose fork heads as refs of the base repository).
+    #[serde(default)]
+    pub head_repo: Option<String>,
     pub url: String,
     pub labels: Vec<String>,
     pub additions: u32,
@@ -165,5 +169,104 @@ pub trait ScmProvider: Send + Sync {
     /// threads were resolved. Providers without thread resolution do nothing.
     async fn resolve_comment_threads(&self, _repo: &RepoRef, _number: u64, _comment_ids: &[String]) -> Result<u64> {
         Ok(0)
+    }
+    /// Whether the provider user `user_id` has write (developer / maintainer)
+    /// access to the repository. `None` when the provider cannot tell with the
+    /// credentials MANTIS holds; callers must treat that as "not authorized".
+    async fn user_can_write(&self, _repo: &RepoRef, _user_id: &str) -> Result<Option<bool>> {
+        Ok(None)
+    }
+}
+
+/// Hidden marker on the review note that GitLab / Bitbucket post next to
+/// their inline comments, so a retried post finds it instead of duplicating it.
+pub(crate) fn review_note_marker(commit_sha: &str) -> String {
+    format!("<!-- mantis:review-note:{commit_sha} -->")
+}
+
+/// Fingerprints of the findings rendered in a comment body
+/// (`<!-- mantis:finding:<fp> -->`, see [`render::render_finding_comment_with`]).
+pub(crate) fn finding_fingerprints(body: &str) -> Vec<&str> {
+    body.match_indices("<!-- mantis:finding:")
+        .filter_map(|(i, m)| {
+            let rest = &body[i + m.len()..];
+            rest.find(" -->").map(|end| rest[..end].trim())
+        })
+        .filter(|fp| !fp.is_empty())
+        .collect()
+}
+
+/// Comments MANTIS already created on a PR (a previous, partly failed attempt
+/// of the same post): the review note for `commit_sha`, and finding
+/// fingerprint → comment id. The summary comment is not considered.
+pub(crate) fn already_posted<'a>(
+    comments: impl IntoIterator<Item = (String, &'a str)>,
+    commit_sha: &str,
+) -> (Option<String>, std::collections::HashMap<String, String>) {
+    let marker = review_note_marker(commit_sha);
+    let (mut note, mut by_fp) = (None, std::collections::HashMap::new());
+    for (id, body) in comments {
+        if body.contains(render::SUMMARY_MARKER) {
+            continue;
+        }
+        if note.is_none() && body.contains(&marker) {
+            note = Some(id.clone());
+        }
+        for fp in finding_fingerprints(body) {
+            by_fp.entry(fp.to_string()).or_insert_with(|| id.clone());
+        }
+    }
+    (note, by_fp)
+}
+
+/// Provider base URLs must be `https://`, except on loopback hosts (local
+/// instances and tests): tokens are sent with every request.
+pub(crate) fn require_secure_url(url: &str, what: &str) -> Result<()> {
+    if url.starts_with("https://") {
+        return Ok(());
+    }
+    let Some(rest) = url.strip_prefix("http://") else {
+        return Err(mantis_core::MantisError::Invalid(format!("{what} must be https: {url}")));
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    let host =
+        if let Some(v6) = host.strip_prefix('[') { v6.split(']').next().unwrap_or("") } else { host.split(':').next().unwrap_or("") };
+    if matches!(host, "localhost" | "127.0.0.1" | "::1") {
+        Ok(())
+    } else {
+        Err(mantis_core::MantisError::Invalid(format!("{what} must be https (plain http is only allowed for localhost): {url}")))
+    }
+}
+
+#[cfg(test)]
+mod helper_tests {
+    use super::*;
+
+    #[test]
+    fn secure_urls() {
+        for ok in ["https://gitlab.example.com", "http://127.0.0.1:9/2.0", "http://localhost:8080", "http://[::1]:3000/x"] {
+            assert!(require_secure_url(ok, "u").is_ok(), "{ok}");
+        }
+        for bad in ["http://gitlab.example.com", "http://localhost.evil.com", "http://127.0.0.1.nip.io", "ftp://x", "gitlab.com"] {
+            assert!(require_secure_url(bad, "u").is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn finds_comments_of_a_previous_attempt() {
+        let note = format!("MANTIS found 2 issue(s)\n\n{}", review_note_marker("abc"));
+        let a = "<!-- mantis:finding:fp1 -->\n**P1** x";
+        let fallback = "Inline comments\n<!-- mantis:finding:fp2 -->\nA\n<!-- mantis:finding:fp3 -->\nB";
+        let summary = format!("{}\n<!-- mantis:finding:fp9 -->", render::SUMMARY_MARKER);
+        let (n, fps) = already_posted(
+            vec![("1".into(), note.as_str()), ("2".into(), a), ("3".into(), fallback), ("4".into(), summary.as_str())],
+            "abc",
+        );
+        assert_eq!(n.as_deref(), Some("1"));
+        assert_eq!(fps.get("fp1").map(String::as_str), Some("2"));
+        assert_eq!(fps.get("fp3").map(String::as_str), Some("3"));
+        assert!(!fps.contains_key("fp9"), "summary findings are not inline comments");
+        assert_eq!(already_posted(vec![("1".into(), note.as_str())], "other").0, None, "another head's note");
     }
 }

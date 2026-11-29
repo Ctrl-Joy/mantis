@@ -392,6 +392,13 @@ async fn rules_webhooks_tasks_testruns() {
     let d = uniq("delivery");
     assert!(db.record_webhook_delivery(&d, "github", "ping", None, None, &serde_json::json!({})).await.unwrap());
     assert!(!db.record_webhook_delivery(&d, "github", "ping", None, None, &serde_json::json!({})).await.unwrap());
+    // A failed delivery is reclaimed by its redelivery; processed ones stay duplicates.
+    db.set_webhook_status(&d, "failed", Some("db down")).await.unwrap();
+    assert!(db.record_webhook_delivery(&d, "github", "ping", None, None, &serde_json::json!({"n": 2})).await.unwrap());
+    let row = db.get_webhook_delivery(&d).await.unwrap().unwrap();
+    assert_eq!((row.status.as_str(), row.detail.as_deref()), ("received", None));
+    db.set_webhook_status(&d, "processed", None).await.unwrap();
+    assert!(!db.record_webhook_delivery(&d, "github", "ping", None, None, &serde_json::json!({})).await.unwrap());
 
     let pr = pr(&db, repo.id).await;
     let rv = db.create_review(pr.id, repo.id, "h", "b", "api").await.unwrap();

@@ -36,18 +36,19 @@ pub async fn github(State(state): State<AppState>, headers: HeaderMap, body: Byt
     if !state.db.record_webhook_delivery(&delivery, "github", &event_name, action, repo_name, &payload).await? {
         return Ok((StatusCode::OK, Json(json!({"status": "duplicate", "delivery": delivery}))));
     }
-    let (status, detail) = match WebhookEvent::parse(&event_name, &body) {
+    let (status, detail, code) = match WebhookEvent::parse(&event_name, &body) {
         Ok(ev) => match handle(&state, ev).await {
-            Ok((s, d)) => (s, d),
+            Ok((s, d)) => (s, d, StatusCode::ACCEPTED),
             Err(e) => {
                 tracing::error!(delivery, error = %e.0, "webhook handling failed");
-                ("failed", e.0.to_string())
+                // 5xx shows as failed in GitHub, and "Redeliver" reclaims the delivery id.
+                ("failed", e.0.to_string(), StatusCode::SERVICE_UNAVAILABLE)
             }
         },
-        Err(e) => ("failed", e.to_string()),
+        Err(e) => ("failed", e.to_string(), StatusCode::ACCEPTED),
     };
     state.db.set_webhook_status(&delivery, status, Some(&detail)).await?;
-    Ok((StatusCode::ACCEPTED, Json(json!({"status": status, "detail": detail, "delivery": delivery}))))
+    Ok((code, Json(json!({"status": status, "detail": detail, "delivery": delivery}))))
 }
 
 async fn github_repo(state: &AppState, full_name: &str) -> ApiResult<Option<RepoRow>> {

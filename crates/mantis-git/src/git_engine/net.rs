@@ -153,6 +153,15 @@ pub(super) async fn fetch_ref(repo: &GitRepo, refspec: &str, auth: Option<&GitAu
     run(cmd, "git fetch", auth).await
 }
 
+/// Fetch one refspec from another repository (a pull request's fork).
+pub(super) async fn fetch_from(repo: &GitRepo, url: &str, refspec: &str, auth: Option<&GitAuth>) -> Result<()> {
+    validate_url(url)?;
+    validate_refspec(refspec)?;
+    let mut cmd = git_command(auth);
+    cmd.arg("-C").arg(repo.path()).args(["fetch", "--no-tags", "--quiet", "--"]).arg(url).arg(refspec);
+    run(cmd, "git fetch", auth).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

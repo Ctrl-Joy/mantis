@@ -86,10 +86,17 @@ struct BbHash {
     hash: String,
 }
 #[derive(Deserialize)]
+struct BbRepoName {
+    full_name: String,
+}
+#[derive(Deserialize)]
 struct BbEnd {
     branch: BbName,
     #[serde(default)]
     commit: Option<BbHash>,
+    /// The fork, for pull requests from another repository.
+    #[serde(default)]
+    repository: Option<BbRepoName>,
 }
 #[derive(Deserialize)]
 struct BbHref {
@@ -233,9 +240,7 @@ pub fn status_key(name: &str) -> String {
 impl BitbucketProvider {
     pub fn new(api_base: impl AsRef<str>, token: impl Into<String>) -> Result<Self> {
         let api = api_base.as_ref().trim().trim_end_matches('/').to_string();
-        if !(api.starts_with("https://") || api.starts_with("http://")) {
-            return Err(MantisError::Invalid(format!("Bitbucket API URL must be http(s): {api}")));
-        }
+        crate::require_secure_url(&api, "Bitbucket API URL")?;
         let token = token.into();
         if token.trim().is_empty() {
             return Err(MantisError::Invalid("Bitbucket access token is empty".into()));
@@ -368,6 +373,7 @@ impl ScmProvider for BitbucketProvider {
             merged,
             base_ref: p.destination.branch.name,
             base_sha: p.destination.commit.map(|c| c.hash).unwrap_or_default(),
+            head_repo: p.source.repository.map(|r| r.full_name).filter(|f| !f.eq_ignore_ascii_case(&repo.full_name())),
             head_ref: p.source.branch.name,
             head_sha: p.source.commit.map(|c| c.hash).unwrap_or_default(),
             url: p.links.html.map(|h| h.href).unwrap_or_default(),
@@ -412,13 +418,35 @@ impl ScmProvider for BitbucketProvider {
     }
 
     async fn post_review(&self, repo: &RepoRef, number: u64, review: &ReviewPost) -> Result<PostedReview> {
-        let mut review_id = None;
-        if !review.body.trim().is_empty() {
-            review_id = Some(self.create_comment(repo, number, &Self::comment_payload(&review.body, None)).await?.to_string());
+        // A retry after a partial failure must not post the same comment twice:
+        // find what an earlier attempt already created (by hidden markers).
+        let existing: Vec<BbComment> = self.paginate(&format!("{}/comments", Self::pr(repo, number))).await?;
+        let (prior_note, prior) = crate::already_posted(
+            existing.iter().filter(|c| !c.deleted).map(|c| (c.id.to_string(), c.content.raw.as_str())),
+            &review.commit_sha,
+        );
+        let mut review_id = prior_note;
+        if review_id.is_none() && !review.body.trim().is_empty() {
+            let body = format!("{}\n\n{}", review.body, crate::review_note_marker(&review.commit_sha));
+            review_id = Some(self.create_comment(repo, number, &Self::comment_payload(&body, None)).await?.to_string());
         }
+        // Bitbucket anchors comments on the PR's current diff only: line numbers of an
+        // older head would land on different code, so list them instead.
+        let current = self.get_pull_request(repo, number).await?.head_sha;
+        let same_head = !current.is_empty()
+            && !review.commit_sha.is_empty()
+            && (review.commit_sha.starts_with(&current) || current.starts_with(&review.commit_sha));
         let mut comment_ids = Vec::new();
         let mut unanchored = Vec::new();
         for c in &review.comments {
+            if let Some((fp, id)) = c.fingerprint.as_ref().and_then(|fp| prior.get(fp).map(|id| (fp, id))) {
+                comment_ids.push((fp.clone(), id.clone()));
+                continue;
+            }
+            if !same_head {
+                unanchored.push(c);
+                continue;
+            }
             match self.create_comment(repo, number, &Self::comment_payload(&c.body, Some(c))).await {
                 Ok(id) => {
                     review_id.get_or_insert_with(|| id.to_string());
@@ -434,7 +462,11 @@ impl ScmProvider for BitbucketProvider {
             }
         }
         if !unanchored.is_empty() {
-            let mut text = String::from("Inline comments (could not be anchored to the current diff):\n\n");
+            let mut text = if same_head {
+                String::from("Inline comments (could not be anchored to the current diff):\n\n")
+            } else {
+                format!("Inline comments for `{}` (the pull request has new commits since):\n\n", review.commit_sha)
+            };
             for c in &unanchored {
                 text.push_str(&format!("#### `{}:{}`\n\n{}\n\n", c.path, c.line, c.body));
             }
@@ -499,6 +531,25 @@ impl ScmProvider for BitbucketProvider {
     async fn list_installation_repos(&self) -> Result<Vec<InstallationRepo>> {
         let rs: Vec<BbRepo> = self.paginate("/repositories?role=member").await?;
         Ok(rs.into_iter().map(Self::to_repo).collect())
+    }
+
+    /// The user's explicit permission on the repository (`write` or `admin`).
+    /// Needs a token with repository admin scope; without it, or when access
+    /// comes only through a group, the answer is unknown.
+    async fn user_can_write(&self, repo: &RepoRef, user_id: &str) -> Result<Option<bool>> {
+        #[derive(Deserialize)]
+        struct Perm {
+            permission: String,
+        }
+        if user_id.is_empty() {
+            return Ok(None);
+        }
+        let path = format!("{}/permissions-config/users/{}", Self::repo_path(repo), crate::github::urlencode(user_id));
+        match self.json::<Perm>(Method::GET, &path, None).await {
+            Ok(p) => Ok(Some(matches!(p.permission.as_str(), "write" | "admin"))),
+            Err(MantisError::NotFound(_) | MantisError::Forbidden(_) | MantisError::Unauthorized(_)) => Ok(None),
+            Err(e) => Err(e),
+        }
     }
 
     async fn resolve_comment_threads(&self, repo: &RepoRef, number: u64, comment_ids: &[String]) -> Result<u64> {

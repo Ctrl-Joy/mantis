@@ -24,6 +24,9 @@ pub const DEFAULT_URL: &str = "https://gitlab.com";
 const MAX_PAGES: u32 = 50;
 const PER_PAGE: usize = 100;
 
+/// GitLab access level of the Developer role (push access).
+const DEVELOPER_ACCESS: u32 = 30;
+
 fn error_from_parts(status: u16, text: &str) -> MantisError {
     ratelimit::map_status("gitlab", status, text)
 }
@@ -195,14 +198,20 @@ impl GitLabProvider {
     pub fn new(base_url: impl AsRef<str>, token: impl Into<String>) -> Result<Self> {
         let base = base_url.as_ref().trim().trim_end_matches('/');
         let base = base.strip_suffix("/api/v4").unwrap_or(base).to_string();
-        if !(base.starts_with("https://") || base.starts_with("http://")) {
-            return Err(MantisError::Invalid(format!("GitLab URL must be http(s): {base}")));
-        }
+        crate::require_secure_url(&base, "GitLab URL")?;
         let token = token.into();
         if token.trim().is_empty() {
             return Err(MantisError::Invalid("GitLab access token is empty".into()));
         }
-        Ok(Self { api: format!("{base}/api/v4"), base, http: crate::github::http_client(30)?, token, retry: RetryPolicy::default() })
+        // The token travels in a custom header, which reqwest would keep on a
+        // cross-origin redirect: never follow redirects with it.
+        let http = reqwest::Client::builder()
+            .user_agent(crate::github::USER_AGENT)
+            .timeout(std::time::Duration::from_secs(30))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|e| MantisError::Integration(format!("http client: {e}")))?;
+        Ok(Self { api: format!("{base}/api/v4"), base, http, token, retry: RetryPolicy::default() })
     }
 
     /// Override rate-limit waits / retries / write spacing.
@@ -295,7 +304,11 @@ impl GitLabProvider {
         let mr: GlMr = self.json(Method::GET, &Self::mr(repo, iid), None).await?;
         let d = mr.diff_refs.unwrap_or_default();
         match (d.base_sha, d.start_sha, d.head_sha) {
-            (Some(b), Some(s), Some(h)) => Ok((b, s, h)),
+            // Positions on another head would put old line numbers on new code.
+            (Some(b), Some(s), Some(h)) if h == head_sha => Ok((b, s, h)),
+            (Some(_), Some(_), Some(h)) => {
+                Err(MantisError::Invalid(format!("gitlab: merge request !{iid} moved to {h}; reviewed {head_sha} has no diff version")))
+            }
             _ => Err(MantisError::Invalid(format!("gitlab: merge request !{iid} has no diff refs yet"))),
         }
     }
@@ -386,6 +399,7 @@ impl ScmProvider for GitLabProvider {
             merged,
             base_ref: m.target_branch,
             base_sha: d.base_sha.unwrap_or_default(),
+            head_repo: None,
             head_ref: m.source_branch,
             head_sha: d.head_sha.or(m.sha).unwrap_or_default(),
             url: m.web_url,
@@ -467,14 +481,29 @@ impl ScmProvider for GitLabProvider {
     }
 
     async fn post_review(&self, repo: &RepoRef, number: u64, review: &ReviewPost) -> Result<PostedReview> {
-        let mut review_id = None;
-        if !review.body.trim().is_empty() {
-            review_id = Some(note_ref(number, self.create_note(repo, number, &review.body).await?));
+        // A retry after a partial failure must not post the same note or comment twice:
+        // find what an earlier attempt already created (by hidden markers).
+        let notes: Vec<GlNote> = self.paginate(&format!("{}/notes", Self::mr(repo, number))).await?;
+        let (prior_note, prior) = crate::already_posted(
+            notes.iter().filter(|n| !n.system).map(|n| (note_ref(number, n.id), n.body.as_str())),
+            &review.commit_sha,
+        );
+        let mut review_id = prior_note;
+        if review_id.is_none() && !review.body.trim().is_empty() {
+            let body = format!("{}\n\n{}", review.body, crate::review_note_marker(&review.commit_sha));
+            review_id = Some(note_ref(number, self.create_note(repo, number, &body).await?));
         }
         let mut comment_ids = Vec::new();
         let mut unanchored: Vec<&InlineComment> = Vec::new();
-        let refs = if review.comments.is_empty() { None } else { Some(self.diff_refs_for(repo, number, &review.commit_sha).await) };
+        let mut todo = Vec::new();
         for c in &review.comments {
+            match c.fingerprint.as_ref().and_then(|fp| prior.get(fp).map(|id| (fp, id))) {
+                Some((fp, id)) => comment_ids.push((fp.clone(), id.clone())),
+                None => todo.push(c),
+            }
+        }
+        let refs = if todo.is_empty() { None } else { Some(self.diff_refs_for(repo, number, &review.commit_sha).await) };
+        for c in todo {
             let (base, start, head) = match &refs {
                 Some(Ok(r)) => r,
                 _ => {
@@ -582,6 +611,23 @@ impl ScmProvider for GitLabProvider {
     async fn list_installation_repos(&self) -> Result<Vec<InstallationRepo>> {
         let ps: Vec<GlProject> = self.paginate("/projects?membership=true&archived=false").await?;
         Ok(ps.into_iter().map(|p| self.project_to_repo(p)).collect())
+    }
+
+    /// Project membership (direct or inherited) with at least Developer access.
+    async fn user_can_write(&self, repo: &RepoRef, user_id: &str) -> Result<Option<bool>> {
+        #[derive(Deserialize)]
+        struct Member {
+            access_level: u32,
+        }
+        if user_id.is_empty() || !user_id.chars().all(|c| c.is_ascii_digit()) {
+            return Ok(None);
+        }
+        match self.json::<Member>(Method::GET, &format!("{}/members/all/{user_id}", Self::project(repo)), None).await {
+            Ok(m) => Ok(Some(m.access_level >= DEVELOPER_ACCESS)),
+            Err(MantisError::NotFound(_)) => Ok(Some(false)),
+            Err(MantisError::Forbidden(_) | MantisError::Unauthorized(_)) => Ok(None),
+            Err(e) => Err(e),
+        }
     }
 
     async fn resolve_comment_threads(&self, repo: &RepoRef, number: u64, comment_ids: &[String]) -> Result<u64> {

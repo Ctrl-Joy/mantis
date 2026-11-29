@@ -132,6 +132,11 @@ impl GitRepo {
         net::fetch_ref(self, refspec, auth).await
     }
 
+    /// Fetch one refspec from `url` (e.g. a fork's branch) into this repository.
+    pub async fn fetch_from(&self, url: &str, refspec: &str, auth: Option<&GitAuth>) -> Result<()> {
+        net::fetch_from(self, url, refspec, auth).await
+    }
+
     pub(crate) fn commit_oid(repo: &gix::Repository, rev: &str) -> Result<ObjectId> {
         if rev.is_empty() {
             return Err(MantisError::Invalid("empty revision".into()));

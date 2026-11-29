@@ -59,7 +59,8 @@ Create it, then:
 `MANTIS_AUTH_MODE=github` is required on a public host: dev login would let anyone in.
 
 ## 5. Vercel (frontend)
-1. In `web/vercel.json`, set the `/api/:path*` rewrite destination to `https://<service>.onrender.com/api/:path*`, then commit.
+1. In `web/vercel.json`, replace the backend URL in the `/api/:path*` rewrite (it points at this project's own
+   Render service) with your Render URL, `https://<service>.onrender.com/api/:path*`, then commit.
 2. In Vercel, choose **New Project**, pick this repository and set **Root Directory** to `web`. Deploy.
 3. In Render, set `MANTIS_PUBLIC_URL` and `MANTIS_WEB_ORIGIN` to `https://<your-app>.vercel.app` and redeploy. Because the
    browser only talks to Vercel, the session cookie and the OAuth callback stay on one domain.
