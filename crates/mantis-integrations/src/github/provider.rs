@@ -70,6 +70,66 @@ impl GitHubProvider {
         Ok(resp)
     }
 
+    /// GraphQL endpoint for `api_base` (`https://api.github.com/graphql`, or
+    /// `https://<ghes>/api/graphql` for GitHub Enterprise Server).
+    pub fn graphql_url(&self) -> String {
+        match self.api_base.trim_end_matches('/').strip_suffix("/api/v3") {
+            Some(host) => format!("{host}/api/graphql"),
+            None => format!("{}/graphql", self.api_base.trim_end_matches('/')),
+        }
+    }
+
+    /// Run a GraphQL query/mutation; GraphQL-level `errors` become an error.
+    pub async fn graphql(&self, query: &str, variables: Value) -> Result<Value> {
+        let body = serde_json::json!({ "query": query, "variables": variables });
+        let v: Value = self.send(Method::POST, &self.graphql_url(), Some(&body), "application/vnd.github+json").await?.json().await.map_err(net_err)?;
+        if let Some(errors) = v.get("errors").and_then(Value::as_array).filter(|e| !e.is_empty()) {
+            let msg: Vec<&str> = errors.iter().filter_map(|e| e["message"].as_str()).collect();
+            return Err(MantisError::Integration(format!("github graphql: {}", msg.join("; "))));
+        }
+        Ok(v["data"].clone())
+    }
+
+    /// All review threads of a PR: `(thread node id, resolved?, REST ids of its comments)`.
+    pub async fn review_threads(&self, repo: &RepoRef, number: u64) -> Result<Vec<ReviewThread>> {
+        const Q: &str = "query($owner: String!, $name: String!, $number: Int!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      reviewThreads(first: 100, after: $after) {
+        pageInfo { hasNextPage endCursor }
+        nodes { id isResolved comments(first: 1) { nodes { databaseId } } }
+      }
+    }
+  }
+}";
+        let mut out = Vec::new();
+        let mut after: Option<String> = None;
+        for _ in 0..MAX_PAGES {
+            let data = self
+                .graphql(Q, serde_json::json!({"owner": repo.owner, "name": repo.name, "number": number, "after": after}))
+                .await?;
+            let threads = &data["repository"]["pullRequest"]["reviewThreads"];
+            for n in threads["nodes"].as_array().into_iter().flatten() {
+                out.push(ReviewThread {
+                    id: n["id"].as_str().unwrap_or_default().to_string(),
+                    is_resolved: n["isResolved"].as_bool().unwrap_or(false),
+                    first_comment_id: n["comments"]["nodes"][0]["databaseId"].as_i64().map(|i| i.to_string()),
+                });
+            }
+            if threads["pageInfo"]["hasNextPage"].as_bool() != Some(true) {
+                break;
+            }
+            after = threads["pageInfo"]["endCursor"].as_str().map(str::to_string);
+        }
+        Ok(out)
+    }
+
+    pub async fn resolve_review_thread(&self, thread_id: &str) -> Result<()> {
+        const M: &str = "mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { id isResolved } } }";
+        self.graphql(M, serde_json::json!({"id": thread_id})).await?;
+        Ok(())
+    }
+
     async fn json<T: serde::de::DeserializeOwned>(&self, method: Method, path: &str, body: Option<&Value>) -> Result<T> {
         self.send(method, path, body, "application/vnd.github+json")
             .await?
@@ -113,6 +173,15 @@ impl GitHubProvider {
 }
 
 /// Pull the fingerprint out of `<!-- mantis:finding:<fp> -->`.
+/// A pull-request review thread (GraphQL).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewThread {
+    pub id: String,
+    pub is_resolved: bool,
+    /// REST id of the comment that opened the thread.
+    pub first_comment_id: Option<String>,
+}
+
 pub fn extract_fingerprint(body: &str) -> Option<String> {
     let start = body.find("<!-- mantis:finding:")? + "<!-- mantis:finding:".len();
     let end = body[start..].find(" -->")? + start;
@@ -347,6 +416,21 @@ impl ScmProvider for GitHubProvider {
         }
         let rs: Vec<R> = self.paginate(&reaction_path(repo, target)).await?;
         Ok(rs.into_iter().map(|r| Reaction { user: r.user.login, content: r.content }).collect())
+    }
+
+    /// Thread resolution exists only in GitHub's GraphQL API.
+    async fn resolve_comment_threads(&self, repo: &RepoRef, number: u64, comment_ids: &[String]) -> Result<u64> {
+        if comment_ids.is_empty() {
+            return Ok(0);
+        }
+        let mut n = 0;
+        for t in self.review_threads(repo, number).await? {
+            if !t.is_resolved && t.first_comment_id.as_ref().is_some_and(|c| comment_ids.contains(c)) {
+                self.resolve_review_thread(&t.id).await?;
+                n += 1;
+            }
+        }
+        Ok(n)
     }
 
     async fn list_installation_repos(&self) -> Result<Vec<InstallationRepo>> {

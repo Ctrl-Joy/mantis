@@ -710,4 +710,67 @@ mod tests {
         let dbg = format!("{router:?}");
         assert!(!dbg.contains("\"k\""));
     }
+
+    // ───── mockall-based tests: exact call counts and arguments ─────
+
+    fn ok_response(provider: &str, text: &str) -> CompletionResponse {
+        CompletionResponse {
+            text: text.to_string(),
+            json: None,
+            input_tokens: 10,
+            output_tokens: 5,
+            model: "m".into(),
+            provider: provider.into(),
+            latency_ms: 1,
+            stop_reason: Some("end_turn".into()),
+        }
+    }
+
+    #[tokio::test]
+    async fn mockall_retries_retryable_errors_then_succeeds() {
+        let mut p = MockLlmProvider::new();
+        p.expect_id().return_const("p1".to_string());
+        let mut seq = mockall::Sequence::new();
+        p.expect_complete()
+            .times(2)
+            .in_sequence(&mut seq)
+            .returning(|_| Err(provider_error("p1", "HTTP 529: overloaded", true)));
+        p.expect_complete()
+            .times(1)
+            .in_sequence(&mut seq)
+            .withf(|r| r.model == "m1" && r.max_tokens > 0)
+            .returning(|_| Ok(ok_response("p1", "{\"summary\": \"ok\", \"file_summaries\": []}")));
+        let router = ProviderRouter::builder()
+            .provider("p1", Arc::new(p), "m1", ProviderLimits::default())
+            .role("summary", vec![RoleTarget::new("p1", "m1")])
+            .defaults(fast_defaults())
+            .build();
+        let resp = router.client("summary").complete(summary_req()).await.unwrap();
+        assert_eq!(resp.json.unwrap()["summary"], "ok");
+        assert_eq!(router.records().iter().filter(|r| !r.ok).count(), 2);
+    }
+
+    #[tokio::test]
+    async fn mockall_non_retryable_error_falls_back_without_retrying() {
+        let mut p1 = MockLlmProvider::new();
+        p1.expect_id().return_const("p1".to_string());
+        // An auth error must not be retried on the same target.
+        p1.expect_complete().times(1).returning(|_| Err(provider_error("p1", "HTTP 401: invalid x-api-key", false)));
+        let mut p2 = MockLlmProvider::new();
+        p2.expect_id().return_const("p2".to_string());
+        p2.expect_complete()
+            .times(1)
+            .withf(|r| r.model == "m2")
+            .returning(|_| Ok(ok_response("p2", "{\"summary\": \"from fallback\", \"file_summaries\": []}")));
+        let router = ProviderRouter::builder()
+            .provider("p1", Arc::new(p1), "m1", ProviderLimits::default())
+            .provider("p2", Arc::new(p2), "m2", ProviderLimits::default())
+            .role("summary", vec![RoleTarget::new("p1", "m1"), RoleTarget::new("p2", "m2")])
+            .defaults(fast_defaults())
+            .build();
+        let resp = router.client("summary").complete(summary_req()).await.unwrap();
+        assert_eq!(resp.provider, "p2");
+        assert_eq!(resp.json.unwrap()["summary"], "from fallback");
+        // Expectations (times(1)) are verified when the mocks drop with the router.
+    }
 }

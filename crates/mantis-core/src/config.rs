@@ -36,6 +36,9 @@ pub struct ReviewConfig {
     pub runtime_validation: bool,
     /// Natural-language rules embedded directly in the config file.
     pub rules: Vec<String>,
+    /// Resolve our inline-comment threads on the SCM once their finding is
+    /// fixed by a later push (GitHub: GraphQL `resolveReviewThread`).
+    pub resolve_fixed_threads: bool,
 }
 
 impl Default for ReviewConfig {
@@ -61,6 +64,7 @@ impl Default for ReviewConfig {
             include_diagram: true,
             runtime_validation: false,
             rules: vec![],
+            resolve_fixed_threads: true,
         }
     }
 }

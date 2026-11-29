@@ -1,6 +1,7 @@
-//! Integration tests against a real Postgres (`MANTIS_TEST_DATABASE_URL`,
-//! default postgres://postgres@localhost:5432/mantis_test). Tests use unique
-//! names so they can run concurrently on a shared database.
+//! Integration tests against a real Postgres: `MANTIS_TEST_DATABASE_URL` if
+//! set, otherwise a throwaway pgvector container (Testcontainers; see
+//! `mantis_db::testing`). Tests use unique names so they can run concurrently
+//! on a shared database.
 
 use mantis_core::*;
 use mantis_db::{
@@ -17,8 +18,7 @@ use std::time::Duration;
 use uuid::Uuid;
 
 async fn db() -> Db {
-    let url = std::env::var("MANTIS_TEST_DATABASE_URL")
-        .unwrap_or_else(|_| "postgres://postgres@localhost:5432/mantis_test".into());
+    let url = mantis_db::testing::database_url().await;
     let db = Db::connect(&url, 5).await.expect("connect test db");
     db.migrate().await.expect("migrate");
     db

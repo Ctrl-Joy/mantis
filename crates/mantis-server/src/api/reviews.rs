@@ -1,4 +1,5 @@
 use super::{dto::{self, to_value, with}, pr_for, repo_for, review_for};
+use validator::Validate;
 use crate::{
     auth::{Auth, Role},
     error::{ApiError, ApiResult, JsonBody, Q},
@@ -21,11 +22,14 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Validate)]
 pub struct PullsQuery {
     repo: Option<Uuid>,
+    #[validate(length(max = 32))]
     state: Option<String>,
+    #[validate(range(min = 1, max = 1000))]
     limit: Option<i64>,
+    #[validate(range(min = 0))]
     offset: Option<i64>,
 }
 
@@ -166,7 +170,7 @@ pub async fn get_test_run(State(state): State<AppState>, auth: Auth, Path(id): P
     Ok(Json(to_value(&tr)))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Validate)]
 pub struct FindingsQuery {
     repo: Option<Uuid>,
     pr: Option<Uuid>,
@@ -175,9 +179,12 @@ pub struct FindingsQuery {
     status: Option<String>,
     category: Option<String>,
     source: Option<String>,
+    #[validate(length(max = 500))]
     q: Option<String>,
     include_superseded: Option<bool>,
+    #[validate(range(min = 1, max = 1000))]
     limit: Option<i64>,
+    #[validate(range(min = 0))]
     offset: Option<i64>,
 }
 
@@ -222,7 +229,7 @@ async fn finding_in_org(state: &AppState, auth: &Auth, id: Uuid) -> ApiResult<ma
     Ok(f)
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Validate)]
 pub struct FindingPatch {
     status: FindingStatus,
 }
@@ -234,9 +241,11 @@ pub async fn patch_finding(State(state): State<AppState>, auth: Auth, Path(id): 
     Ok(Json(dto::finding_records(&state, vec![row], Some(auth.user.id)).await?.remove(0)))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Validate)]
 pub struct FeedbackBody {
+    #[validate(custom(function = "crate::validation::feedback_kind"))]
     kind: String,
+    #[validate(length(max = 4000))]
     comment: Option<String>,
 }
 
@@ -248,7 +257,7 @@ pub async fn finding_feedback(State(state): State<AppState>, auth: Auth, Path(id
     Ok((StatusCode::CREATED, Json(with(rec, json!({"feedback_record": fb})))))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Validate)]
 pub struct RulesQuery {
     repo: Option<Uuid>,
 }
@@ -260,11 +269,13 @@ pub async fn list_rules(State(state): State<AppState>, auth: Auth, Q(q): Q<Rules
     Ok(Json(to_value(&state.db.list_rules(auth.org_id(), q.repo).await?)))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Validate)]
 pub struct CreateRuleBody {
+    #[validate(length(min = 1, max = 2000))]
     text: String,
     repo_id: Option<Uuid>,
     #[serde(default)]
+    #[validate(length(max = 50))]
     scope: Vec<String>,
     severity: Option<Severity>,
     enabled: Option<bool>,
@@ -298,9 +309,11 @@ async fn rule_in_org(state: &AppState, auth: &Auth, id: Uuid) -> ApiResult<()> {
     Ok(())
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Validate)]
 pub struct RulePatchBody {
+    #[validate(length(min = 1, max = 2000))]
     text: Option<String>,
+    #[validate(length(max = 50))]
     scope: Option<Vec<String>>,
     severity: Option<Severity>,
     enabled: Option<bool>,
@@ -320,10 +333,12 @@ pub async fn delete_rule(State(state): State<AppState>, auth: Auth, Path(id): Pa
     Ok(StatusCode::NO_CONTENT)
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Validate)]
 pub struct AnalyticsQuery {
     repo: Option<Uuid>,
+    #[validate(range(min = 1, max = 365))]
     days: Option<i32>,
+    #[validate(length(max = 32))]
     metric: Option<String>,
 }
 

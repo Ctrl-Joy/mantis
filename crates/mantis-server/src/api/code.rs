@@ -1,7 +1,8 @@
 use super::{dto::{self, to_value, with}, repo_for};
+use validator::Validate;
 use crate::{
     auth::{Auth, Role},
-    error::{ApiError, ApiResult, JsonBody, OptJson, Q},
+    error::{ApiError, ApiResult, JsonBody, OptJson, Q, RawJson},
     jobs, pipeline, repo_access, review_config,
     state::AppState,
 };
@@ -20,11 +21,15 @@ pub async fn list_repos(State(state): State<AppState>, auth: Auth) -> ApiResult<
     Ok(Json(to_value(&state.db.list_repos(auth.org_id()).await?)))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Validate)]
 pub struct CreateRepo {
+    #[validate(custom(function = "crate::validation::provider"))]
     provider: String,
+    #[validate(length(min = 1, max = 4096))]
     path: Option<String>,
+    #[validate(length(min = 1, max = 100))]
     owner: Option<String>,
+    #[validate(length(min = 1, max = 100))]
     name: Option<String>,
 }
 
@@ -103,7 +108,7 @@ pub async fn delete_repo(State(state): State<AppState>, auth: Auth, Path(id): Pa
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub async fn patch_repo_settings(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>, JsonBody(b): JsonBody<Value>) -> ApiResult<Json<Value>> {
+pub async fn patch_repo_settings(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>, RawJson(b): RawJson) -> ApiResult<Json<Value>> {
     auth.require(Role::Admin)?;
     let repo = repo_for(&state, &auth, id).await?;
     let merged = review_config::apply_patch(&repo.settings, &b)?;
@@ -113,8 +118,9 @@ pub async fn patch_repo_settings(State(state): State<AppState>, auth: Auth, Path
     Ok(Json(with(to_value(&repo), json!({"effective_settings": effective}))))
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Default, Validate)]
 pub struct IndexBody {
+    #[validate(custom(function = "crate::validation::index_mode"))]
     mode: Option<String>,
 }
 
@@ -147,9 +153,11 @@ fn browse_sha(git: &mantis_git::GitRepo, repo: &RepoRow, r#ref: Option<&str>) ->
     Ok(pipeline::resolve_branch(git, &repo.default_branch)?)
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Validate)]
 pub struct RefQuery {
+    #[validate(length(min = 1, max = 255))]
     r#ref: Option<String>,
+    #[validate(length(max = 4096))]
     path: Option<String>,
 }
 
@@ -196,10 +204,13 @@ pub async fn file(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid
     })))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Validate)]
 pub struct SymbolsQuery {
+    #[validate(length(max = 200))]
     q: Option<String>,
+    #[validate(length(max = 4096))]
     path: Option<String>,
+    #[validate(range(min = 1, max = 2000))]
     limit: Option<i64>,
 }
 
@@ -210,10 +221,13 @@ pub async fn symbols(State(state): State<AppState>, auth: Auth, Path(id): Path<U
     Ok(Json(to_value(&syms)))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Validate)]
 pub struct GraphQuery {
+    #[validate(length(max = 4096))]
     path: Option<String>,
+    #[validate(length(max = 1024))]
     symbol: Option<String>,
+    #[validate(range(min = 1, max = 10))]
     depth: Option<u32>,
 }
 
@@ -269,9 +283,11 @@ pub async fn graph(State(state): State<AppState>, auth: Auth, Path(id): Path<Uui
     Ok(Json(json!({"root": root, "nodes": nodes, "edges": edges, "truncated": truncated})))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Validate)]
 pub struct SearchQuery {
+    #[validate(length(min = 1, max = 500))]
     q: String,
+    #[validate(range(min = 1, max = 200))]
     limit: Option<usize>,
 }
 
@@ -304,11 +320,15 @@ pub async fn branches(State(state): State<AppState>, auth: Auth, Path(id): Path<
     Ok(Json(Value::Array(list)))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Validate)]
 pub struct LocalPull {
+    #[validate(length(min = 1, max = 255))]
     base: String,
+    #[validate(length(min = 1, max = 255))]
     head: String,
+    #[validate(length(max = 500))]
     title: Option<String>,
+    #[validate(length(max = 65536))]
     body: Option<String>,
 }
 
@@ -359,10 +379,13 @@ pub async fn get_knowledge(State(state): State<AppState>, auth: Auth, Path((id, 
     Ok(Json(to_value(&state.db.get_knowledge(id, &slug).await?)))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Validate)]
 pub struct PutDoc {
+    #[validate(length(min = 1, max = 300))]
     title: Option<String>,
+    #[validate(length(max = 1_000_000))]
     content: String,
+    #[validate(length(min = 1, max = 32))]
     kind: Option<String>,
 }
 

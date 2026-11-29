@@ -116,6 +116,15 @@ pub async fn post_review(state: &AppState, review_id: Uuid) -> Result<()> {
             }
         }
     }
+    // Low noise: collapse our threads for findings this push fixed.
+    if cfg.resolve_fixed_threads {
+        let ids = state.db.resolved_comment_ids(pr.id, review_id).await?;
+        match gh.resolve_comment_threads(&r, number, &ids).await {
+            Ok(0) => {}
+            Ok(n) => tracing::info!(resolved = n, "resolved review threads of fixed findings"),
+            Err(e) => tracing::warn!(error = %e, "could not resolve fixed review threads"),
+        }
+    }
     let score = review.merge_score.unwrap_or(3);
     let conclusion = if score >= 4 { "success" } else if score == 3 { "neutral" } else { "failure" };
     let check = CheckRun {
