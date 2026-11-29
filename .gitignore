@@ -13,3 +13,6 @@ deploy/secrets/
 
 # Local Redis snapshot (redis-server started in the repo root)
 dump.rdb
+
+# Agent git worktrees (local scratch checkouts)
+.claude/worktrees/
