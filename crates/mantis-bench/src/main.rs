@@ -49,10 +49,11 @@ fn git_commit() -> Option<String> {
 
 fn write_report(out: &std::path::Path, r: &report::Report) -> Result<()> {
     std::fs::create_dir_all(out)?;
-    let base = out.join(&r.meta.label);
-    std::fs::write(base.with_extension("json"), serde_json::to_string_pretty(r)?)?;
-    std::fs::write(base.with_extension("md"), report::markdown(r))?;
-    println!("wrote {}.json and {}.md", base.display(), base.display());
+    // Labels may contain dots (`v1.1`): append extensions instead of replacing one.
+    let (json, md) = (out.join(format!("{}.json", r.meta.label)), out.join(format!("{}.md", r.meta.label)));
+    std::fs::write(&json, serde_json::to_string_pretty(r)?)?;
+    std::fs::write(&md, report::markdown(r))?;
+    println!("wrote {} and {}", json.display(), md.display());
     Ok(())
 }
 

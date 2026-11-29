@@ -23,6 +23,13 @@ Case digest `9667ccfa`. MANTIS default settings, no tuning on these cases. Full 
 | | **Medium+ (posted inline)** | **98.0% (49/50)** | **73.6% (53/72)** | **0.841** | **1/10** | 1.20 |
 | Mock provider (static analyzers only), 2026-11-29 | all findings | 14.0% (7/50) | 9.3% (7/75) | 0.112 | 8/10 | 1.25 |
 | | Medium+ (posted inline) | 12.0% (6/50) | 100% (6/6) | 0.214 | 0/10 | 0.10 |
+| Mock provider, **v1.1** (after the fixes in the changelog) | all findings | 16.0% (8/50) | 57.1% (8/14) | 0.250 | 2/10 | 0.23 |
+| | Medium+ (posted inline) | 14.0% (7/50) | 100.0% (7/7) | 0.246 | 0/10 | 0.12 |
+
+v1.0 rows use case digest `9667ccfa`; v1.1 rows use `79273f1b`. The v1.1 changes were *informed by the v1.0 run*:
+missing tests became a summary line by default, a renamed-parameter contract check was added, and one case's accepted
+categories were corrected (see the changelog). So v1.1 is not an independent measurement of those fixes; new cases
+written after the fixes are the way to check for overfitting.
 
 The Claude run made 202 model calls (none failed), using 401k input and 89k output tokens, about $3 at list
 prices. The one miss is `py-api-contract-001`, a cross-file API-contract break. Most "all findings" noise is
