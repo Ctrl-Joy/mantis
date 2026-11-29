@@ -1,0 +1,68 @@
+id = "js-xss-001"
+language = "javascript"
+kind = "bug"
+title = "Show author and relative time on comments"
+description = "Comment cards now show the author's display name in bold and a relative timestamp (\"3 hours ago\"). Rendering is simplified to a single template."
+
+[[files]]
+path = "web/src/comments.js"
+base = '''
+// Rendering of the comment thread under an article.
+import { fetchComments } from './api.js';
+
+export function renderComment(comment) {
+  const li = document.createElement('li');
+  li.className = 'comment';
+  const body = document.createElement('p');
+  body.textContent = comment.body;
+  li.appendChild(body);
+  return li;
+}
+
+export async function mountComments(container, articleId) {
+  const comments = await fetchComments(articleId);
+  const list = document.createElement('ul');
+  for (const comment of comments) {
+    list.appendChild(renderComment(comment));
+  }
+  container.replaceChildren(list);
+}
+'''
+head = '''
+// Rendering of the comment thread under an article.
+import { fetchComments } from './api.js';
+
+const rtf = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
+
+function relativeTime(iso) {
+  const hours = Math.round((new Date(iso) - Date.now()) / 3_600_000);
+  if (Math.abs(hours) < 24) return rtf.format(hours, 'hour');
+  return rtf.format(Math.round(hours / 24), 'day');
+}
+
+export function renderComment(comment) {
+  const li = document.createElement('li');
+  li.className = 'comment';
+  li.innerHTML = `
+    <header><strong>${comment.authorName}</strong> <time>${relativeTime(comment.createdAt)}</time></header>
+    <p>${comment.body}</p>
+  `;
+  return li;
+}
+
+export async function mountComments(container, articleId) {
+  const comments = await fetchComments(articleId);
+  const list = document.createElement('ul');
+  for (const comment of comments) {
+    list.appendChild(renderComment(comment));
+  }
+  container.replaceChildren(list);
+}
+'''
+
+[[bugs]]
+path = "web/src/comments.js"
+line_contains = "li.innerHTML = `"
+categories = ["injection"]
+severity = "high"
+summary = "Stored XSS: user-written comment body and author name are interpolated into innerHTML without escaping (the previous code used textContent), so a comment containing <img onerror=...> runs script for every reader."

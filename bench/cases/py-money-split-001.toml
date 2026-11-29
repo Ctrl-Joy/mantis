@@ -1,0 +1,60 @@
+id = "py-money-split-001"
+language = "python"
+kind = "bug"
+title = "Allow splitting an invoice between several payers"
+description = "Teams can now split a shared invoice evenly between members. Adds `split_evenly()` and charges each payer their share."
+
+[[files]]
+path = "billing/split.py"
+head = '''
+"""Splitting a single invoice between multiple payers."""
+from billing.models import Invoice
+
+
+def split_evenly(total_cents: int, payers: list[str]) -> dict[str, int]:
+    """Return the amount in cents each payer is charged.
+
+    Every payer pays the same share of the invoice total.
+    """
+    if not payers:
+        raise ValueError("at least one payer is required")
+    if len(set(payers)) != len(payers):
+        raise ValueError("payers must be unique")
+    share = total_cents // len(payers)
+    return {payer: share for payer in payers}
+
+
+def charge_split(invoice: Invoice, payers: list[str], gateway) -> None:
+    """Charge every payer their share and mark the invoice as settled."""
+    for payer, amount in split_evenly(invoice.total_cents, payers).items():
+        gateway.charge(payer, amount, reference=f"inv-{invoice.id}")
+    invoice.mark_settled()
+'''
+
+[[files]]
+path = "tests/test_split.py"
+head = '''
+import pytest
+
+from billing.split import split_evenly
+
+
+def test_two_payers():
+    assert split_evenly(1000, ["a", "b"]) == {"a": 500, "b": 500}
+
+
+def test_three_payers():
+    assert split_evenly(900, ["a", "b", "c"]) == {"a": 300, "b": 300, "c": 300}
+
+
+def test_requires_payers():
+    with pytest.raises(ValueError):
+        split_evenly(1000, [])
+'''
+
+[[bugs]]
+path = "billing/split.py"
+line_contains = "share = total_cents // len(payers)"
+categories = ["logic_error", "edge_case"]
+severity = "medium"
+summary = "Floor division drops the remainder: when the total is not divisible by the number of payers (e.g. 1000 cents among 3) the shares sum to less than the invoice, yet the invoice is marked settled. The tests only use evenly divisible totals."

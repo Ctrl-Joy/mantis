@@ -1,0 +1,76 @@
+id = "go-unchecked-error-001"
+language = "go"
+kind = "bug"
+title = "Move funds between accounts in a single transaction"
+description = "Transfers used two separate UPDATE statements outside a transaction, so a crash between them could lose money. Wraps the debit, credit and ledger insert in one database transaction."
+
+[[files]]
+path = "internal/ledger/transfer.go"
+base = '''
+package ledger
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+)
+
+var ErrSameAccount = errors.New("ledger: cannot transfer to the same account")
+
+// Transfer moves amount cents from one account to another.
+func Transfer(ctx context.Context, db *sql.DB, from, to int64, amount int64) error {
+	if from == to {
+		return ErrSameAccount
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE accounts SET balance = balance - $1 WHERE id = $2`, amount, from); err != nil {
+		return err
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE accounts SET balance = balance + $1 WHERE id = $2`, amount, to); err != nil {
+		return err
+	}
+	return nil
+}
+'''
+head = '''
+package ledger
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+)
+
+var ErrSameAccount = errors.New("ledger: cannot transfer to the same account")
+
+// Transfer moves amount cents from one account to another atomically.
+func Transfer(ctx context.Context, db *sql.DB, from, to int64, amount int64) error {
+	if from == to {
+		return ErrSameAccount
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin transfer: %w", err)
+	}
+	defer tx.Rollback() // no-op once committed
+
+	if _, err := tx.ExecContext(ctx, `UPDATE accounts SET balance = balance - $1 WHERE id = $2`, amount, from); err != nil {
+		return fmt.Errorf("debit %d: %w", from, err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE accounts SET balance = balance + $1 WHERE id = $2`, amount, to); err != nil {
+		return fmt.Errorf("credit %d: %w", to, err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO ledger_entries (from_id, to_id, amount) VALUES ($1, $2, $3)`, from, to, amount); err != nil {
+		return fmt.Errorf("ledger entry: %w", err)
+	}
+	tx.Commit()
+	return nil
+}
+'''
+
+[[bugs]]
+path = "internal/ledger/transfer.go"
+line_contains = "tx.Commit()"
+categories = ["error_handling", "database"]
+severity = "high"
+summary = "The error returned by tx.Commit() is discarded and Transfer returns nil, so a failed commit (serialization failure, lost connection, constraint) is reported to the caller as a successful transfer even though nothing was written."

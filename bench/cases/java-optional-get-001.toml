@@ -1,0 +1,77 @@
+id = "java-optional-get-001"
+language = "java"
+kind = "bug"
+title = "Add public profile lookup by handle"
+description = "Adds GET /api/profiles/{handle} returning the public profile (display name, bio, avatar) for a user handle, used by the new share links."
+
+[[files]]
+path = "src/main/java/com/acme/profiles/ProfileController.java"
+head = '''
+package com.acme.profiles;
+
+import com.acme.users.User;
+import com.acme.users.UserRepository;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@RequestMapping("/api/profiles")
+public class ProfileController {
+
+    private final UserRepository users;
+
+    public ProfileController(UserRepository users) {
+        this.users = users;
+    }
+
+    public record ProfileDto(String handle, String displayName, String bio, String avatarUrl) {}
+
+    @GetMapping("/{handle}")
+    public ProfileDto byHandle(@PathVariable String handle) {
+        User user = users.findByHandleIgnoreCase(handle).get();
+        return new ProfileDto(user.getHandle(), user.getDisplayName(), user.getBio(), user.getAvatarUrl());
+    }
+}
+'''
+
+[[files]]
+path = "src/main/java/com/acme/users/UserRepository.java"
+base = '''
+package com.acme.users;
+
+import java.util.Optional;
+import org.springframework.data.jpa.repository.JpaRepository;
+
+/** Spring Data repository for {@link User} accounts. */
+public interface UserRepository extends JpaRepository<User, Long> {
+
+    Optional<User> findByEmailIgnoreCase(String email);
+
+    boolean existsByEmailIgnoreCase(String email);
+}
+'''
+head = '''
+package com.acme.users;
+
+import java.util.Optional;
+import org.springframework.data.jpa.repository.JpaRepository;
+
+/** Spring Data repository for {@link User} accounts. */
+public interface UserRepository extends JpaRepository<User, Long> {
+
+    Optional<User> findByEmailIgnoreCase(String email);
+
+    boolean existsByEmailIgnoreCase(String email);
+
+    Optional<User> findByHandleIgnoreCase(String handle);
+}
+'''
+
+[[bugs]]
+path = "src/main/java/com/acme/profiles/ProfileController.java"
+line_contains = "findByHandleIgnoreCase(handle).get()"
+categories = ["null_reference", "error_handling"]
+severity = "medium"
+summary = "Optional.get() is called without checking presence; any unknown handle in the public URL throws NoSuchElementException and returns a 500 instead of a 404 (orElseThrow with a not-found status is needed)."

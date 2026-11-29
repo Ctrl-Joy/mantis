@@ -1,0 +1,107 @@
+id = "java-clean-jdbc-dao-001"
+language = "java"
+kind = "clean"
+title = "Add overdue invoice query and endpoint"
+description = "The dunning dashboard needs every open invoice past its due date, and a single-invoice lookup. Adds `InvoiceDao.findOverdue` and GET /api/invoices/{id}, returning 404 for unknown ids."
+
+[[files]]
+path = "src/main/java/com/acme/billing/InvoiceDao.java"
+head = '''
+package com.acme.billing;
+
+import java.sql.Connection;
+import java.sql.Date;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import javax.sql.DataSource;
+
+public class InvoiceDao {
+
+    private static final String COLUMNS = "id, customer_id, total_cents, due_date, status";
+
+    private final DataSource dataSource;
+
+    public InvoiceDao(DataSource dataSource) {
+        this.dataSource = dataSource;
+    }
+
+    public Optional<Invoice> findById(long id) throws SQLException {
+        String sql = "SELECT " + COLUMNS + " FROM invoices WHERE id = ?";
+        try (Connection c = dataSource.getConnection();
+             PreparedStatement ps = c.prepareStatement(sql)) {
+            ps.setLong(1, id);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? Optional.of(map(rs)) : Optional.empty();
+            }
+        }
+    }
+
+    public List<Invoice> findOverdue(LocalDate asOf) throws SQLException {
+        String sql = "SELECT " + COLUMNS + " FROM invoices WHERE status = 'OPEN' AND due_date < ? ORDER BY due_date";
+        try (Connection c = dataSource.getConnection();
+             PreparedStatement ps = c.prepareStatement(sql)) {
+            ps.setDate(1, Date.valueOf(asOf));
+            try (ResultSet rs = ps.executeQuery()) {
+                List<Invoice> overdue = new ArrayList<>();
+                while (rs.next()) {
+                    overdue.add(map(rs));
+                }
+                return overdue;
+            }
+        }
+    }
+
+    private static Invoice map(ResultSet rs) throws SQLException {
+        return new Invoice(rs.getLong("id"), rs.getLong("customer_id"), rs.getLong("total_cents"),
+            rs.getDate("due_date").toLocalDate(), rs.getString("status"));
+    }
+}
+'''
+
+[[files]]
+path = "src/main/java/com/acme/billing/InvoiceController.java"
+head = '''
+package com.acme.billing;
+
+import java.sql.SQLException;
+import java.time.Clock;
+import java.time.LocalDate;
+import java.util.List;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
+
+@RestController
+@RequestMapping("/api/invoices")
+@PreAuthorize("hasRole('BILLING_ADMIN')")
+public class InvoiceController {
+
+    private final InvoiceDao invoices;
+    private final Clock clock;
+
+    public InvoiceController(InvoiceDao invoices, Clock clock) {
+        this.invoices = invoices;
+        this.clock = clock;
+    }
+
+    @GetMapping("/{id}")
+    public Invoice byId(@PathVariable long id) throws SQLException {
+        return invoices.findById(id)
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "invoice not found"));
+    }
+
+    @GetMapping("/overdue")
+    public List<Invoice> overdue() throws SQLException {
+        return invoices.findOverdue(LocalDate.now(clock));
+    }
+}
+'''

@@ -1,0 +1,90 @@
+id = "go-map-race-001"
+language = "go"
+kind = "bug"
+title = "Fetch product prices concurrently"
+description = "The pricing page waited on one supplier API call per product in sequence. `FetchAll` now fetches every price in its own goroutine and returns the first error, if any."
+
+[[files]]
+path = "internal/pricing/fetch.go"
+base = '''
+package pricing
+
+import "context"
+
+// Price is a supplier price in cents.
+type Price struct {
+	SKU   string
+	Cents int64
+}
+
+// Fetcher returns the current supplier price for a SKU.
+type Fetcher func(ctx context.Context, sku string) (Price, error)
+
+// FetchAll returns prices for every SKU, keyed by SKU.
+func FetchAll(ctx context.Context, skus []string, fetch Fetcher) (map[string]Price, error) {
+	results := make(map[string]Price, len(skus))
+	for _, sku := range skus {
+		p, err := fetch(ctx, sku)
+		if err != nil {
+			return nil, err
+		}
+		results[sku] = p
+	}
+	return results, nil
+}
+'''
+head = '''
+package pricing
+
+import (
+	"context"
+	"sync"
+)
+
+// Price is a supplier price in cents.
+type Price struct {
+	SKU   string
+	Cents int64
+}
+
+// Fetcher returns the current supplier price for a SKU.
+type Fetcher func(ctx context.Context, sku string) (Price, error)
+
+// FetchAll returns prices for every SKU, keyed by SKU, fetching them concurrently.
+func FetchAll(ctx context.Context, skus []string, fetch Fetcher) (map[string]Price, error) {
+	results := make(map[string]Price, len(skus))
+	var (
+		wg       sync.WaitGroup
+		mu       sync.Mutex
+		firstErr error
+	)
+	for _, sku := range skus {
+		wg.Add(1)
+		go func(sku string) {
+			defer wg.Done()
+			p, err := fetch(ctx, sku)
+			if err != nil {
+				mu.Lock()
+				if firstErr == nil {
+					firstErr = err
+				}
+				mu.Unlock()
+				return
+			}
+			results[sku] = p
+		}(sku)
+	}
+	wg.Wait()
+	if firstErr != nil {
+		return nil, firstErr
+	}
+	return results, nil
+}
+'''
+
+[[bugs]]
+path = "internal/pricing/fetch.go"
+line_contains = "results[sku] = p"
+categories = ["concurrency"]
+severity = "high"
+summary = "Data race: every goroutine writes to the shared results map without holding mu (which only guards firstErr); concurrent map writes are undefined behaviour and the Go runtime aborts with 'fatal error: concurrent map writes'."

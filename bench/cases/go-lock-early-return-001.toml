@@ -1,0 +1,101 @@
+id = "go-lock-early-return-001"
+language = "go"
+kind = "bug"
+title = "Notify on low stock after a reservation"
+description = "Adds a low-stock callback that fires when a reservation drops availability under the item's threshold. The callback runs outside the store lock so a slow notifier can't block other reservations."
+
+[[files]]
+path = "internal/inventory/store.go"
+base = '''
+package inventory
+
+import (
+	"errors"
+	"sync"
+)
+
+var (
+	ErrUnknownSKU        = errors.New("inventory: unknown sku")
+	ErrInsufficientStock = errors.New("inventory: insufficient stock")
+)
+
+type Item struct {
+	SKU       string
+	Available int
+	Threshold int
+}
+
+type Store struct {
+	mu    sync.Mutex
+	items map[string]*Item
+}
+
+// Reserve takes qty units of sku out of available stock.
+func (s *Store) Reserve(sku string, qty int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	item, ok := s.items[sku]
+	if !ok {
+		return ErrUnknownSKU
+	}
+	if item.Available < qty {
+		return ErrInsufficientStock
+	}
+	item.Available -= qty
+	return nil
+}
+'''
+head = '''
+package inventory
+
+import (
+	"errors"
+	"fmt"
+	"sync"
+)
+
+var (
+	ErrUnknownSKU        = errors.New("inventory: unknown sku")
+	ErrInsufficientStock = errors.New("inventory: insufficient stock")
+)
+
+type Item struct {
+	SKU       string
+	Available int
+	Threshold int
+}
+
+type Store struct {
+	mu         sync.Mutex
+	items      map[string]*Item
+	OnLowStock func(sku string, available int)
+}
+
+// Reserve takes qty units of sku out of available stock.
+func (s *Store) Reserve(sku string, qty int) error {
+	s.mu.Lock()
+	item, ok := s.items[sku]
+	if !ok {
+		return fmt.Errorf("%w: %q", ErrUnknownSKU, sku)
+	}
+	if item.Available < qty {
+		s.mu.Unlock()
+		return ErrInsufficientStock
+	}
+	item.Available -= qty
+	available, low := item.Available, item.Available < item.Threshold
+	s.mu.Unlock()
+
+	if low && s.OnLowStock != nil {
+		s.OnLowStock(sku, available)
+	}
+	return nil
+}
+'''
+
+[[bugs]]
+path = "internal/inventory/store.go"
+line_contains = "return fmt.Errorf(\"%w: %q\", ErrUnknownSKU, sku)"
+categories = ["concurrency", "error_handling"]
+severity = "high"
+summary = "After replacing `defer s.mu.Unlock()` with explicit unlocks, the unknown-SKU branch returns while still holding s.mu; the first reservation of an unknown SKU leaves the mutex locked and every later Reserve call deadlocks."

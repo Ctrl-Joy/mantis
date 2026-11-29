@@ -1,0 +1,102 @@
+id = "py-clean-ffprobe-001"
+language = "python"
+kind = "clean"
+title = "Store video duration on upload"
+description = "Uses ffprobe to read the duration of uploaded videos so the player can show it before loading the file. Failures are logged and the upload is kept without a duration."
+
+[[files]]
+path = "media/probe.py"
+head = '''
+"""Read metadata from stored media files with ffprobe."""
+import logging
+import math
+import subprocess
+from pathlib import Path
+from typing import Optional
+
+log = logging.getLogger(__name__)
+
+FFPROBE_TIMEOUT_S = 15
+
+
+def video_duration(path: Path) -> Optional[float]:
+    """Return the duration of the video at `path` in seconds, or None if unknown.
+
+    `path` is a file inside the media store; names there are generated UUIDs.
+    """
+    cmd = [
+        "ffprobe",
+        "-v", "error",
+        "-show_entries", "format=duration",
+        "-of", "default=noprint_wrappers=1:nokey=1",
+        str(path.resolve()),
+    ]
+    try:
+        result = subprocess.run(
+            cmd, capture_output=True, text=True, timeout=FFPROBE_TIMEOUT_S, check=True
+        )
+    except FileNotFoundError:
+        log.error("ffprobe is not installed")
+        return None
+    except subprocess.TimeoutExpired:
+        log.warning("ffprobe timed out for %s", path)
+        return None
+    except subprocess.CalledProcessError as exc:
+        log.warning("ffprobe failed for %s: %s", path, exc.stderr.strip())
+        return None
+    try:
+        duration = float(result.stdout.strip())
+    except ValueError:
+        log.warning("unexpected ffprobe output for %s: %r", path, result.stdout)
+        return None
+    return duration if math.isfinite(duration) and duration >= 0 else None
+'''
+
+[[files]]
+path = "media/uploads.py"
+base = '''
+"""Handling of newly uploaded media."""
+import uuid
+from pathlib import Path
+
+MEDIA_ROOT = Path("/var/lib/app/media")
+ALLOWED_EXTENSIONS = {"jpg", "png", "gif", "mp4", "mov", "webm"}
+
+
+def store_upload(stream, extension: str) -> dict:
+    """Persist an uploaded stream under a generated name and return its record."""
+    if extension not in ALLOWED_EXTENSIONS:
+        raise ValueError(f"unsupported file type: {extension!r}")
+    name = f"{uuid.uuid4().hex}.{extension}"
+    dest = MEDIA_ROOT / name
+    with dest.open("wb") as fh:
+        for chunk in iter(lambda: stream.read(1 << 16), b""):
+            fh.write(chunk)
+    return {"name": name, "size": dest.stat().st_size}
+'''
+head = '''
+"""Handling of newly uploaded media."""
+import uuid
+from pathlib import Path
+
+from media.probe import video_duration
+
+MEDIA_ROOT = Path("/var/lib/app/media")
+ALLOWED_EXTENSIONS = {"jpg", "png", "gif", "mp4", "mov", "webm"}
+VIDEO_EXTENSIONS = {"mp4", "mov", "webm"}
+
+
+def store_upload(stream, extension: str) -> dict:
+    """Persist an uploaded stream under a generated name and return its record."""
+    if extension not in ALLOWED_EXTENSIONS:
+        raise ValueError(f"unsupported file type: {extension!r}")
+    name = f"{uuid.uuid4().hex}.{extension}"
+    dest = MEDIA_ROOT / name
+    with dest.open("wb") as fh:
+        for chunk in iter(lambda: stream.read(1 << 16), b""):
+            fh.write(chunk)
+    record = {"name": name, "size": dest.stat().st_size}
+    if extension in VIDEO_EXTENSIONS:
+        record["duration_s"] = video_duration(dest)
+    return record
+'''

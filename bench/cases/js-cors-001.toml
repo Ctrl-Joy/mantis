@@ -1,0 +1,79 @@
+id = "js-cors-001"
+language = "javascript"
+kind = "bug"
+title = "Allow the new dashboard frontend to call the API cross-origin"
+description = "The dashboard is moving to its own domain and needs to call the API with the user's session cookie. Adds a CORS middleware and handles preflight requests."
+
+[[files]]
+path = "server/cors.js"
+head = '''
+'use strict';
+
+const ALLOWED_METHODS = 'GET,POST,PUT,PATCH,DELETE,OPTIONS';
+const ALLOWED_HEADERS = 'Content-Type,X-Requested-With';
+
+function cors(req, res, next) {
+  res.setHeader('Access-Control-Allow-Origin', req.headers.origin || '*');
+  res.setHeader('Access-Control-Allow-Credentials', 'true');
+  res.setHeader('Access-Control-Allow-Methods', ALLOWED_METHODS);
+  res.setHeader('Access-Control-Allow-Headers', ALLOWED_HEADERS);
+  res.setHeader('Vary', 'Origin');
+  if (req.method === 'OPTIONS') {
+    res.statusCode = 204;
+    return res.end();
+  }
+  return next();
+}
+
+module.exports = { cors };
+'''
+
+[[files]]
+path = "server/app.js"
+base = '''
+'use strict';
+
+const express = require('express');
+const session = require('express-session');
+const accountRouter = require('./routes/account');
+
+const app = express();
+app.use(express.json());
+app.use(session({
+  secret: process.env.SESSION_SECRET,
+  resave: false,
+  saveUninitialized: false,
+  cookie: { httpOnly: true, secure: true, sameSite: 'none' },
+}));
+app.use('/api/account', accountRouter);
+
+module.exports = app;
+'''
+head = '''
+'use strict';
+
+const express = require('express');
+const session = require('express-session');
+const { cors } = require('./cors');
+const accountRouter = require('./routes/account');
+
+const app = express();
+app.use(cors);
+app.use(express.json());
+app.use(session({
+  secret: process.env.SESSION_SECRET,
+  resave: false,
+  saveUninitialized: false,
+  cookie: { httpOnly: true, secure: true, sameSite: 'none' },
+}));
+app.use('/api/account', accountRouter);
+
+module.exports = app;
+'''
+
+[[bugs]]
+path = "server/cors.js"
+line_contains = "req.headers.origin || '*'"
+categories = ["insecure_config", "auth_z"]
+severity = "high"
+summary = "The middleware reflects any request Origin together with Access-Control-Allow-Credentials: true, so any website can make authenticated cross-origin requests with the victim's session cookie and read the responses; origins must be checked against an allowlist."

@@ -1,0 +1,61 @@
+id = "py-path-traversal-001"
+language = "python"
+kind = "bug"
+title = "Support nested folders in export downloads"
+description = "Exports are now grouped into per-month subfolders (e.g. 2026-11/orders.csv). The download endpoint takes the relative path as a `file` query parameter instead of a single path segment."
+
+[[files]]
+path = "app/exports.py"
+base = '''
+"""Download endpoint for generated CSV exports."""
+import os
+
+from flask import Blueprint, abort, send_from_directory
+
+from app.auth import login_required
+
+EXPORT_DIR = os.environ.get("EXPORT_DIR", "/var/lib/app/exports")
+
+bp = Blueprint("exports", __name__, url_prefix="/exports")
+
+
+@bp.get("/<name>")
+@login_required
+def download(name: str):
+    """Send a previously generated export file."""
+    if not name.endswith(".csv"):
+        abort(404)
+    return send_from_directory(EXPORT_DIR, name, as_attachment=True)
+'''
+head = '''
+"""Download endpoint for generated CSV exports."""
+import os
+
+from flask import Blueprint, abort, request, send_file
+
+from app.auth import login_required
+
+EXPORT_DIR = os.environ.get("EXPORT_DIR", "/var/lib/app/exports")
+
+bp = Blueprint("exports", __name__, url_prefix="/exports")
+
+
+@bp.get("/download")
+@login_required
+def download():
+    """Send a previously generated export file, e.g. ?file=2026-11/orders.csv."""
+    name = request.args.get("file", "")
+    if not name.endswith(".csv"):
+        abort(404)
+    path = os.path.join(EXPORT_DIR, name)
+    if not os.path.isfile(path):
+        abort(404)
+    return send_file(path, as_attachment=True)
+'''
+
+[[bugs]]
+path = "app/exports.py"
+line_contains = "path = os.path.join(EXPORT_DIR, name)"
+categories = ["injection", "auth_z"]
+severity = "high"
+summary = "Path traversal: the user-controlled `file` parameter is joined onto EXPORT_DIR without normalising or confining it, so `../` sequences or an absolute path read any .csv on the server (send_from_directory's safe join was replaced)."

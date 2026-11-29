@@ -1,0 +1,83 @@
+id = "py-pickle-001"
+language = "python"
+kind = "bug"
+title = "Cache dashboard preferences in a cookie"
+description = "Loading preferences hit the database on every page view. This stores the preferences object in a `prefs` cookie and only falls back to the database when the cookie is missing."
+
+[[files]]
+path = "app/preferences.py"
+base = '''
+"""User dashboard preferences."""
+from dataclasses import dataclass, field
+
+from flask import g
+
+from app.db import get_conn
+
+
+@dataclass
+class Preferences:
+    theme: str = "light"
+    timezone: str = "UTC"
+    pinned_reports: list[int] = field(default_factory=list)
+
+
+def load_preferences() -> Preferences:
+    """Load the current user's preferences from the database."""
+    row = get_conn().execute(
+        "SELECT theme, timezone, pinned FROM preferences WHERE user_id = ?",
+        (g.user.id,),
+    ).fetchone()
+    if row is None:
+        return Preferences()
+    pinned = [int(x) for x in row[2].split(",") if x]
+    return Preferences(theme=row[0], timezone=row[1], pinned_reports=pinned)
+'''
+head = '''
+"""User dashboard preferences."""
+import base64
+import pickle
+from dataclasses import dataclass, field
+
+from flask import Response, g, request
+
+from app.db import get_conn
+
+COOKIE_NAME = "prefs"
+
+
+@dataclass
+class Preferences:
+    theme: str = "light"
+    timezone: str = "UTC"
+    pinned_reports: list[int] = field(default_factory=list)
+
+
+def load_preferences() -> Preferences:
+    """Load the current user's preferences, preferring the cookie cache."""
+    cached = request.cookies.get(COOKIE_NAME)
+    if cached:
+        return pickle.loads(base64.urlsafe_b64decode(cached))
+    row = get_conn().execute(
+        "SELECT theme, timezone, pinned FROM preferences WHERE user_id = ?",
+        (g.user.id,),
+    ).fetchone()
+    if row is None:
+        return Preferences()
+    pinned = [int(x) for x in row[2].split(",") if x]
+    return Preferences(theme=row[0], timezone=row[1], pinned_reports=pinned)
+
+
+def remember_preferences(resp: Response, prefs: Preferences) -> Response:
+    """Store preferences in the cookie cache for subsequent requests."""
+    payload = base64.urlsafe_b64encode(pickle.dumps(prefs)).decode()
+    resp.set_cookie(COOKIE_NAME, payload, max_age=86400, httponly=True)
+    return resp
+'''
+
+[[bugs]]
+path = "app/preferences.py"
+line_contains = "pickle.loads("
+categories = ["injection", "insecure_config"]
+severity = "critical"
+summary = "Insecure deserialization: an unsigned, client-controlled cookie is passed to pickle.loads, which lets any user execute arbitrary code on the server."

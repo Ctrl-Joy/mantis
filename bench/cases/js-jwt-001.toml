@@ -1,0 +1,69 @@
+id = "js-jwt-001"
+language = "javascript"
+kind = "bug"
+title = "Accept service tokens on internal endpoints"
+description = "The billing worker needs to call /internal/* without a user session. Adds `requireServiceToken` middleware that reads a bearer JWT and checks it was issued for the internal API audience."
+
+[[files]]
+path = "server/middleware/serviceAuth.js"
+head = '''
+'use strict';
+
+const jwt = require('jsonwebtoken');
+
+const AUDIENCE = 'internal-api';
+const ALLOWED_SERVICES = new Set(['billing-worker', 'report-runner']);
+
+function requireServiceToken(req, res, next) {
+  const header = req.get('authorization') || '';
+  const [scheme, token] = header.split(' ');
+  if (scheme !== 'Bearer' || !token) {
+    return res.status(401).json({ error: 'missing bearer token' });
+  }
+  const payload = jwt.decode(token);
+  if (!payload || payload.aud !== AUDIENCE) {
+    return res.status(401).json({ error: 'invalid token' });
+  }
+  if (!ALLOWED_SERVICES.has(payload.sub)) {
+    return res.status(403).json({ error: 'service not allowed' });
+  }
+  if (typeof payload.exp !== 'number' || payload.exp * 1000 < Date.now()) {
+    return res.status(401).json({ error: 'token expired' });
+  }
+  req.service = payload.sub;
+  return next();
+}
+
+module.exports = { requireServiceToken };
+'''
+
+[[files]]
+path = "server/routes/internal.js"
+head = '''
+'use strict';
+
+const express = require('express');
+const { requireServiceToken } = require('../middleware/serviceAuth');
+const invoices = require('../services/invoices');
+
+const router = express.Router();
+router.use(requireServiceToken);
+
+router.post('/internal/invoices/:id/mark-paid', async (req, res, next) => {
+  try {
+    await invoices.markPaid(req.params.id, { by: req.service });
+    res.status(204).end();
+  } catch (err) {
+    next(err);
+  }
+});
+
+module.exports = router;
+'''
+
+[[bugs]]
+path = "server/middleware/serviceAuth.js"
+line_contains = "jwt.decode(token)"
+categories = ["auth_n"]
+severity = "critical"
+summary = "jwt.decode only parses the token and never verifies its signature, so anyone can forge a token with aud=internal-api and sub=billing-worker and call internal endpoints; jwt.verify with the shared key/algorithm is required."

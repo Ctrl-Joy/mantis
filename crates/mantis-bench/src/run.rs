@@ -71,7 +71,7 @@ impl Runner {
     pub async fn review(&self, case: &Case, repos: &Path) -> Result<(Vec<ReportedFinding>, Vec<String>)> {
         let dir = materialize(case, repos)?;
         let (s, repo, _) = self
-            .req("POST", "/api/repos", Some(json!({"provider": "local", "path": dir, "name": format!("{}-{}", case.id, &uuid::Uuid::new_v4().simple().to_string()[..6])})))
+            .req("POST", "/api/repos", Some(json!({"provider": "local", "path": dir, "name": format!("{}-{}", crate::repos::opaque(&case.id), &uuid::Uuid::new_v4().simple().to_string()[..6])})))
             .await?;
         if s != 201 {
             bail!("connect repository: HTTP {s}: {repo}");

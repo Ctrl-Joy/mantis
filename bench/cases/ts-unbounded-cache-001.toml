@@ -1,0 +1,79 @@
+id = "ts-unbounded-cache-001"
+language = "typescript"
+kind = "bug"
+title = "Cache server-rendered marketing pages in memory"
+description = "Marketing pages are rendered on every request although they change only on deploy. Adds an in-process cache of the rendered HTML keyed by request URL."
+
+[[files]]
+path = "src/ssr/pageCache.ts"
+head = '''
+import type { Request, Response, NextFunction } from "express";
+import { renderPage } from "./render";
+
+interface CachedPage {
+  html: string;
+  renderedAt: number;
+}
+
+const pages = new Map<string, CachedPage>();
+
+export async function cachedPage(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const key = req.originalUrl;
+    let page = pages.get(key);
+    if (!page) {
+      const html = await renderPage(req.path, req.query);
+      page = { html, renderedAt: Date.now() };
+      pages.set(key, page);
+    }
+    res.set("X-Rendered-At", new Date(page.renderedAt).toISOString());
+    res.type("html").send(page.html);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export function clearPageCache(): void {
+  pages.clear();
+}
+'''
+
+[[files]]
+path = "src/server.ts"
+base = '''
+import express from "express";
+import { renderPage } from "./ssr/render";
+
+const app = express();
+
+app.get(["/", "/pricing", "/about", "/blog/:slug"], async (req, res, next) => {
+  try {
+    res.type("html").send(await renderPage(req.path, req.query));
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.listen(Number(process.env.PORT ?? 3000));
+'''
+head = '''
+import express from "express";
+import { cachedPage } from "./ssr/pageCache";
+
+const app = express();
+
+app.use("/assets", express.static("dist/assets", { maxAge: "1y", immutable: true }));
+app.get("/healthz", (_req, res) => {
+  res.send("ok");
+});
+app.get(["/", "/pricing", "/about", "/blog/:slug"], cachedPage);
+
+app.listen(Number(process.env.PORT ?? 3000));
+'''
+
+[[bugs]]
+path = "src/ssr/pageCache.ts"
+line_contains = "pages.set(key, page);"
+categories = ["performance", "resource_leak"]
+severity = "medium"
+summary = "Unbounded cache: entries are keyed by the full originalUrl (including arbitrary query strings such as ?utm_x=random or /blog/<any slug>) and never evicted, so crawlers or an attacker can grow the process heap without limit until it runs out of memory."

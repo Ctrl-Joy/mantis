@@ -1,0 +1,73 @@
+id = "py-weak-hash-001"
+language = "python"
+kind = "bug"
+title = "Add local username/password login for self-hosted installs"
+description = "Self-hosted customers without an SSO provider need a built-in login. Adds password hashing helpers and a `local_users` store; SSO remains the default."
+
+[[files]]
+path = "accounts/passwords.py"
+head = '''
+"""Password hashing for the built-in (non-SSO) login."""
+import hashlib
+import hmac
+import secrets
+
+SALT_BYTES = 16
+
+
+def hash_password(password: str) -> str:
+    """Return a salted hash string suitable for storing in local_users.password_hash."""
+    if len(password) < 10:
+        raise ValueError("password must be at least 10 characters")
+    salt = secrets.token_hex(SALT_BYTES)
+    digest = hashlib.md5((salt + password).encode("utf-8")).hexdigest()
+    return f"{salt}${digest}"
+
+
+def verify_password(password: str, stored: str) -> bool:
+    """Check a candidate password against a value produced by hash_password."""
+    try:
+        salt, expected = stored.split("$", 1)
+    except ValueError:
+        return False
+    candidate = hashlib.md5((salt + password).encode("utf-8")).hexdigest()
+    return hmac.compare_digest(candidate, expected)
+'''
+
+[[files]]
+path = "accounts/local_users.py"
+head = '''
+"""Storage for users of the built-in login."""
+import sqlite3
+from typing import Optional
+
+from accounts.passwords import hash_password, verify_password
+
+
+def create_user(conn: sqlite3.Connection, email: str, password: str) -> int:
+    """Create a local user and return its id."""
+    cur = conn.execute(
+        "INSERT INTO local_users (email, password_hash) VALUES (?, ?)",
+        (email.strip().lower(), hash_password(password)),
+    )
+    conn.commit()
+    return cur.lastrowid
+
+
+def authenticate(conn: sqlite3.Connection, email: str, password: str) -> Optional[int]:
+    """Return the user id when the credentials are valid, otherwise None."""
+    row = conn.execute(
+        "SELECT id, password_hash FROM local_users WHERE email = ?",
+        (email.strip().lower(),),
+    ).fetchone()
+    if row is None or not verify_password(password, row[1]):
+        return None
+    return row[0]
+'''
+
+[[bugs]]
+path = "accounts/passwords.py"
+line_contains = "digest = hashlib.md5("
+categories = ["auth_n", "insecure_config"]
+severity = "high"
+summary = "Passwords are stored as a single salted MD5 digest, a fast, broken hash that is trivially brute-forced if the table leaks; a slow password KDF (bcrypt, scrypt, argon2, PBKDF2) is required."

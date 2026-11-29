@@ -60,7 +60,10 @@ the providers and models used are listed in the report. `--only id1,id2` runs a 
    ```bash
    ./target/release/mantis-bench generate --out /tmp/mantis-bench-repos
    ```
-   Each repository has `main` (the base) and `pr` (one commit: the change under review).
+   Each repository has `main` (the base) and `pr` (one commit: the change under review). Repositories get
+   opaque names (`case-<hash>`) because case ids describe the defect. The mapping is written next to the
+   output directory (`<out>-index.json`). Keep that file, `bench/cases/` and this repository away from the
+   reviewer under test.
 2. Open them as pull requests where the tool runs. To use a single GitHub repository you own:
    ```bash
    bench/scripts/publish-prs.sh /tmp/mantis-bench-repos <owner>/<repo>   # needs git + gh, pushes 60 branch pairs
@@ -75,7 +78,7 @@ the providers and models used are listed in the report. `--only id1,id2` runs a 
      ]
    }
    ```
-   `category` and `severity` are optional. Leave `category` null unless you map the tool's labels onto the
+   Keys may be case ids or the opaque repository names. `category` and `severity` are optional. Leave `category` null unless you map the tool's labels onto the
    benchmark's categories, and publish that mapping if you do.
    ```bash
    ./target/release/mantis-bench score --findings coderabbit.json --tool coderabbit --label coderabbit-2026-11

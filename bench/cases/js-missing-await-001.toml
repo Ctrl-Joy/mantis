@@ -1,0 +1,79 @@
+id = "js-missing-await-001"
+language = "javascript"
+kind = "bug"
+title = "Use async bcrypt in the login route"
+description = "bcrypt.compareSync blocks the event loop for ~80 ms per login, which showed up as latency spikes under load. Switches to the async bcrypt API."
+
+[[files]]
+path = "server/routes/session.js"
+base = '''
+'use strict';
+
+const express = require('express');
+const bcrypt = require('bcrypt');
+const users = require('../db/users');
+
+const router = express.Router();
+
+router.post('/login', async (req, res, next) => {
+  try {
+    const { email, password } = req.body || {};
+    if (typeof email !== 'string' || typeof password !== 'string') {
+      return res.status(400).json({ error: 'email and password are required' });
+    }
+    const user = await users.findByEmail(email.toLowerCase());
+    if (!user) {
+      return res.status(401).json({ error: 'invalid credentials' });
+    }
+    const ok = bcrypt.compareSync(password, user.passwordHash);
+    if (!ok) {
+      return res.status(401).json({ error: 'invalid credentials' });
+    }
+    req.session.userId = user.id;
+    return res.json({ id: user.id, email: user.email });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+module.exports = router;
+'''
+head = '''
+'use strict';
+
+const express = require('express');
+const bcrypt = require('bcrypt');
+const users = require('../db/users');
+
+const router = express.Router();
+
+router.post('/login', async (req, res, next) => {
+  try {
+    const { email, password } = req.body || {};
+    if (typeof email !== 'string' || typeof password !== 'string') {
+      return res.status(400).json({ error: 'email and password are required' });
+    }
+    const user = await users.findByEmail(email.toLowerCase());
+    if (!user) {
+      return res.status(401).json({ error: 'invalid credentials' });
+    }
+    const ok = bcrypt.compare(password, user.passwordHash);
+    if (!ok) {
+      return res.status(401).json({ error: 'invalid credentials' });
+    }
+    req.session.userId = user.id;
+    return res.json({ id: user.id, email: user.email });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+module.exports = router;
+'''
+
+[[bugs]]
+path = "server/routes/session.js"
+line_contains = "const ok = bcrypt.compare(password, user.passwordHash);"
+categories = ["auth_n", "logic_error", "error_handling"]
+severity = "critical"
+summary = "bcrypt.compare returns a Promise and is not awaited; a Promise is always truthy, so `!ok` is never true and any password logs in to any existing account."
