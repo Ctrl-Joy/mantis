@@ -52,7 +52,15 @@ By default every model role runs on MANTIS's deterministic mock provider, even w
 so a run never spends money or quota by accident. The report says so in its first line, and the numbers
 measure the static analyzers only. Pass `--models env` to use the real providers configured in the
 environment (`ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, optionally `MANTIS_AI_ROUTING`); the report then lists
-the providers used. `--only id1,id2` runs a subset. Results go to
+the providers used. For Anthropic-only runs (no Gemini fallback) use the routing file in this directory:
+
+```bash
+ANTHROPIC_API_KEY=... MANTIS_AI_ROUTING=bench/routing/anthropic-only.toml \
+  ./target/release/mantis-bench run --models env --label mantis-claude
+```
+
+A 3-case pilot (`--only py-sqli-001,js-missing-await-001,go-map-race-001`) cost about $0.11 at Claude Opus 5.5 /
+Sonnet 5.5 list prices (9 calls, 14.7k input and 3.4k output tokens), so a full run is roughly $2–5. `--only id1,id2` runs a subset. Results go to
 `bench/results/<label>.json` (every finding, exactly as scored) and `<label>.md`.
 
 ## Run it on another reviewer
