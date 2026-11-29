@@ -112,6 +112,27 @@ async fn handler(State(m): State<Mock>, method: Method, uri: Uri, headers: Heade
             }
         }
         ("GET", "/user") => ok(json!({"id": 5, "login": "alice", "name": "Alice", "email": null, "avatar_url": "https://x/a.png"})),
+        ("POST", "/graphql") => {
+            let q = body_json["query"].as_str().unwrap_or("");
+            if q.contains("resolveReviewThread") {
+                if body_json["variables"]["id"] == "T_bad" {
+                    return ok(json!({"errors": [{"message": "Resource not accessible by integration"}]}));
+                }
+                ok(json!({"data": {"resolveReviewThread": {"thread": {"id": body_json["variables"]["id"], "isResolved": true}}}}))
+            } else if body_json["variables"]["after"].is_null() {
+                ok(json!({"data": {"repository": {"pullRequest": {"reviewThreads": {
+                    "pageInfo": {"hasNextPage": true, "endCursor": "c1"},
+                    "nodes": [
+                        {"id": "T_open_ours", "isResolved": false, "comments": {"nodes": [{"databaseId": 111}]}},
+                        {"id": "T_already", "isResolved": true, "comments": {"nodes": [{"databaseId": 222}]}},
+                        {"id": "T_human", "isResolved": false, "comments": {"nodes": [{"databaseId": 999}]}}
+                    ]}}}}}))
+            } else {
+                ok(json!({"data": {"repository": {"pullRequest": {"reviewThreads": {
+                    "pageInfo": {"hasNextPage": false, "endCursor": null},
+                    "nodes": [{"id": "T_page2", "isResolved": false, "comments": {"nodes": [{"databaseId": 333}]}}]}}}}}))
+            }
+        }
         _ => (axum::http::StatusCode::NOT_FOUND, axum::Json(json!({"message": format!("no mock for {method} {p}")}))).into_response(),
     }
 }
@@ -294,4 +315,38 @@ async fn oauth_code_exchange() {
     let user = oauth.fetch_user(&token).await.unwrap();
     assert_eq!((user.id, user.login.as_str()), (5, "alice"));
     assert!(GitHubOAuth::new(GitHubConfig { client_secret: None, ..cfg(&base) }).is_err());
+}
+
+
+#[tokio::test]
+async fn graphql_resolves_only_our_unresolved_threads_across_pages() {
+    let mock = Mock::default();
+    let base = start(mock.clone()).await;
+    let gh = mantis_integrations::GitHubProvider::with_token(base.clone(), "ghs_tok").unwrap();
+    assert_eq!(gh.graphql_url(), format!("{base}/graphql"));
+    let ghes = mantis_integrations::GitHubProvider::with_token("https://ghe.acme.io/api/v3", "t").unwrap();
+    assert_eq!(ghes.graphql_url(), "https://ghe.acme.io/api/graphql");
+
+    let repo = RepoRef::new("acme", "app");
+    let threads = gh.review_threads(&repo, 7).await.unwrap();
+    assert_eq!(threads.len(), 4, "both pages: {threads:?}");
+
+    let n = gh.resolve_comment_threads(&repo, 7, &["111".into(), "222".into(), "333".into()]).await.unwrap();
+    assert_eq!(n, 2, "already-resolved and human threads are left alone");
+    let reqs = mock.reqs.lock().unwrap().clone();
+    let resolved: Vec<String> = reqs
+        .iter()
+        .filter(|r| r.body["query"].as_str().is_some_and(|q| q.contains("resolveReviewThread")))
+        .map(|r| r.body["variables"]["id"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(resolved, vec!["T_open_ours", "T_page2"]);
+    let first = reqs.iter().find(|r| r.path == "/graphql").unwrap();
+    assert_eq!(first.method, "POST");
+    assert_eq!(first.auth, "Bearer ghs_tok");
+    assert_eq!(first.body["variables"]["number"], 7);
+    assert_eq!(gh.resolve_comment_threads(&repo, 7, &[]).await.unwrap(), 0, "no ids → no API calls");
+
+    // GraphQL errors (HTTP 200 + `errors`) surface as integration errors.
+    let err = gh.resolve_review_thread("T_bad").await.unwrap_err();
+    assert!(err.to_string().contains("Resource not accessible"), "{err}");
 }

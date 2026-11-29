@@ -166,6 +166,21 @@ impl Db {
         Ok(rows.len() as u64)
     }
 
+    /// SCM comment ids posted for findings that `review_id` resolved (the
+    /// comment may sit on an earlier row of the same fingerprint).
+    pub async fn resolved_comment_ids(&self, pr_id: Uuid, review_id: Uuid) -> Result<Vec<String>> {
+        sqlx::query_scalar(
+            "SELECT DISTINCT o.posted_comment_id FROM findings o
+             WHERE o.pr_id = $1 AND o.posted_comment_id IS NOT NULL
+               AND o.fingerprint IN (SELECT fingerprint FROM findings WHERE pr_id = $1 AND resolved_by_review = $2)",
+        )
+        .bind(pr_id)
+        .bind(review_id)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db_err)
+    }
+
     /// Explicitly resolve by fingerprint (e.g. reviewer marked it fixed).
     pub async fn resolve_fingerprints(&self, pr_id: Uuid, review_id: Option<Uuid>, fps: &[String]) -> Result<u64> {
         Ok(sqlx::query(

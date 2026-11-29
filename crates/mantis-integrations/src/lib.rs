@@ -155,4 +155,10 @@ pub trait ScmProvider: Send + Sync {
     /// Reactions are not delivered by webhooks; a job polls them.
     async fn list_reactions(&self, repo: &RepoRef, target: &ReactionTarget) -> Result<Vec<Reaction>>;
     async fn list_installation_repos(&self) -> Result<Vec<InstallationRepo>>;
+    /// Resolve the review threads that start with any of `comment_ids` (our
+    /// posted inline comments whose findings were fixed). Returns how many
+    /// threads were resolved. Providers without thread resolution do nothing.
+    async fn resolve_comment_threads(&self, _repo: &RepoRef, _number: u64, _comment_ids: &[String]) -> Result<u64> {
+        Ok(0)
+    }
 }

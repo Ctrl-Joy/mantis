@@ -17,6 +17,8 @@ pub mod repos;
 pub mod rules;
 pub mod search;
 pub mod test_runs;
+#[cfg(feature = "testing")]
+pub mod testing;
 pub mod webhooks;
 
 pub use jobs::{Job, NewJob};

@@ -1,4 +1,5 @@
-//! Axum integration tests (tower::ServiceExt) against the `mantis_test` database.
+//! Axum integration tests (tower::ServiceExt) against a real Postgres:
+//! `MANTIS_TEST_DATABASE_URL`, or a Testcontainers pgvector instance.
 
 use axum::{body::Body, http::Request, Router};
 use http_body_util::BodyExt;
@@ -14,7 +15,7 @@ struct T {
 }
 
 async fn setup() -> T {
-    let url = std::env::var("MANTIS_TEST_DATABASE_URL").unwrap_or_else(|_| "postgres://postgres@localhost:5432/mantis_test".into());
+    let url = mantis_db::testing::database_url().await;
     let dir = tempfile::tempdir().unwrap();
     let cfg = AppConfig::for_tests(&url, dir.path().join("data"));
     let db = mantis_db::Db::connect(&url, 5).await.unwrap();
@@ -284,4 +285,65 @@ async fn index_then_hybrid_search_uses_tantivy_pgvector_and_postgres() {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
     assert!(t.state.cfg.data_dir.join("search").join(id.to_string()).join("meta.json").is_file(), "rebuilt");
+}
+
+#[tokio::test]
+async fn request_validation_rejects_bad_input_with_field_messages() {
+    let t = setup().await;
+    let c = t.login(&uniq("val")).await;
+    let (s, e, _) = t.req("POST", "/api/auth/dev-login", None, Some(json!({"login": ""}))).await;
+    assert_eq!((s, e["error"]["code"].clone()), (400, json!("invalid")), "{e}");
+    let (s, e, _) = t.req("GET", "/api/findings?limit=0", Some(&c), None).await;
+    assert_eq!(s, 400, "{e}");
+    assert!(e["error"]["message"].as_str().unwrap().contains("field `limit` must be between 1 and 1000"), "{e}");
+    let (s, e, _) = t.req("POST", "/api/repos", Some(&c), Some(json!({"provider": "svn", "path": "/tmp/x"}))).await;
+    assert_eq!(s, 400, "{e}");
+    assert!(e["error"]["message"].as_str().unwrap().contains("field `provider` must be one of"), "{e}");
+    let long = "x".repeat(2001);
+    let (s, e, _) = t.req("POST", "/api/rules", Some(&c), Some(json!({"text": long}))).await;
+    assert_eq!(s, 400, "{e}");
+    assert!(e["error"]["message"].as_str().unwrap().contains("field `text` length must be between 1 and 2000"), "{e}");
+    // Valid requests still pass.
+    let (s, _, _) = t.req("GET", "/api/findings?limit=5", Some(&c), None).await;
+    assert_eq!(s, 200);
+}
+
+
+#[tokio::test]
+async fn embedding_provider_outage_degrades_to_lexical_search() {
+    let t = setup().await;
+    let user = t.login(&uniq("outage")).await;
+    sqlx::query("UPDATE memberships SET role = 'owner' WHERE user_id = (SELECT id FROM users WHERE login LIKE 'outage-%' ORDER BY created_at DESC LIMIT 1)")
+        .execute(&t.state.db.pool)
+        .await
+        .unwrap();
+    let d = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| assert!(std::process::Command::new("git").args(args).current_dir(d.path()).output().unwrap().status.success(), "{args:?}");
+    run(&["init", "-q", "-b", "main"]);
+    std::fs::write(d.path().join("billing.py"), "def apply_discount(total, pct):\n    return total * (1 - pct / 100)\n").unwrap();
+    run(&["add", "-A"]);
+    run(&["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init"]);
+    let (s, repo, _) = t.req("POST", "/api/repos", Some(&user), Some(json!({"provider": "local", "path": d.path(), "name": uniq("outage")}))).await;
+    assert_eq!(s, 201, "{repo}");
+    let id: Uuid = repo["id"].as_str().unwrap().parse().unwrap();
+    mantis_server::pipeline::index::run(&t.state, id, Some("full"), &tokio_util::sync::CancellationToken::new()).await.unwrap();
+
+    // A search service whose embedding provider is down (mockall).
+    let mut emb = mantis_ai::embeddings::MockEmbedder::new();
+    emb.expect_model_id().return_const("vendor:down:384".to_string());
+    emb.expect_min_similarity().return_const(0.5f32);
+    emb.expect_max_batch().return_const(16usize);
+    emb.expect_embed().returning(|_, _| Err(mantis_core::MantisError::Provider { provider: "vendor".into(), message: "HTTP 503".into(), retryable: true }));
+    let dir = tempfile::tempdir().unwrap();
+    let search = mantis_server::search::HybridSearch::new(
+        t.state.db.clone(),
+        Some(std::sync::Arc::new(emb)),
+        mantis_server::cache::Cache::disabled(),
+        dir.path().to_path_buf(),
+    );
+    let stats = search.embed_pending(id).await;
+    assert!(stats.error.as_deref().unwrap_or("").contains("503"), "{stats:?}");
+    assert_eq!(stats.embedded_now, 0);
+    let hits = search.search(mantis_core::RepoId(id), "applyDiscount", 5).await.unwrap();
+    assert_eq!(hits[0].location.path, "billing.py", "{hits:?}");
 }

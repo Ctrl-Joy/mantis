@@ -79,15 +79,36 @@ impl IntoResponse for ApiError {
 /// JSON body extractor whose rejections use the standard error shape.
 pub struct JsonBody<T>(pub T);
 
+/// Every typed request body is validated (`validator`): a DTO must derive
+/// `Validate`, so new endpoints cannot forget it.
 impl<S, T> axum::extract::FromRequest<S> for JsonBody<T>
 where
-    T: serde::de::DeserializeOwned,
+    T: serde::de::DeserializeOwned + validator::Validate,
     S: Send + Sync,
 {
     type Rejection = ApiError;
     async fn from_request(req: axum::extract::Request, state: &S) -> Result<Self, Self::Rejection> {
         match Json::<T>::from_request(req, state).await {
-            Ok(Json(v)) => Ok(JsonBody(v)),
+            Ok(Json(v)) => {
+                v.validate().map_err(crate::validation::to_api_error)?;
+                Ok(JsonBody(v))
+            }
+            Err(rej) => Err(ApiError::invalid(rej.body_text())),
+        }
+    }
+}
+
+/// Free-form JSON body (settings patches, checked by their own schema logic).
+pub struct RawJson(pub serde_json::Value);
+
+impl<S> axum::extract::FromRequest<S> for RawJson
+where
+    S: Send + Sync,
+{
+    type Rejection = ApiError;
+    async fn from_request(req: axum::extract::Request, state: &S) -> Result<Self, Self::Rejection> {
+        match Json::<serde_json::Value>::from_request(req, state).await {
+            Ok(Json(v)) => Ok(RawJson(v)),
             Err(rej) => Err(ApiError::invalid(rej.body_text())),
         }
     }
@@ -98,13 +119,16 @@ pub struct Q<T>(pub T);
 
 impl<S, T> axum::extract::FromRequestParts<S> for Q<T>
 where
-    T: serde::de::DeserializeOwned,
+    T: serde::de::DeserializeOwned + validator::Validate,
     S: Send + Sync,
 {
     type Rejection = ApiError;
     async fn from_request_parts(parts: &mut axum::http::request::Parts, state: &S) -> Result<Self, Self::Rejection> {
         match axum::extract::Query::<T>::from_request_parts(parts, state).await {
-            Ok(axum::extract::Query(v)) => Ok(Q(v)),
+            Ok(axum::extract::Query(v)) => {
+                v.validate().map_err(crate::validation::to_api_error)?;
+                Ok(Q(v))
+            }
             Err(rej) => Err(ApiError::invalid(rej.body_text())),
         }
     }
@@ -115,7 +139,7 @@ pub struct OptJson<T>(pub Option<T>);
 
 impl<S, T> axum::extract::FromRequest<S> for OptJson<T>
 where
-    T: serde::de::DeserializeOwned,
+    T: serde::de::DeserializeOwned + validator::Validate,
     S: Send + Sync,
 {
     type Rejection = ApiError;
@@ -124,6 +148,8 @@ where
         if bytes.iter().all(|b| b.is_ascii_whitespace()) {
             return Ok(OptJson(None));
         }
-        serde_json::from_slice(&bytes).map(|v| OptJson(Some(v))).map_err(|e| ApiError::invalid(format!("invalid JSON body: {e}")))
+        let v: T = serde_json::from_slice(&bytes).map_err(|e| ApiError::invalid(format!("invalid JSON body: {e}")))?;
+        v.validate().map_err(crate::validation::to_api_error)?;
+        Ok(OptJson(Some(v)))
     }
 }

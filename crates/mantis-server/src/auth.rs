@@ -167,9 +167,11 @@ pub async fn me(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<MeR
     Ok(Json(MeResponse { user: auth.user, org: auth.org, role: auth.role, orgs, auth_mode: state.cfg.auth_mode }))
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Default, validator::Validate)]
 pub struct DevLoginBody {
+    #[validate(length(min = 1, max = 64))]
     pub login: Option<String>,
+    #[validate(length(max = 200))]
     pub name: Option<String>,
 }
 
@@ -229,10 +231,13 @@ pub async fn github_login(State(state): State<AppState>) -> ApiResult<Response> 
     Ok(resp)
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, validator::Validate)]
 pub struct CallbackQuery {
+    #[validate(length(max = 512))]
     pub code: Option<String>,
+    #[validate(length(max = 512))]
     pub state: Option<String>,
+    #[validate(length(max = 512))]
     pub error: Option<String>,
 }
 

@@ -3,7 +3,7 @@
 
 mod provider;
 
-pub use provider::{extract_fingerprint, GitHubProvider};
+pub use provider::{extract_fingerprint, GitHubProvider, ReviewThread};
 
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use jsonwebtoken::{Algorithm, EncodingKey, Header};

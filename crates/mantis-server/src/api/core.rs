@@ -1,10 +1,11 @@
 use crate::{
     ai,
     auth::{Auth, Role},
-    error::{ApiError, ApiResult, JsonBody, Q},
+    error::{ApiError, ApiResult, JsonBody, Q, RawJson},
     review_config,
     state::AppState,
 };
+use validator::Validate;
 use axum::{
     extract::{Path, State},
     http::StatusCode,
@@ -37,8 +38,9 @@ pub async fn get_org(auth: Auth) -> Json<Value> {
     Json(v)
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Validate)]
 pub struct OrgPatch {
+    #[validate(length(min = 1, max = 100))]
     name: Option<String>,
     settings: Option<Value>,
 }
@@ -63,9 +65,11 @@ pub async fn list_members(State(state): State<AppState>, auth: Auth) -> ApiResul
     Ok(Json(serde_json::to_value(state.db.list_members(auth.org_id()).await?).unwrap_or_default()))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Validate)]
 pub struct AddMember {
+    #[validate(length(min = 1, max = 64))]
     login: String,
+    #[validate(custom(function = "crate::validation::role"))]
     role: Option<String>,
 }
 
@@ -98,8 +102,9 @@ pub async fn add_member(State(state): State<AppState>, auth: Auth, JsonBody(b): 
     Ok((StatusCode::CREATED, Json(member_json(&state, auth.org_id(), user.id).await?)))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Validate)]
 pub struct RolePatch {
+    #[validate(custom(function = "crate::validation::role"))]
     role: String,
 }
 
@@ -178,7 +183,7 @@ pub async fn get_settings(auth: Auth) -> ApiResult<Json<Value>> {
 }
 
 /// Body: `Partial<ReviewConfig>` (camelCase); `null` resets a key to the default.
-pub async fn patch_settings(State(state): State<AppState>, auth: Auth, JsonBody(b): JsonBody<Value>) -> ApiResult<Json<Value>> {
+pub async fn patch_settings(State(state): State<AppState>, auth: Auth, RawJson(b): RawJson) -> ApiResult<Json<Value>> {
     auth.require(Role::Admin)?;
     // Values equal to the default are stored too (explicit org override); unknown keys are rejected.
     let merged = review_config::apply_patch(&auth.org.settings, &b)?;
@@ -191,9 +196,11 @@ pub async fn settings_ai(State(state): State<AppState>, _auth: Auth) -> Json<Val
     Json(ai::status_json(&state))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Validate)]
 pub struct JobsQuery {
+    #[validate(length(max = 32))]
     status: Option<String>,
+    #[validate(range(min = 1, max = 1000))]
     limit: Option<i64>,
 }
 

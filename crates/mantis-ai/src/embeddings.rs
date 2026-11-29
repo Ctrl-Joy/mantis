@@ -28,6 +28,7 @@ pub enum EmbedKind {
     Query,
 }
 
+#[cfg_attr(any(test, feature = "mocks"), mockall::automock)]
 #[async_trait]
 pub trait Embedder: Send + Sync {
     /// Stable identifier of the vector space (provider, model and width).
