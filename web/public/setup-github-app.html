@@ -88,7 +88,7 @@
       public: false,
       hook_attributes: { url: api + "/api/webhooks/github", active: true },
       default_permissions: { pull_requests: "write", contents: "read", issues: "write", checks: "write", metadata: "read" },
-      default_events: ["pull_request", "issue_comment", "pull_request_review_comment", "push", "installation_repositories"]
+      default_events: ["pull_request", "issue_comment", "pull_request_review_comment", "push"]
     });
   });
 })();
