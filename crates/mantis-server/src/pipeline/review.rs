@@ -226,6 +226,11 @@ pub async fn run(state: &AppState, review_id: Uuid, cancel: CancellationToken) -
 }
 
 async fn run_inner(state: &AppState, review_id: Uuid, cancel: CancellationToken) -> Result<String> {
+    // Usage limits (public servers): stop before fetching code or calling a model,
+    // and say why on the pull request.
+    if let Some(reason) = skip_for_limits(state, review_id).await? {
+        return Ok(reason);
+    }
     let p = prepare(state, review_id, &cancel).await?;
     if cancel.is_cancelled() {
         return Err(MantisError::Cancelled);
@@ -253,6 +258,27 @@ async fn run_inner(state: &AppState, review_id: Uuid, cancel: CancellationToken)
     let (outcome, providers) = orchestrate(state, &p, sink, cancel).await?;
     persist(state, &p, &outcome, &providers, true).await?;
     Ok(outcome.summary.clone())
+}
+
+async fn skip_for_limits(state: &AppState, review_id: Uuid) -> Result<Option<String>> {
+    let review = state.db.get_review(review_id).await?;
+    let repo = state.db.get_repo(review.repo_id).await?;
+    let Some(reason) = super::limits::check(state, &repo, review_id).await? else { return Ok(None) };
+    let outcome = ReviewOutcome {
+        summary: reason.clone(),
+        file_summaries: vec![],
+        merge_score: mantis_core::MergeScore(3),
+        diagram: None,
+        findings: vec![],
+        rejected: vec![],
+        stats: Default::default(),
+    };
+    state.db.complete_review(review_id, &outcome, &["skipped:limit".to_string()]).await?;
+    let pr = state.db.get_pull_request(review.pr_id).await?;
+    if repo_access::can_post(state, &repo) && pr.number > 0 {
+        jobs::enqueue_post(state, review_id).await?;
+    }
+    Ok(Some(reason))
 }
 
 #[cfg(feature = "review-pipeline")]

@@ -704,3 +704,87 @@ async fn token_connect_never_takes_over_another_orgs_integration() {
     let owner = db.get_integration_by_external("bitbucket", &ext2).await.unwrap().unwrap().org_id;
     assert_eq!(owner, if ra.is_some() { a.id } else { b.id });
 }
+
+#[tokio::test]
+async fn usage_counts_and_installer_orgs() {
+    let db = db().await;
+    let org = db.create_org("Test", &uniq("org")).await.unwrap().id;
+    let owner = uniq("Owner");
+    let repo = db
+        .create_repo(&NewRepo {
+            org_id: org,
+            integration_id: None,
+            provider: "github".into(),
+            owner: owner.clone(),
+            name: uniq("repo"),
+            clone_url: "https://example.invalid/r.git".into(),
+            default_branch: "main".into(),
+            external_id: None,
+            private: false,
+        })
+        .await
+        .unwrap();
+    let p = pr(&db, repo.id).await;
+    let since = chrono::Utc::now() - chrono::Duration::minutes(1);
+    let outcome = ReviewOutcome {
+        summary: "s".into(),
+        file_summaries: vec![],
+        merge_score: MergeScore(4),
+        diagram: None,
+        findings: vec![],
+        rejected: vec![],
+        stats: Default::default(),
+    };
+    // Counted: a finished model review. Not counted: queued, skipped, the excluded one.
+    let done = db.create_review(p.id, repo.id, "h1", "b", "opened").await.unwrap();
+    db.complete_review(done.id, &outcome, &["anthropic:x".into()]).await.unwrap();
+    let skipped = db.create_review(p.id, repo.id, "h2", "b", "opened").await.unwrap();
+    db.complete_review(skipped.id, &outcome, &["skipped:limit".into()]).await.unwrap();
+    let _queued = db.create_review(p.id, repo.id, "h3", "b", "opened").await.unwrap();
+    let current = db.create_review(p.id, repo.id, "h4", "b", "opened").await.unwrap();
+    db.complete_review(current.id, &outcome, &["anthropic:x".into()]).await.unwrap();
+    assert_eq!(db.count_model_reviews(since, Some(&owner.to_uppercase()), current.id).await.unwrap(), 1, "owner match is case-insensitive");
+    assert_eq!(db.count_model_reviews(since, Some(&uniq("nobody")), current.id).await.unwrap(), 0);
+    assert!(db.count_model_reviews(since, None, current.id).await.unwrap() >= 1);
+
+    let gh_id = 9_000_000_000 + i64::from(rand_u16());
+    db.upsert_integration(org, "github", &uniq("inst"), Some("acct"), "active", &serde_json::json!({ "installed_by_github_id": gh_id }))
+        .await
+        .unwrap();
+    assert_eq!(db.orgs_installed_by(gh_id).await.unwrap(), vec![org]);
+    assert!(db.orgs_installed_by(gh_id + 1).await.unwrap().is_empty());
+}
+
+fn rand_u16() -> u16 {
+    (Uuid::new_v4().as_u128() & 0xffff) as u16
+}
+
+#[tokio::test]
+async fn installation_takes_over_a_read_only_repo() {
+    let db = db().await;
+    let adder = db.create_org("Adder", &uniq("adder")).await.unwrap().id;
+    let owner_org = db.create_org("Owner", &uniq("owner")).await.unwrap().id;
+    let (owner, name) = (uniq("o"), uniq("r"));
+    let new = |org: Uuid, integration_id: Option<Uuid>| NewRepo {
+        org_id: org,
+        integration_id,
+        provider: "github".into(),
+        owner: owner.clone(),
+        name: name.clone(),
+        clone_url: "https://example.invalid/x.git".into(),
+        default_branch: "main".into(),
+        external_id: None,
+        private: false,
+    };
+    // Someone adds the public repository read-only.
+    let ro = db.create_repo(&new(adder, None)).await.unwrap();
+    assert_eq!(ro.org_id, adder);
+    // Its owner installs the App: the row moves to the installation's org.
+    let i = db.upsert_integration(owner_org, "github", &uniq("inst"), Some(&owner), "active", &serde_json::json!({})).await.unwrap();
+    let moved = db.upsert_repo(&new(owner_org, Some(i.id))).await.unwrap();
+    assert_eq!((moved.id, moved.org_id, moved.integration_id), (ro.id, owner_org, Some(i.id)));
+    // An installed repository never moves to another org.
+    let other = db.create_org("Other", &uniq("other")).await.unwrap().id;
+    let j = db.upsert_integration(other, "github", &uniq("inst"), Some(&owner), "active", &serde_json::json!({})).await.unwrap();
+    assert_eq!(db.upsert_repo(&new(other, Some(j.id))).await.unwrap().org_id, owner_org);
+}

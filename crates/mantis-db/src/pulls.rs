@@ -290,6 +290,25 @@ impl Db {
             .ok_or_else(|| MantisError::NotFound(format!("review {id}")))
     }
 
+    /// Reviews that may have used a model since `since` (queued/cancelled and
+    /// `skipped:*` reviews do not count), optionally only for repositories owned
+    /// by `owner` (case-insensitive). `exclude` is the review being checked.
+    pub async fn count_model_reviews(&self, since: chrono::DateTime<chrono::Utc>, owner: Option<&str>, exclude: Uuid) -> Result<i64> {
+        sqlx::query_scalar(
+            "SELECT count(*) FROM reviews r JOIN repositories p ON p.id = r.repo_id
+             WHERE r.created_at >= $1 AND r.id <> $2
+               AND r.status IN ('running','succeeded','failed')
+               AND NOT EXISTS (SELECT 1 FROM unnest(r.providers) x WHERE x LIKE 'skipped:%')
+               AND ($3::text IS NULL OR lower(p.owner) = lower($3))",
+        )
+        .bind(since)
+        .bind(exclude)
+        .bind(owner)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(db_err)
+    }
+
     /// Store the outcome fields on the review row and mark it succeeded.
     pub async fn complete_review(&self, id: Uuid, outcome: &ReviewOutcome, providers: &[String]) -> Result<()> {
         sqlx::query(

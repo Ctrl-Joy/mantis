@@ -130,7 +130,15 @@ async fn handle(state: &AppState, ev: WebhookEvent) -> ApiResult<(&'static str, 
                     let org_id = installation_org(state, e.sender.id, &e.installation.account.login).await?;
                     let i = state
                         .db
-                        .upsert_integration(org_id, "github", &ext, Some(&e.installation.account.login), "active", &json!({}))
+                        // The installer is recorded so their first login joins this org (see auth::github_callback).
+                        .upsert_integration(
+                            org_id,
+                            "github",
+                            &ext,
+                            Some(&e.installation.account.login),
+                            "active",
+                            &json!({ "installed_by_github_id": e.sender.id }),
+                        )
                         .await?;
                     jobs::enqueue_sync_installation(state, i.id).await?;
                     Ok(("processed", format!("installation {} → sync queued", e.action)))

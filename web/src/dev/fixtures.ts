@@ -91,6 +91,7 @@ export const repos: Repository[] = [
   {
     id: ids.repoApi,
     provider: "github",
+    integration_id: uuid(50),
     owner: "example",
     name: "fixture-api",
     clone_url: "https://github.com/example/fixture-api.git",
@@ -790,6 +791,14 @@ export function resolveFixture(method: string, pathname: string, search: URLSear
   if (p === "/rules") return ok(rules);
   if (p === "/org/members") return ok(members);
   if (p === "/integrations") return ok(integrations);
+  if (p === "/github/repos")
+    return ok({
+      login: "fixture-dev",
+      repositories: [
+        { owner: "fixture-dev", name: "side-project", description: "A public repository of the signed-in user", private: false, fork: false, language: "TypeScript", stars: 3, pushed_at: ago(90), status: "available", repo_id: null, install_url: "https://github.com/apps/mantis-fixture/installations/new/permissions?suggested_target_id=1&repository_ids[]=2" },
+        { owner: "fixture-dev", name: "dotfiles", description: null, private: false, fork: true, language: null, stars: 0, pushed_at: ago(4000), status: "connected", repo_id: uuid(12), install_url: null },
+      ],
+    });
   if (p === "/jobs") return ok(jobs.filter((j) => !search.get("status") || j.status === search.get("status")));
   if (p === "/analytics/overview") return ok(overview);
   if (p === "/analytics/timeseries") return ok(timeseries(search.get("metric") ?? "reviews", Number(search.get("days") ?? 30)));

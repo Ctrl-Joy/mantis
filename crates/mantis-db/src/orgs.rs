@@ -341,6 +341,19 @@ impl Db {
     }
 
     // ───── integrations ─────
+    /// Organizations holding an active GitHub installation made by this GitHub user
+    /// (recorded from the signed installation webhook's `sender`).
+    pub async fn orgs_installed_by(&self, github_id: i64) -> Result<Vec<Uuid>> {
+        sqlx::query_scalar(
+            "SELECT DISTINCT org_id FROM integrations
+             WHERE provider = 'github' AND status = 'active' AND config->>'installed_by_github_id' = $1::text",
+        )
+        .bind(github_id.to_string())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db_err)
+    }
+
     pub async fn upsert_integration(
         &self,
         org_id: Uuid,

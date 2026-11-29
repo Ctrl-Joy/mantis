@@ -14,6 +14,8 @@ enum Auth {
     },
     /// Static token (personal access token / tests).
     Token(String),
+    /// No credentials: public data only, at GitHub's anonymous rate limit.
+    Anonymous,
 }
 
 /// GitHub REST implementation of [`ScmProvider`].
@@ -65,6 +67,21 @@ impl GitHubProvider {
         Ok(Self { api_base: api_base.into(), http: http_client(30)?, auth: Auth::Token(token.into()), retry: Default::default() })
     }
 
+    /// Read-only client for public repositories that have no installation:
+    /// `token` (e.g. an operator's fine-grained PAT, for a higher rate limit) or anonymous.
+    pub fn public_reader(api_base: impl Into<String>, token: Option<String>) -> Result<Self> {
+        let auth = match token.filter(|t| !t.is_empty()) {
+            Some(t) => Auth::Token(t),
+            None => Auth::Anonymous,
+        };
+        Ok(Self { api_base: api_base.into(), http: http_client(30)?, auth, retry: Default::default() })
+    }
+
+    /// `GET path` as JSON (for API calls without a typed helper).
+    pub async fn get_value(&self, path: &str) -> Result<Value> {
+        self.json(Method::GET, path, None).await
+    }
+
     /// Override rate-limit waits / retries / write spacing.
     pub fn with_retry_policy(mut self, retry: super::RetryPolicy) -> Self {
         self.retry = retry;
@@ -79,24 +96,24 @@ impl GitHubProvider {
                 use sha2::{Digest, Sha256};
                 format!("{}#token:{}", self.api_base, hex::encode(&Sha256::digest(t.as_bytes())[..6]))
             }
+            Auth::Anonymous => format!("{}#anonymous", self.api_base),
         }
     }
 
-    async fn token(&self) -> Result<String> {
+    async fn token(&self) -> Result<Option<String>> {
         match &self.auth {
-            Auth::Installation { app, installation_id } => app.installation_token(*installation_id).await,
-            Auth::Token(t) => Ok(t.clone()),
+            Auth::Installation { app, installation_id } => app.installation_token(*installation_id).await.map(Some),
+            Auth::Token(t) => Ok(Some(t.clone())),
+            Auth::Anonymous => Ok(None),
         }
     }
 
     async fn send(&self, method: Method, path: &str, body: Option<&Value>, accept: &str) -> Result<reqwest::Response> {
         let url = if path.starts_with("http") { path.to_string() } else { format!("{}{}", self.api_base, path) };
-        let mut req = self
-            .http
-            .request(method.clone(), url)
-            .bearer_auth(self.token().await?)
-            .header("Accept", accept)
-            .header("X-GitHub-Api-Version", API_VERSION);
+        let mut req = self.http.request(method.clone(), url).header("Accept", accept).header("X-GitHub-Api-Version", API_VERSION);
+        if let Some(t) = self.token().await? {
+            req = req.bearer_auth(t);
+        }
         if let Some(b) = body {
             req = req.json(b);
         }

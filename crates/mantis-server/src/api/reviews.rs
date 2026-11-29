@@ -159,6 +159,11 @@ pub async fn post_review(State(state): State<AppState>, auth: Auth, Path(id): Pa
     if review.status != "succeeded" {
         return Err(ApiError::conflict("review has not finished successfully"));
     }
+    if !crate::repo_access::can_post(&state, &repo) {
+        return Err(ApiError::invalid(
+            "this repository is read-only in MANTIS (the GitHub App is not installed on it), so reviews stay in the dashboard",
+        ));
+    }
     let (job, _) = jobs::enqueue_post(&state, id).await?;
     Ok((StatusCode::ACCEPTED, Json(json!({"job": job.id}))))
 }

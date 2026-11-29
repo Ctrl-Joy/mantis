@@ -259,6 +259,13 @@ pub async fn github_callback(State(state): State<AppState>, headers: HeaderMap, 
         .await?;
     let (ct, nonce) = state.crypto.encrypt(token.as_bytes())?;
     state.db.put_credential(None, Some(user.id), "github_oauth", &ct, &nonce, None).await?;
+    // Someone who installed the GitHub App before ever logging in owns the org that
+    // installation created; GitHub vouches for both ids (signed webhook, OAuth).
+    for org in state.db.orgs_installed_by(gh.id).await? {
+        if state.db.get_role(org, user.id).await?.is_none() {
+            state.db.add_member(org, user.id, "owner").await?;
+        }
+    }
     // Users without an org get a personal one (owner).
     let orgs = state.db.user_orgs(user.id).await?;
     let org_id = match orgs.first() {

@@ -77,13 +77,38 @@ test.describe("repository", () => {
     await page.goto("/repos");
     await page.getByRole("button", { name: "Connect repository" }).first().click();
     const dialog = page.getByRole("dialog", { name: "Connect repository" });
-    await expect(dialog.getByRole("tab", { name: /Local path/, selected: true })).toBeVisible();
+    await dialog.getByRole("tab", { name: /Local path/ }).click();
     const submit = dialog.getByRole("button", { name: "Connect & index" });
     await expect(submit).toBeDisabled();
     await dialog.getByLabel("Repository path on the server").fill("/srv/code/new-project");
     await submit.click();
     await expect.poll(() => api.find("/api/repos").find((r) => r.method === "POST")?.body).toEqual({ provider: "local", path: "/srv/code/new-project" });
     await expect(dialog).toHaveCount(0);
+  });
+
+  test("connect dialog lists your GitHub repositories and adds one read-only", async ({ page, api }) => {
+    await page.goto("/repos");
+    await page.getByRole("button", { name: "Connect repository" }).first().click();
+    const dialog = page.getByRole("dialog", { name: "Connect repository" });
+    await expect(dialog.getByRole("tab", { name: /Your repositories/, selected: true })).toBeVisible();
+    const list = dialog.getByRole("list", { name: "Your repositories" });
+    const row = list.getByRole("listitem").filter({ hasText: "fixture-dev/side-project" });
+    await expect(row.getByRole("link", { name: "Install app" })).toHaveAttribute("href", /installations\/new\/permissions\?suggested_target_id=1/);
+    await expect(list.getByRole("listitem").filter({ hasText: "fixture-dev/dotfiles" }).getByText("Connected · read-only")).toBeVisible();
+    await row.getByRole("button", { name: "Add read-only" }).click();
+    await expect.poll(() => api.find("/api/repos").find((r) => r.method === "POST")?.body).toEqual({ provider: "github", owner: "fixture-dev", name: "side-project" });
+  });
+
+  test("connect dialog adds any public repository from a link", async ({ page, api }) => {
+    await page.goto("/repos");
+    await page.getByRole("button", { name: "Connect repository" }).first().click();
+    const dialog = page.getByRole("dialog", { name: "Connect repository" });
+    await dialog.getByRole("tab", { name: /Any public repository/ }).click();
+    const submit = dialog.getByRole("button", { name: "Add & index" });
+    await expect(submit).toBeDisabled();
+    await dialog.getByLabel("GitHub repository").fill("https://github.com/some-org/some-repo/pull/7");
+    await submit.click();
+    await expect.poll(() => api.find("/api/repos").find((r) => r.method === "POST")?.body).toEqual({ provider: "github", owner: "some-org", name: "some-repo" });
   });
 
   test("overview tab shows stats, languages and index runs", async ({ page }) => {
