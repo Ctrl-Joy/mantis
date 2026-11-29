@@ -48,10 +48,11 @@ cargo build --release -p mantis-bench
 ./target/release/mantis-bench run --label mantis-mock     # needs Docker (Testcontainers) or DATABASE_URL
 ```
 
-Without model keys, every model role runs on MANTIS's deterministic mock provider. The report then says so
-in its first line, and the numbers measure the static analyzers only. With keys
-(`ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, optionally `MANTIS_AI_ROUTING`) the run uses real models, and
-the providers and models used are listed in the report. `--only id1,id2` runs a subset. Results go to
+By default every model role runs on MANTIS's deterministic mock provider, even when model keys are set,
+so a run never spends money or quota by accident. The report says so in its first line, and the numbers
+measure the static analyzers only. Pass `--models env` to use the real providers configured in the
+environment (`ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, optionally `MANTIS_AI_ROUTING`); the report then lists
+the providers used. `--only id1,id2` runs a subset. Results go to
 `bench/results/<label>.json` (every finding, exactly as scored) and `<label>.md`.
 
 ## Run it on another reviewer
