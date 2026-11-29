@@ -42,9 +42,10 @@ impl Args {
     }
 }
 
+/// The commit this binary was built from (set by `build.rs`), so the report
+/// names the code that ran even if HEAD moves during a long run.
 fn git_commit() -> Option<String> {
-    let out = std::process::Command::new("git").args(["rev-parse", "--short", "HEAD"]).output().ok()?;
-    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    option_env!("MANTIS_BUILD_COMMIT").map(str::to_string)
 }
 
 fn write_report(out: &std::path::Path, r: &report::Report) -> Result<()> {

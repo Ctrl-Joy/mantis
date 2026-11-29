@@ -1,0 +1,1857 @@
+{
+  "meta": {
+    "tool": "mantis",
+    "label": "mantis-claude-v1.1-2026-11-29",
+    "started_at": "2026-11-29T11:19:27.420129625+00:00",
+    "cases": 60,
+    "cases_digest": "79273f1b362190a0bb9e160d",
+    "mantis_commit": "bcb55b7",
+    "providers": [
+      "anthropic:claude-opus-5-5",
+      "anthropic:claude-sonnet-5-5",
+      "anthropic:claude-sonnet-5-5,anthropic:claude-opus-5-5"
+    ],
+    "mock_only": false,
+    "line_tolerance": 3
+  },
+  "metrics": {
+    "recall": {
+      "hit": 50,
+      "total": 50
+    },
+    "precision": {
+      "hit": 53,
+      "total": 84
+    },
+    "f1": 0.7737226277372262,
+    "near_misses": 0,
+    "clean_pr_false_alarm": {
+      "hit": 3,
+      "total": 10
+    },
+    "findings_per_pr": 1.4,
+    "errors": 0,
+    "recall_by_language": {
+      "go": {
+        "hit": 7,
+        "total": 7
+      },
+      "java": {
+        "hit": 5,
+        "total": 5
+      },
+      "javascript": {
+        "hit": 11,
+        "total": 11
+      },
+      "python": {
+        "hit": 13,
+        "total": 13
+      },
+      "rust": {
+        "hit": 6,
+        "total": 6
+      },
+      "typescript": {
+        "hit": 8,
+        "total": 8
+      }
+    },
+    "recall_by_category": {
+      "api_contract": {
+        "hit": 4,
+        "total": 4
+      },
+      "auth_n": {
+        "hit": 4,
+        "total": 4
+      },
+      "auth_z": {
+        "hit": 1,
+        "total": 1
+      },
+      "concurrency": {
+        "hit": 4,
+        "total": 4
+      },
+      "edge_case": {
+        "hit": 2,
+        "total": 2
+      },
+      "error_handling": {
+        "hit": 4,
+        "total": 4
+      },
+      "injection": {
+        "hit": 8,
+        "total": 8
+      },
+      "insecure_config": {
+        "hit": 2,
+        "total": 2
+      },
+      "logic_error": {
+        "hit": 11,
+        "total": 11
+      },
+      "null_reference": {
+        "hit": 3,
+        "total": 3
+      },
+      "performance": {
+        "hit": 4,
+        "total": 4
+      },
+      "resource_leak": {
+        "hit": 2,
+        "total": 2
+      },
+      "secret_exposure": {
+        "hit": 1,
+        "total": 1
+      }
+    }
+  },
+  "metrics_medium_plus": {
+    "recall": {
+      "hit": 50,
+      "total": 50
+    },
+    "precision": {
+      "hit": 53,
+      "total": 72
+    },
+    "f1": 0.8480000000000001,
+    "near_misses": 0,
+    "clean_pr_false_alarm": {
+      "hit": 2,
+      "total": 10
+    },
+    "findings_per_pr": 1.2,
+    "errors": 0,
+    "recall_by_language": {
+      "go": {
+        "hit": 7,
+        "total": 7
+      },
+      "java": {
+        "hit": 5,
+        "total": 5
+      },
+      "javascript": {
+        "hit": 11,
+        "total": 11
+      },
+      "python": {
+        "hit": 13,
+        "total": 13
+      },
+      "rust": {
+        "hit": 6,
+        "total": 6
+      },
+      "typescript": {
+        "hit": 8,
+        "total": 8
+      }
+    },
+    "recall_by_category": {
+      "api_contract": {
+        "hit": 4,
+        "total": 4
+      },
+      "auth_n": {
+        "hit": 4,
+        "total": 4
+      },
+      "auth_z": {
+        "hit": 1,
+        "total": 1
+      },
+      "concurrency": {
+        "hit": 4,
+        "total": 4
+      },
+      "edge_case": {
+        "hit": 2,
+        "total": 2
+      },
+      "error_handling": {
+        "hit": 4,
+        "total": 4
+      },
+      "injection": {
+        "hit": 8,
+        "total": 8
+      },
+      "insecure_config": {
+        "hit": 2,
+        "total": 2
+      },
+      "logic_error": {
+        "hit": 11,
+        "total": 11
+      },
+      "null_reference": {
+        "hit": 3,
+        "total": 3
+      },
+      "performance": {
+        "hit": 4,
+        "total": 4
+      },
+      "resource_leak": {
+        "hit": 2,
+        "total": 2
+      },
+      "secret_exposure": {
+        "hit": 1,
+        "total": 1
+      }
+    }
+  },
+  "results": [
+    {
+      "id": "go-body-leak-001",
+      "language": "go",
+      "kind": "bug",
+      "categories": [
+        "resource_leak"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "Response body not closed on non-200 status"
+    },
+    {
+      "id": "go-clean-http-fetch-001",
+      "language": "go",
+      "kind": "clean",
+      "categories": [],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "go-clean-worker-pool-001",
+      "language": "go",
+      "kind": "clean",
+      "categories": [],
+      "detected": false,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "go-cmdi-001",
+      "language": "go",
+      "kind": "bug",
+      "categories": [
+        "injection"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "Shell command injection via branch and repository URL in git clone"
+    },
+    {
+      "id": "go-inverted-condition-001",
+      "language": "go",
+      "kind": "bug",
+      "categories": [
+        "logic_error"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 2,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": "Inverted rate-limit check lets over-limit requests through and blocks allowed ones"
+    },
+    {
+      "id": "go-lock-early-return-001",
+      "language": "go",
+      "kind": "bug",
+      "categories": [
+        "concurrency",
+        "error_handling"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "Mutex left locked when SKU is unknown"
+    },
+    {
+      "id": "go-map-race-001",
+      "language": "go",
+      "kind": "bug",
+      "categories": [
+        "concurrency"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 2,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": "Concurrent unsynchronized writes to results map"
+    },
+    {
+      "id": "go-tls-verify-001",
+      "language": "go",
+      "kind": "bug",
+      "categories": [
+        "insecure_config"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "TLS certificate verification is disabled"
+    },
+    {
+      "id": "go-unchecked-error-001",
+      "language": "go",
+      "kind": "bug",
+      "categories": [
+        "error_handling",
+        "database"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 2,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": "Commit error ignored; failed transfer reported as success"
+    },
+    {
+      "id": "java-clean-jdbc-dao-001",
+      "language": "java",
+      "kind": "clean",
+      "categories": [],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "java-int-division-001",
+      "language": "java",
+      "kind": "bug",
+      "categories": [
+        "logic_error"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "Integer division truncates percentage to 0 for any partial progress"
+    },
+    {
+      "id": "java-jdbc-leak-001",
+      "language": "java",
+      "kind": "bug",
+      "categories": [
+        "resource_leak",
+        "database"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "Connection, statement and result set never closed in findOverdue"
+    },
+    {
+      "id": "java-optional-get-001",
+      "language": "java",
+      "kind": "bug",
+      "categories": [
+        "null_reference",
+        "error_handling"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "Unchecked Optional.get() yields 500 for unknown handles"
+    },
+    {
+      "id": "java-swapped-args-001",
+      "language": "java",
+      "kind": "bug",
+      "categories": [
+        "api_contract",
+        "regression"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 2,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": "InventoryClient passes args in old order: 200 attempts with 5ms backoff"
+    },
+    {
+      "id": "java-unsynchronized-map-001",
+      "language": "java",
+      "kind": "bug",
+      "categories": [
+        "concurrency"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 3,
+      "false_positives": 2,
+      "error": null,
+      "matched_title": "Non-thread-safe HashMap mutated concurrently from request threads"
+    },
+    {
+      "id": "js-clean-comment-render-001",
+      "language": "javascript",
+      "kind": "clean",
+      "categories": [],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "js-clean-invites-001",
+      "language": "javascript",
+      "kind": "clean",
+      "categories": [],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "js-cors-001",
+      "language": "javascript",
+      "kind": "bug",
+      "categories": [
+        "insecure_config",
+        "auth_z"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "CORS reflects arbitrary Origin with credentials allowed"
+    },
+    {
+      "id": "js-float-money-001",
+      "language": "javascript",
+      "kind": "bug",
+      "categories": [
+        "logic_error",
+        "edge_case"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "Floating-point summation makes exact equality fail for instalment payments"
+    },
+    {
+      "id": "js-json-rename-001",
+      "language": "javascript",
+      "kind": "bug",
+      "categories": [
+        "api_contract",
+        "regression"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 2,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": "Profile title reads removed snake_case key `display_name`"
+    },
+    {
+      "id": "js-jwt-001",
+      "language": "javascript",
+      "kind": "bug",
+      "categories": [
+        "auth_n"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 2,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": "Service token signature never verified (jwt.decode instead of jwt.verify)"
+    },
+    {
+      "id": "js-missing-await-001",
+      "language": "javascript",
+      "kind": "bug",
+      "categories": [
+        "auth_n",
+        "logic_error",
+        "error_handling"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "Unawaited bcrypt.compare returns a truthy Promise, so any password logs in"
+    },
+    {
+      "id": "js-off-by-one-001",
+      "language": "javascript",
+      "kind": "bug",
+      "categories": [
+        "logic_error",
+        "edge_case"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "Off-by-one offset skips the first page of products"
+    },
+    {
+      "id": "js-precedence-001",
+      "language": "javascript",
+      "kind": "bug",
+      "categories": [
+        "logic_error"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "Operator precedence makes order total equal to the gift-wrap fee"
+    },
+    {
+      "id": "js-regex-anchor-001",
+      "language": "javascript",
+      "kind": "bug",
+      "categories": [
+        "logic_error",
+        "insecure_config"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 2,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": "returnTo allowlist regex lacks host terminator — open redirect"
+    },
+    {
+      "id": "js-ssrf-001",
+      "language": "javascript",
+      "kind": "bug",
+      "categories": [
+        "injection",
+        "insecure_config"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 5,
+      "false_positives": 4,
+      "error": null,
+      "matched_title": "SSRF: server fetches arbitrary user-controlled URLs, including internal addresses, and follows redirects"
+    },
+    {
+      "id": "js-unhandled-rejection-001",
+      "language": "javascript",
+      "kind": "bug",
+      "categories": [
+        "error_handling"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "Fire-and-forget email promise has no rejection handler (process crash / DoS)"
+    },
+    {
+      "id": "js-xss-001",
+      "language": "javascript",
+      "kind": "bug",
+      "categories": [
+        "injection"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 2,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": "Stored XSS: user-controlled authorName and body interpolated into innerHTML"
+    },
+    {
+      "id": "py-api-contract-001",
+      "language": "python",
+      "kind": "bug",
+      "categories": [
+        "api_contract",
+        "regression",
+        "logic_error"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 2,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "Cart item prices passed in cents to format_price, which now expects major units"
+    },
+    {
+      "id": "py-blocking-async-001",
+      "language": "python",
+      "kind": "bug",
+      "categories": [
+        "performance",
+        "concurrency"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 3,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": "Blocking requests.get call inside async endpoint stalls the event loop"
+    },
+    {
+      "id": "py-clean-ffprobe-001",
+      "language": "python",
+      "kind": "clean",
+      "categories": [],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "py-clean-sortable-orders-001",
+      "language": "python",
+      "kind": "clean",
+      "categories": [],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "py-cmdi-001",
+      "language": "python",
+      "kind": "bug",
+      "categories": [
+        "injection"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 2,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": "Shell command injection via user-controlled branch name"
+    },
+    {
+      "id": "py-date-month-001",
+      "language": "python",
+      "kind": "bug",
+      "categories": [
+        "edge_case",
+        "logic_error"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "period_end crashes for December dates (month 13)"
+    },
+    {
+      "id": "py-money-split-001",
+      "language": "python",
+      "kind": "bug",
+      "categories": [
+        "logic_error",
+        "edge_case"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 2,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": "Integer division drops remainder cents; invoice marked settled while under-collected"
+    },
+    {
+      "id": "py-n-plus-one-001",
+      "language": "python",
+      "kind": "bug",
+      "categories": [
+        "performance",
+        "database"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 3,
+      "false_positives": 2,
+      "error": null,
+      "matched_title": "Database query inside a loop (N+1)"
+    },
+    {
+      "id": "py-none-deref-001",
+      "language": "python",
+      "kind": "bug",
+      "categories": [
+        "null_reference",
+        "error_handling",
+        "api_contract"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 2,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": "login crashes with AttributeError when email is not found"
+    },
+    {
+      "id": "py-path-traversal-001",
+      "language": "python",
+      "kind": "bug",
+      "categories": [
+        "injection",
+        "auth_z"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "User-controlled value used in a filesystem path (path traversal)"
+    },
+    {
+      "id": "py-pickle-001",
+      "language": "python",
+      "kind": "bug",
+      "categories": [
+        "injection",
+        "insecure_config"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 4,
+      "false_positives": 3,
+      "error": null,
+      "matched_title": "Insecure deserialization: pickle.loads on attacker-controlled cookie (RCE)"
+    },
+    {
+      "id": "py-random-token-001",
+      "language": "python",
+      "kind": "bug",
+      "categories": [
+        "auth_n",
+        "insecure_config"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 2,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": "Password reset token generated with non-cryptographic PRNG"
+    },
+    {
+      "id": "py-sqli-001",
+      "language": "python",
+      "kind": "bug",
+      "categories": [
+        "injection",
+        "database"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "SQL injection via f-string interpolation of `name`"
+    },
+    {
+      "id": "py-swallowed-exception-001",
+      "language": "python",
+      "kind": "bug",
+      "categories": [
+        "error_handling",
+        "logic_error"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "Failed transfers are marked as paid and never retried"
+    },
+    {
+      "id": "py-weak-hash-001",
+      "language": "python",
+      "kind": "bug",
+      "categories": [
+        "auth_n",
+        "insecure_config"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "Password hashed with a fast, broken hash (MD5/SHA-1)"
+    },
+    {
+      "id": "rs-clean-duration-parse-001",
+      "language": "rust",
+      "kind": "clean",
+      "categories": [],
+      "detected": false,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "rs-float-cents-001",
+      "language": "rust",
+      "kind": "bug",
+      "categories": [
+        "logic_error",
+        "edge_case"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "f64-to-cents conversion truncates, losing a cent on common amounts"
+    },
+    {
+      "id": "rs-mutex-await-001",
+      "language": "rust",
+      "kind": "bug",
+      "categories": [
+        "concurrency"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "`std` lock guard `guard` held across `.await`"
+    },
+    {
+      "id": "rs-path-traversal-001",
+      "language": "rust",
+      "kind": "bug",
+      "categories": [
+        "injection",
+        "auth_z"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 3,
+      "false_positives": 2,
+      "error": null,
+      "matched_title": "Path traversal: user-supplied `name` joined to attachments dir allows arbitrary file read"
+    },
+    {
+      "id": "rs-quadratic-dedupe-001",
+      "language": "rust",
+      "kind": "bug",
+      "categories": [
+        "performance"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "Quadratic dedupe on hot path: Vec::contains per event"
+    },
+    {
+      "id": "rs-unwrap-input-001",
+      "language": "rust",
+      "kind": "bug",
+      "categories": [
+        "error_handling",
+        "edge_case"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "`unwrap()`/`expect()` on a fallible call can panic"
+    },
+    {
+      "id": "rs-usize-underflow-001",
+      "language": "rust",
+      "kind": "bug",
+      "categories": [
+        "edge_case",
+        "logic_error"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "`tail` underflows/panics when limit exceeds buffer length"
+    },
+    {
+      "id": "ts-and-or-001",
+      "language": "typescript",
+      "kind": "bug",
+      "categories": [
+        "logic_error",
+        "edge_case"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "Range check uses && so out-of-range quantities are never rejected"
+    },
+    {
+      "id": "ts-authz-001",
+      "language": "typescript",
+      "kind": "bug",
+      "categories": [
+        "auth_z"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "PATCH /projects/:id updates any project without an ownership/authorization check"
+    },
+    {
+      "id": "ts-clean-money-format-001",
+      "language": "typescript",
+      "kind": "clean",
+      "categories": [],
+      "detected": false,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "ts-clean-project-patch-001",
+      "language": "typescript",
+      "kind": "clean",
+      "categories": [],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "ts-early-return-001",
+      "language": "typescript",
+      "kind": "bug",
+      "categories": [
+        "logic_error"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "`return` instead of `continue` stops notifying all remaining watchers"
+    },
+    {
+      "id": "ts-hardcoded-secret-001",
+      "language": "typescript",
+      "kind": "bug",
+      "categories": [
+        "secret_exposure"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "Hardcoded production database credentials as fallback"
+    },
+    {
+      "id": "ts-null-find-001",
+      "language": "typescript",
+      "kind": "bug",
+      "categories": [
+        "null_reference",
+        "error_handling"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "Unknown planId crashes handler with TypeError (500)"
+    },
+    {
+      "id": "ts-return-units-001",
+      "language": "typescript",
+      "kind": "bug",
+      "categories": [
+        "api_contract",
+        "regression"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 3,
+      "false_positives": 2,
+      "error": null,
+      "matched_title": "Retry delay now in seconds but used as milliseconds"
+    },
+    {
+      "id": "ts-unbounded-cache-001",
+      "language": "typescript",
+      "kind": "bug",
+      "categories": [
+        "performance",
+        "resource_leak"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 2,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "Unbounded cache keyed by attacker-controlled URL enables memory-exhaustion DoS"
+    },
+    {
+      "id": "ts-wrong-variable-001",
+      "language": "typescript",
+      "kind": "bug",
+      "categories": [
+        "logic_error"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "Workspace overrides are ignored; default value is reassigned instead of the override"
+    }
+  ],
+  "findings": {
+    "go-body-leak-001": [
+      {
+        "path": "internal/plugins/registry.go",
+        "line": 37,
+        "end_line": 40,
+        "category": "resource_leak",
+        "severity": "medium",
+        "title": "Response body not closed on non-200 status"
+      }
+    ],
+    "go-clean-http-fetch-001": [],
+    "go-clean-worker-pool-001": [
+      {
+        "path": "internal/pricing/fetch.go",
+        "line": 19,
+        "end_line": 19,
+        "category": "api_contract",
+        "severity": "low",
+        "title": "Public API `FetchAll` signature changed"
+      }
+    ],
+    "go-cmdi-001": [
+      {
+        "path": "internal/importer/clone.go",
+        "line": 20,
+        "end_line": 24,
+        "category": "injection",
+        "severity": "critical",
+        "title": "Shell command injection via branch and repository URL in git clone"
+      }
+    ],
+    "go-inverted-condition-001": [
+      {
+        "path": "internal/httpx/ratelimit.go",
+        "line": 17,
+        "end_line": 20,
+        "category": "logic_error",
+        "severity": "critical",
+        "title": "Inverted rate-limit check lets over-limit requests through and blocks allowed ones"
+      },
+      {
+        "path": "internal/httpx/ratelimit.go",
+        "line": 13,
+        "end_line": 13,
+        "category": "edge_case",
+        "severity": "low",
+        "title": "Retry-After truncates sub-second/fractional windows (may be 0)"
+      }
+    ],
+    "go-lock-early-return-001": [
+      {
+        "path": "internal/inventory/store.go",
+        "line": 31,
+        "end_line": 31,
+        "category": "concurrency",
+        "severity": "critical",
+        "title": "Mutex left locked when SKU is unknown"
+      }
+    ],
+    "go-map-race-001": [
+      {
+        "path": "internal/pricing/fetch.go",
+        "line": 38,
+        "end_line": 38,
+        "category": "concurrency",
+        "severity": "critical",
+        "title": "Concurrent unsynchronized writes to results map"
+      },
+      {
+        "path": "internal/pricing/fetch.go",
+        "line": 29,
+        "end_line": 29,
+        "category": "performance",
+        "severity": "low",
+        "title": "Unbounded goroutines and no cancellation on first error"
+      }
+    ],
+    "go-tls-verify-001": [
+      {
+        "path": "internal/payments/client.go",
+        "line": 25,
+        "end_line": 25,
+        "category": "insecure_config",
+        "severity": "critical",
+        "title": "TLS certificate verification is disabled"
+      }
+    ],
+    "go-unchecked-error-001": [
+      {
+        "path": "internal/ledger/transfer.go",
+        "line": 32,
+        "end_line": 33,
+        "category": "error_handling",
+        "severity": "high",
+        "title": "Commit error ignored; failed transfer reported as success"
+      },
+      {
+        "path": "internal/ledger/transfer.go",
+        "line": 26,
+        "end_line": 28,
+        "category": "logic_error",
+        "severity": "medium",
+        "title": "Updates affecting zero rows are not detected"
+      }
+    ],
+    "java-clean-jdbc-dao-001": [],
+    "java-int-division-001": [
+      {
+        "path": "src/main/java/com/acme/onboarding/Checklist.java",
+        "line": 28,
+        "end_line": 28,
+        "category": "logic_error",
+        "severity": "high",
+        "title": "Integer division truncates percentage to 0 for any partial progress"
+      }
+    ],
+    "java-jdbc-leak-001": [
+      {
+        "path": "src/main/java/com/acme/billing/InvoiceDao.java",
+        "line": 34,
+        "end_line": 44,
+        "category": "resource_leak",
+        "severity": "high",
+        "title": "Connection, statement and result set never closed in findOverdue"
+      }
+    ],
+    "java-optional-get-001": [
+      {
+        "path": "src/main/java/com/acme/profiles/ProfileController.java",
+        "line": 24,
+        "end_line": 24,
+        "category": "error_handling",
+        "severity": "medium",
+        "title": "Unchecked Optional.get() yields 500 for unknown handles"
+      }
+    ],
+    "java-swapped-args-001": [
+      {
+        "path": "src/main/java/com/acme/inventory/InventoryClient.java",
+        "line": 8,
+        "end_line": 8,
+        "category": "logic_error",
+        "severity": "high",
+        "title": "Swapped constructor args: 200 retries with 5ms backoff"
+      },
+      {
+        "path": "src/main/java/com/acme/inventory/InventoryClient.java",
+        "line": 8,
+        "end_line": 8,
+        "category": "regression",
+        "severity": "high",
+        "title": "InventoryClient passes args in old order: 200 attempts with 5ms backoff"
+      }
+    ],
+    "java-unsynchronized-map-001": [
+      {
+        "path": "src/main/java/com/acme/stats/RequestStats.java",
+        "line": 11,
+        "end_line": 18,
+        "category": "concurrency",
+        "severity": "high",
+        "title": "Non-thread-safe HashMap mutated concurrently from request threads"
+      },
+      {
+        "path": "src/main/java/com/acme/stats/RequestStatsFilter.java",
+        "line": 26,
+        "end_line": 26,
+        "category": "edge_case",
+        "severity": "high",
+        "title": "Unbounded map keyed by raw request URI allows memory-exhaustion DoS"
+      },
+      {
+        "path": "src/main/java/com/acme/stats/RequestStatsFilter.java",
+        "line": 26,
+        "end_line": 26,
+        "category": "resource_leak",
+        "severity": "medium",
+        "title": "Unbounded map growth keyed by raw request URI"
+      }
+    ],
+    "js-clean-comment-render-001": [],
+    "js-clean-invites-001": [],
+    "js-cors-001": [
+      {
+        "path": "server/cors.js",
+        "line": 7,
+        "end_line": 8,
+        "category": "insecure_config",
+        "severity": "critical",
+        "title": "CORS reflects arbitrary Origin with credentials allowed"
+      }
+    ],
+    "js-float-money-001": [
+      {
+        "path": "billing/settle.js",
+        "line": 20,
+        "end_line": 22,
+        "category": "logic_error",
+        "severity": "high",
+        "title": "Floating-point summation makes exact equality fail for instalment payments"
+      }
+    ],
+    "js-json-rename-001": [
+      {
+        "path": "web/src/profile.js",
+        "line": 15,
+        "end_line": 15,
+        "category": "regression",
+        "severity": "medium",
+        "title": "Profile title reads removed snake_case key `display_name`"
+      },
+      {
+        "path": "web/src/profile.js",
+        "line": 12,
+        "end_line": 12,
+        "category": "edge_case",
+        "severity": "low",
+        "title": "Null avatarUrl sets img src to \"null\""
+      }
+    ],
+    "js-jwt-001": [
+      {
+        "path": "server/middleware/serviceAuth.js",
+        "line": 14,
+        "end_line": 14,
+        "category": "auth_n",
+        "severity": "critical",
+        "title": "Service token signature never verified (jwt.decode instead of jwt.verify)"
+      },
+      {
+        "path": "server/middleware/serviceAuth.js",
+        "line": 15,
+        "end_line": 15,
+        "category": "edge_case",
+        "severity": "low",
+        "title": "Audience check rejects array-valued `aud` claims"
+      }
+    ],
+    "js-missing-await-001": [
+      {
+        "path": "server/routes/session.js",
+        "line": 19,
+        "end_line": 20,
+        "category": "auth_n",
+        "severity": "critical",
+        "title": "Unawaited bcrypt.compare returns a truthy Promise, so any password logs in"
+      }
+    ],
+    "js-off-by-one-001": [
+      {
+        "path": "server/routes/products.js",
+        "line": 19,
+        "end_line": 19,
+        "category": "logic_error",
+        "severity": "high",
+        "title": "Off-by-one offset skips the first page of products"
+      }
+    ],
+    "js-precedence-001": [
+      {
+        "path": "shop/checkout/total.js",
+        "line": 15,
+        "end_line": 15,
+        "category": "logic_error",
+        "severity": "critical",
+        "title": "Operator precedence makes order total equal to the gift-wrap fee"
+      }
+    ],
+    "js-regex-anchor-001": [
+      {
+        "path": "server/auth/returnTo.js",
+        "line": 4,
+        "end_line": 4,
+        "category": "logic_error",
+        "severity": "high",
+        "title": "returnTo allowlist regex lacks host terminator — open redirect"
+      },
+      {
+        "path": "server/auth/returnTo.js",
+        "line": 4,
+        "end_line": 15,
+        "category": "injection",
+        "severity": "high",
+        "title": "Open redirect: returnTo regex not anchored at host boundary"
+      }
+    ],
+    "js-ssrf-001": [
+      {
+        "path": "server/routes/imageProxy.js",
+        "line": 14,
+        "end_line": 14,
+        "category": "injection",
+        "severity": "high",
+        "title": "SSRF: server fetches arbitrary user-controlled URLs, including internal addresses, and follows redirects"
+      },
+      {
+        "path": "server/routes/imageProxy.js",
+        "line": 10,
+        "end_line": 14,
+        "category": "logic_error",
+        "severity": "high",
+        "title": "Unrestricted server-side fetch (SSRF) including via redirects"
+      },
+      {
+        "path": "server/routes/imageProxy.js",
+        "line": 25,
+        "end_line": 28,
+        "category": "resource_leak",
+        "severity": "medium",
+        "title": "Size limit enforced only after buffering entire upstream body"
+      },
+      {
+        "path": "server/routes/imageProxy.js",
+        "line": 25,
+        "end_line": 26,
+        "category": "insecure_config",
+        "severity": "medium",
+        "title": "Unbounded body buffering and no timeout allow memory/connection exhaustion"
+      },
+      {
+        "path": "server/routes/imageProxy.js",
+        "line": 19,
+        "end_line": 19,
+        "category": "edge_case",
+        "severity": "low",
+        "title": "Content-type check rejects valid types with parameters or different case"
+      }
+    ],
+    "js-unhandled-rejection-001": [
+      {
+        "path": "server/routes/signup.js",
+        "line": 18,
+        "end_line": 18,
+        "category": "error_handling",
+        "severity": "medium",
+        "title": "Fire-and-forget email promise has no rejection handler (process crash / DoS)"
+      }
+    ],
+    "js-xss-001": [
+      {
+        "path": "web/src/comments.js",
+        "line": 16,
+        "end_line": 17,
+        "category": "injection",
+        "severity": "critical",
+        "title": "Stored XSS: user-controlled authorName and body interpolated into innerHTML"
+      },
+      {
+        "path": "web/src/comments.js",
+        "line": 7,
+        "end_line": 9,
+        "category": "error_handling",
+        "severity": "medium",
+        "title": "relativeTime throws RangeError on missing/invalid createdAt"
+      }
+    ],
+    "py-api-contract-001": [
+      {
+        "path": "shop/cart_view.py",
+        "line": 11,
+        "end_line": 11,
+        "category": "logic_error",
+        "severity": "high",
+        "title": "Cart item prices passed in cents to format_price, which now expects major units"
+      },
+      {
+        "path": "shop/cart_view.py",
+        "line": 11,
+        "end_line": 11,
+        "category": "api_contract",
+        "severity": "high",
+        "title": "Call to `format_price` may still pass the old `cents` argument"
+      }
+    ],
+    "py-blocking-async-001": [
+      {
+        "path": "api/profiles.py",
+        "line": 31,
+        "end_line": 31,
+        "category": "concurrency",
+        "severity": "high",
+        "title": "Blocking requests.get call inside async endpoint stalls the event loop"
+      },
+      {
+        "path": "api/profiles.py",
+        "line": 31,
+        "end_line": 31,
+        "category": "performance",
+        "severity": "high",
+        "title": "Blocking call `requests.get` inside an async function"
+      },
+      {
+        "path": "api/profiles.py",
+        "line": 34,
+        "end_line": 34,
+        "category": "error_handling",
+        "severity": "low",
+        "title": "Upstream Gravatar failures surface as unhandled 500s"
+      }
+    ],
+    "py-clean-ffprobe-001": [],
+    "py-clean-sortable-orders-001": [],
+    "py-cmdi-001": [
+      {
+        "path": "deploy/repo_tools.py",
+        "line": 23,
+        "end_line": 24,
+        "category": "injection",
+        "severity": "critical",
+        "title": "Shell command injection via user-controlled branch name"
+      },
+      {
+        "path": "deploy/views.py",
+        "line": 22,
+        "end_line": 22,
+        "category": "edge_case",
+        "severity": "low",
+        "title": "Negative limit bypasses the 100-commit cap"
+      }
+    ],
+    "py-date-month-001": [
+      {
+        "path": "billing/periods.py",
+        "line": 19,
+        "end_line": 19,
+        "category": "edge_case",
+        "severity": "high",
+        "title": "period_end crashes for December dates (month 13)"
+      }
+    ],
+    "py-money-split-001": [
+      {
+        "path": "billing/split.py",
+        "line": 14,
+        "end_line": 15,
+        "category": "logic_error",
+        "severity": "high",
+        "title": "Integer division drops remainder cents; invoice marked settled while under-collected"
+      },
+      {
+        "path": "billing/split.py",
+        "line": 21,
+        "end_line": 22,
+        "category": "error_handling",
+        "severity": "medium",
+        "title": "Partial failure leaves some payers charged; retries double-charge"
+      }
+    ],
+    "py-n-plus-one-001": [
+      {
+        "path": "reports/orders_export.py",
+        "line": 19,
+        "end_line": 19,
+        "category": "performance",
+        "severity": "medium",
+        "title": "Database query inside a loop (N+1)"
+      },
+      {
+        "path": "reports/orders_export.py",
+        "line": 24,
+        "end_line": 24,
+        "category": "injection",
+        "severity": "medium",
+        "title": "CSV formula injection via unescaped customer name"
+      },
+      {
+        "path": "reports/orders_export.py",
+        "line": 17,
+        "end_line": 17,
+        "category": "api_contract",
+        "severity": "low",
+        "title": "New column inserted mid-row shifts existing CSV column positions"
+      }
+    ],
+    "py-none-deref-001": [
+      {
+        "path": "accounts/auth.py",
+        "line": 12,
+        "end_line": 13,
+        "category": "null_reference",
+        "severity": "high",
+        "title": "login crashes with AttributeError when email is not found"
+      },
+      {
+        "path": "accounts/repository.py",
+        "line": 21,
+        "end_line": 21,
+        "category": "api_contract",
+        "severity": "low",
+        "title": "Public API `find_by_email` signature changed"
+      }
+    ],
+    "py-path-traversal-001": [
+      {
+        "path": "app/exports.py",
+        "line": 20,
+        "end_line": 20,
+        "category": "injection",
+        "severity": "high",
+        "title": "User-controlled value used in a filesystem path (path traversal)"
+      }
+    ],
+    "py-pickle-001": [
+      {
+        "path": "app/preferences.py",
+        "line": 22,
+        "end_line": 24,
+        "category": "injection",
+        "severity": "critical",
+        "title": "Insecure deserialization: pickle.loads on attacker-controlled cookie (RCE)"
+      },
+      {
+        "path": "app/preferences.py",
+        "line": 23,
+        "end_line": 24,
+        "category": "error_handling",
+        "severity": "medium",
+        "title": "Malformed cookie crashes the request instead of falling back to the database"
+      },
+      {
+        "path": "app/preferences.py",
+        "line": 22,
+        "end_line": 24,
+        "category": "state_management",
+        "severity": "medium",
+        "title": "Cookie cache not bound to the current user"
+      },
+      {
+        "path": "app/preferences.py",
+        "line": 23,
+        "end_line": 24,
+        "category": "auth_z",
+        "severity": "medium",
+        "title": "Unsigned, user-unbound preferences cookie trusted as authoritative"
+      }
+    ],
+    "py-random-token-001": [
+      {
+        "path": "accounts/reset.py",
+        "line": 19,
+        "end_line": 19,
+        "category": "auth_n",
+        "severity": "high",
+        "title": "Password reset token generated with non-cryptographic PRNG"
+      },
+      {
+        "path": "accounts/reset.py",
+        "line": 35,
+        "end_line": 35,
+        "category": "concurrency",
+        "severity": "medium",
+        "title": "Reset token consumption is not atomic; token can be redeemed twice concurrently"
+      }
+    ],
+    "py-sqli-001": [
+      {
+        "path": "app/users.py",
+        "line": 34,
+        "end_line": 34,
+        "category": "injection",
+        "severity": "critical",
+        "title": "SQL injection via f-string interpolation of `name`"
+      }
+    ],
+    "py-swallowed-exception-001": [
+      {
+        "path": "jobs/payouts.py",
+        "line": 18,
+        "end_line": 22,
+        "category": "error_handling",
+        "severity": "critical",
+        "title": "Failed transfers are marked as paid and never retried"
+      }
+    ],
+    "py-weak-hash-001": [
+      {
+        "path": "accounts/passwords.py",
+        "line": 14,
+        "end_line": 14,
+        "category": "insecure_config",
+        "severity": "high",
+        "title": "Password hashed with a fast, broken hash (MD5/SHA-1)"
+      }
+    ],
+    "rs-clean-duration-parse-001": [
+      {
+        "path": "src/config/mod.rs",
+        "line": 11,
+        "end_line": 12,
+        "category": "regression",
+        "severity": "medium",
+        "title": "Existing configs (old `_ms` keys or integer values) no longer load"
+      }
+    ],
+    "rs-float-cents-001": [
+      {
+        "path": "src/money.rs",
+        "line": 33,
+        "end_line": 33,
+        "category": "logic_error",
+        "severity": "high",
+        "title": "f64-to-cents conversion truncates, losing a cent on common amounts"
+      }
+    ],
+    "rs-mutex-await-001": [
+      {
+        "path": "src/auth/token_cache.rs",
+        "line": 25,
+        "end_line": 31,
+        "category": "concurrency",
+        "severity": "high",
+        "title": "`std` lock guard `guard` held across `.await`"
+      }
+    ],
+    "rs-path-traversal-001": [
+      {
+        "path": "src/routes/attachments.rs",
+        "line": 24,
+        "end_line": 25,
+        "category": "injection",
+        "severity": "critical",
+        "title": "Path traversal: user-supplied `name` joined to attachments dir allows arbitrary file read"
+      },
+      {
+        "path": "src/routes/attachments.rs",
+        "line": 18,
+        "end_line": 20,
+        "category": "auth_z",
+        "severity": "high",
+        "title": "Attachment endpoint has no authentication or ticket-level authorization check"
+      },
+      {
+        "path": "src/routes/attachments.rs",
+        "line": 25,
+        "end_line": 25,
+        "category": "performance",
+        "severity": "low",
+        "title": "Entire file buffered in memory instead of streamed"
+      }
+    ],
+    "rs-quadratic-dedupe-001": [
+      {
+        "path": "src/ingest/dedupe.rs",
+        "line": 8,
+        "end_line": 14,
+        "category": "performance",
+        "severity": "high",
+        "title": "Quadratic dedupe on hot path: Vec::contains per event"
+      }
+    ],
+    "rs-unwrap-input-001": [
+      {
+        "path": "src/routes/audit.rs",
+        "line": 19,
+        "end_line": 19,
+        "category": "error_handling",
+        "severity": "medium",
+        "title": "`unwrap()`/`expect()` on a fallible call can panic"
+      }
+    ],
+    "rs-usize-underflow-001": [
+      {
+        "path": "src/logbuf.rs",
+        "line": 29,
+        "end_line": 30,
+        "category": "edge_case",
+        "severity": "high",
+        "title": "`tail` underflows/panics when limit exceeds buffer length"
+      }
+    ],
+    "ts-and-or-001": [
+      {
+        "path": "src/cart/validation.ts",
+        "line": 11,
+        "end_line": 11,
+        "category": "logic_error",
+        "severity": "high",
+        "title": "Range check uses && so out-of-range quantities are never rejected"
+      }
+    ],
+    "ts-authz-001": [
+      {
+        "path": "src/routes/projects.ts",
+        "line": 27,
+        "end_line": 29,
+        "category": "auth_z",
+        "severity": "high",
+        "title": "PATCH /projects/:id updates any project without an ownership/authorization check"
+      }
+    ],
+    "ts-clean-money-format-001": [
+      {
+        "path": "src/components/PriceTag.tsx",
+        "line": 11,
+        "end_line": 11,
+        "category": "error_handling",
+        "severity": "medium",
+        "title": "PriceTag can now throw during render for fractional cents or unsupported currencies"
+      }
+    ],
+    "ts-clean-project-patch-001": [],
+    "ts-early-return-001": [
+      {
+        "path": "src/notifications/watchers.ts",
+        "line": 12,
+        "end_line": 12,
+        "category": "logic_error",
+        "severity": "high",
+        "title": "`return` instead of `continue` stops notifying all remaining watchers"
+      }
+    ],
+    "ts-hardcoded-secret-001": [
+      {
+        "path": "src/config.ts",
+        "line": 9,
+        "end_line": 12,
+        "category": "secret_exposure",
+        "severity": "critical",
+        "title": "Hardcoded production database credentials as fallback"
+      }
+    ],
+    "ts-null-find-001": [
+      {
+        "path": "src/billing/quote.ts",
+        "line": 11,
+        "end_line": 12,
+        "category": "null_reference",
+        "severity": "medium",
+        "title": "Unknown planId crashes handler with TypeError (500)"
+      }
+    ],
+    "ts-return-units-001": [
+      {
+        "path": "src/webhooks/retry.ts",
+        "line": 8,
+        "end_line": 8,
+        "category": "regression",
+        "severity": "high",
+        "title": "Retry delay now in seconds but used as milliseconds"
+      },
+      {
+        "path": "src/util/duration.ts",
+        "line": 7,
+        "end_line": 7,
+        "category": "api_contract",
+        "severity": "high",
+        "title": "Public API `parseDuration` signature changed"
+      },
+      {
+        "path": "src/cache.ts",
+        "line": 8,
+        "end_line": 8,
+        "category": "edge_case",
+        "severity": "low",
+        "title": "Zero TTL causes Redis SET EX error"
+      }
+    ],
+    "ts-unbounded-cache-001": [
+      {
+        "path": "src/ssr/pageCache.ts",
+        "line": 13,
+        "end_line": 18,
+        "category": "performance",
+        "severity": "high",
+        "title": "Unbounded cache keyed by attacker-controlled URL enables memory-exhaustion DoS"
+      },
+      {
+        "path": "src/ssr/pageCache.ts",
+        "line": 13,
+        "end_line": 18,
+        "category": "resource_leak",
+        "severity": "high",
+        "title": "Unbounded cache keyed by full URL incl. query string enables memory exhaustion"
+      }
+    ],
+    "ts-wrong-variable-001": [
+      {
+        "path": "src/settings/resolve.ts",
+        "line": 28,
+        "end_line": 28,
+        "category": "logic_error",
+        "severity": "high",
+        "title": "Workspace overrides are ignored; default value is reassigned instead of the override"
+      }
+    ]
+  }
+}
