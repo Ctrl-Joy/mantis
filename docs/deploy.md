@@ -29,8 +29,28 @@ GitHub → Settings → Developer settings → GitHub Apps → New GitHub App:
 - Create → note **App ID** and **slug**; generate a **private key** → save as `deploy/secrets/github-app.pem` (never commit it); create an OAuth **client secret** → `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET`.
 - Install the App on the repositories to review, then `docker compose ... up -d` again to load the settings. Open a PR: MANTIS reacts 👀, reviews, posts a summary + inline comments.
 
-## Split option (no Docker sandbox)
-Frontend on any static host (Vercel/Netlify/Cloudflare Pages: build `web/`, proxy `/api` to the backend), database on Neon (pgvector; compute suspends when idle and resumes on the next query), Redis on Upstash or omitted. The backend still needs an always-on host; set `MANTIS_SANDBOX_ENABLED=false` where Docker is unavailable — runtime validation is then reported as *blocked*, never as passed.
+## Split option: frontend on Vercel, backend on a Docker host
+**Frontend (Vercel).** Import the repository with root directory `web/` (`web/vercel.json` sets the Vite
+build, SPA fallback and asset caching). Replace `https://mantis-api.example.com` in `web/vercel.json` with
+the backend's public URL: Vercel proxies `/api/*` there, so the browser stays same-origin and the
+`SameSite=Lax` session cookie keeps working (SSE streams included). On the backend set:
+- `MANTIS_WEB_ORIGIN=https://<app>.vercel.app` (CORS + CSRF origin check, post-login redirect);
+- for GitHub login through the proxy, `MANTIS_PUBLIC_URL=https://<app>.vercel.app` and register
+  `https://<app>.vercel.app/api/auth/github/callback` as the OAuth callback, so the OAuth state cookie and
+  the callback share a domain. Webhooks can still point straight at the backend.
+
+Without the rewrite, build with `VITE_API_BASE_URL=https://api.example.com`; that cross-origin mode needs
+CORS with credentials and a cookie that is valid cross-site, so the rewrite is recommended. See `web/README.md`.
+
+**Backend.** Any host that runs the `deploy/Dockerfile` image and keeps it running (a VPS with Compose,
+Fly.io, Render, Railway, ...). Database: any Postgres 16 with pgvector (e.g. Neon); Redis: any Redis 7
+(e.g. Upstash) or none. Mount a persistent volume at `MANTIS_DATA_DIR` (clones, worktrees, the Tantivy
+search index; the index is rebuilt from Postgres if the volume is lost). Set `MANTIS_SANDBOX_ENABLED=false`
+where Docker is unavailable — runtime validation is then reported as *blocked*, never as passed.
+
+**Semantic search.** `MANTIS_EMBEDDINGS=hashing` (default: local, free, deterministic) or `gemini` (uses
+`GEMINI_API_KEY`; model `MANTIS_EMBEDDING_MODEL`, default `gemini-embedding-001`, 384 dimensions). Switching
+models re-embeds chunks on the next index run; vectors from different models are never mixed.
 
 ## Operations
 - Logs: `docker compose -f deploy/docker-compose.yml logs -f app` (JSON).

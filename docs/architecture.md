@@ -18,8 +18,8 @@ GitHub ──webhook──▶ mantis-server (Axum)  ──┐            React a
                      │                              │                    ├─ 7 agents (parallel, bounded)
                      │                              │                    ├─ mantis-ai ProviderRouter (mock | claude | gemini)
                      │                              │                    └─ mantis-sandbox (Docker) for runtime validation
-                     │                              └─ post_review  → mantis-integrations (GitHub REST)
-                     └── Redis pub/sub: progress events → SSE fan-out; cache
+                     │                              └─ post_review  → mantis-integrations (GitHub REST + GraphQL)
+                     └── Redis: pub/sub (progress → SSE, job wake-ups), cache, cross-process leases
 ```
 
 Two binaries from one crate (`mantis-server`): `mantis` (API + webhooks + SSE) and `mantis-worker` (job runner). `mantis --all-in-one` runs both in one process for single-machine dev. No other services.
@@ -27,12 +27,14 @@ Two binaries from one crate (`mantis-server`): `mantis` (API + webhooks + SSE) a
 ### Technology decisions (and deviations from the brief)
 | Decision | Why |
 |---|---|
-| **Postgres-backed job queue** (not Redis/Hatchet) | Durable, transactional with the data it mutates, `FOR UPDATE SKIP LOCKED` gives safe concurrent claims, retries/backoff/dedupe in SQL. Greptile uses Hatchet+RabbitMQ; we avoid two extra services at ₹0. Redis is used for pub/sub progress fan-out and caching only, and the system degrades gracefully (polling) without it. |
-| **git CLI for network ops, `git2` (vendored libgit2, no network features) for reads/diffs** | gitoxide's clone/fetch-with-auth story is still the least mature part; libgit2 is battle-tested for diff/tree/blob. Credentials go to `git` via `GIT_CONFIG_*` env (`http.extraHeader`), never argv or remote URL. |
-| **Postgres FTS + pg_trgm for retrieval; pgvector column reserved** | Code search is dominated by identifiers and the graph; lexical + graph retrieval gives the agents precise context with zero model cost. Embeddings are optional (`code_chunks.embedding vector(384)`) and filled only when an embedding provider is configured. Tantivy was not needed once FTS covered the workload — one fewer index to keep consistent. |
+| **Postgres-backed job queue; Redis for coordination** | Jobs are durable rows (`FOR UPDATE SKIP LOCKED`, retries/backoff/dedupe in SQL), transactional with the data they mutate. Redis coordinates around that: enqueue wake-ups so idle workers start at once (polling is the fallback), cross-process leases (`SET NX PX` + compare-and-delete) that serialise `git fetch` per clone, a TTL cache (query embeddings, search results keyed by index revision), and progress pub/sub for SSE. Every Redis use degrades gracefully when it is absent. |
+| **gitoxide (`gix`) for local git; git CLI for network** | Pure-Rust reads, rename-aware tree diffs, hunks (imara-diff, git-identical output verified against `git diff -M`), merge-base and history — no C library. Clone/fetch stay on the git CLI for its hardened credential handling: the token goes via `GIT_CONFIG_*` env (`http.extraHeader`), never argv or the remote URL. |
+| **Hybrid retrieval: Tantivy + Postgres FTS/trigram + pgvector** | Four retrievers fused with weighted reciprocal-rank fusion: Tantivy BM25 with a code tokenizer (camelCase/snake_case aware), Postgres FTS, symbol-name trigram matching and pgvector cosine kNN (HNSW). Postgres is the source of truth; the Tantivy index is derived and rebuilt from `code_chunks` when missing. Embeddings come from a deterministic local hashing embedder by default (free, offline) or Gemini (`MANTIS_EMBEDDINGS=gemini`); each vector is tagged with its model, unchanged chunks keep their embeddings across re-indexes, and vector hits need a similarity floor so they complement rather than replace exact evidence. |
+| **Validation at the edge** | Every typed request body and query string derives `validator::Validate`; the shared extractors refuse types that do not, so endpoints cannot skip validation. |
 | **In-process petgraph per review** | Graph rows live in Postgres; the worker loads the repo's symbol/edge set into a `petgraph::StableGraph`, overlays re-parsed PR files, and walks it in memory (sub-ms traversals). |
 | **Custom diff viewer, Monaco for file view** | Inline comment threads anchored to diff lines (GitHub-style) are awkward in Monaco's diff editor; a purpose-built React diff table is simpler and lighter. Monaco is used for the read-only file/source viewer. |
 | **sqlx runtime queries (`query_as` + `FromRow`)** | No database needed at compile time; migrations embedded with `sqlx::migrate!`. |
+| **Tests against real infrastructure** | DB/API tests run on real Postgres + pgvector (Testcontainers, or `MANTIS_TEST_DATABASE_URL`), vendor adapters against local mock HTTP servers, routing logic with mockall mocks, the UI with Playwright over fixture-intercepted APIs. |
 
 ## 2. Crates and ownership
 
@@ -84,7 +86,7 @@ Contracts: input `AgentInput { task, request: Arc<ReviewRequest>, ctx: Arc<dyn C
 
 ## 6. Configuration
 
-Env (`.env.example`): `DATABASE_URL`, `REDIS_URL`, `MANTIS_BIND`, `MANTIS_PUBLIC_URL`, `MANTIS_DATA_DIR`, `MANTIS_SECRET_KEY`, `MANTIS_AUTH_MODE=dev|github`, `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY_PATH`, `GITHUB_WEBHOOK_SECRET`, `GITHUB_CLIENT_ID/SECRET`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `MANTIS_AI_ROUTING` (path to `ai-routing.toml`), worker concurrency and sandbox limits.
+Env (`.env.example`): `DATABASE_URL`, `REDIS_URL`, `MANTIS_BIND`, `MANTIS_PUBLIC_URL`, `MANTIS_DATA_DIR`, `MANTIS_SECRET_KEY`, `MANTIS_AUTH_MODE=dev|github`, `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY_PATH`, `GITHUB_WEBHOOK_SECRET`, `GITHUB_CLIENT_ID/SECRET`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `MANTIS_AI_ROUTING` (path to `ai-routing.toml`), `MANTIS_EMBEDDINGS` (`hashing` | `gemini` | `off`), `MANTIS_EMBEDDING_MODEL`, worker concurrency and sandbox limits.
 
 AI routing (`config/ai-routing.toml`): roles → ordered provider/model list; unknown or unconfigured provider ⇒ falls back to mock with a logged warning and the review marked mock.
 

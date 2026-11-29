@@ -70,21 +70,43 @@ over org settings and repo settings from the UI. GitLab and Bitbucket are not su
 ## Tests
 
 ```bash
-createdb mantis_test   # integration tests use postgres://postgres@localhost:5432/mantis_test
-cargo test             # DB, sandbox (Docker; skipped if unavailable), GitHub mock-server and API tests
-cargo clippy --all-targets -- -D warnings
+cargo test --workspace --all-features   # unit, DB, API, GitHub mock-server, sandbox tests
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cd web && pnpm test && pnpm e2e         # Vitest · Playwright (fixture-backed, no server needed)
 ```
+
+DB and API tests start a throwaway `pgvector/pgvector:pg16` container with Testcontainers, so they only
+need Docker; set `MANTIS_TEST_DATABASE_URL` to use an existing Postgres instead. Redis tests use
+`MANTIS_TEST_REDIS_URL` (default `redis://127.0.0.1:6379`) and skip when it is unreachable. Sandbox tests
+need the `alpine:3.20` image (`docker pull alpine:3.20`). CI (`.github/workflows/ci.yml`) runs all of it.
+
+## Technology stack
+
+| Layer | Used |
+|---|---|
+| Frontend | React 18, TypeScript, Vite, Tailwind CSS, shadcn/ui (Radix), TanStack Query, Zustand, Monaco, React Router |
+| Backend | Rust: Axum, Tokio, Tower / tower-http, Serde, SQLx, Reqwest, Tracing, validator |
+| Code intelligence | Tree-sitter, gitoxide (`gix`), petgraph, Tantivy, pgvector, Postgres FTS + pg_trgm |
+| Data / infra | PostgreSQL (source of truth, job queue), Redis (cache, locks, pub/sub), Docker sandbox, Docker Compose |
+| AI | Claude + Gemini behind Rust traits; configurable routing with retries, timeouts, fallback, JSON schemas; deterministic mock provider and local embedder |
+| Integrations | REST + SSE, GitHub REST, GitHub GraphQL (review-thread resolution), signed webhooks |
+| Quality | cargo test, tokio::test, mockall, Testcontainers, Playwright, Vitest, Clippy, rustfmt, GitHub Actions |
+| Deploy | Docker / Compose, Vercel (frontend), any Docker host for the backend; env config, JSON logs, `/api/health` |
+
+gRPC is not used: MANTIS is a modular monolith whose API and workers share Postgres/Redis, so there is no
+internal service boundary for it to serve.
 
 ## Layout
 
 | Path | What |
 |---|---|
 | `crates/mantis-core` | shared domain types and traits |
-| `crates/mantis-git` · `mantis-intel` | git access · parsing, indexing, code graph, retrieval, knowledge base |
-| `crates/mantis-ai` · `mantis-agents` | provider router (mock / Anthropic / Gemini) · orchestrator + 7 agents |
+| `crates/mantis-git` · `mantis-intel` | git access (gitoxide) · parsing, indexing, code graph, Tantivy index, retrieval, knowledge base |
+| `crates/mantis-ai` · `mantis-agents` | provider router (mock / Anthropic / Gemini), embeddings · orchestrator + 7 agents |
 | `crates/mantis-sandbox` | Docker `TestExecutor` (no network, read-only, capped) |
-| `crates/mantis-db` | Postgres models, queries, job queue, FTS search |
+| `crates/mantis-db` | Postgres models, queries, job queue, FTS + pgvector search, test DB provisioning |
 | `crates/mantis-integrations` | `ScmProvider`, GitHub App/OAuth/webhooks, comment rendering |
-| `crates/mantis-server` | `mantis` binary: Axum API, auth/RBAC, SSE, workers, pipelines |
+| `crates/mantis-server` | `mantis` binary: Axum API, auth/RBAC, validation, SSE, workers, pipelines, hybrid search, Redis cache |
 | `web/` | React + Vite frontend |
 | `migrations/` | SQL schema |
