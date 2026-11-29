@@ -66,9 +66,7 @@ pub async fn ask(
         }
         _ => None,
     };
-    if let Some(reason) = crate::pipeline::limits::admit_question(&state, &repo).await? {
-        return Err(ApiError::forbidden(reason));
-    }
+    let created = existing.is_none();
     let thread = match existing {
         Some(t) => t,
         None => state.db.create_chat_thread(auth.org_id(), repo.id, pr_id, Some(auth.user.id), "dashboard", &question).await?,
@@ -78,8 +76,15 @@ pub async fn ask(
         None => None,
     };
     let history = state.db.chat_messages(thread.id).await?;
-    let user_msg = state.db.add_chat_message(thread.id, "user", &question, "done").await?;
-    let pending = state.db.add_chat_message(thread.id, "assistant", "", "pending").await?;
+    let (user_msg, pending) = match crate::pipeline::limits::admit_and_ask(&state, &repo, thread.id, &question, None).await? {
+        Ok(pair) => pair,
+        Err(reason) => {
+            if created {
+                state.db.delete_chat_thread(thread.id).await?;
+            }
+            return Err(ApiError::forbidden(reason));
+        }
+    };
     tokio::spawn(fill_answer(state.clone(), repo, pr, question, history, pending.id));
     Ok((StatusCode::ACCEPTED, Json(json!({"thread_id": thread.id, "question_id": user_msg.id, "answer_id": pending.id}))))
 }

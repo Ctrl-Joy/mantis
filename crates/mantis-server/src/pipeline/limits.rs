@@ -92,22 +92,38 @@ pub fn question_limit_message(l: &UsageLimits, a: mantis_db::chat::Admission) ->
     }
 }
 
-/// Admit one question for `repo`'s organization, atomically with its usage
-/// record (see [`mantis_db::Db::admit_question`]). `Some(reason)` when blocked.
-pub async fn admit_question(state: &AppState, repo: &RepoRow) -> Result<Option<String>> {
+/// Admit one question for `repo`'s organization and store it, with its pending
+/// answer, in `thread_id` (see [`mantis_db::Db::admit_and_ask`]): the limits
+/// check and every write happen in one transaction. `Err(reason)` when blocked.
+pub async fn admit_and_ask(
+    state: &AppState,
+    repo: &RepoRow,
+    thread_id: uuid::Uuid,
+    question: &str,
+    key: Option<&str>,
+) -> Result<std::result::Result<(mantis_db::chat::ChatMessageRow, mantis_db::chat::ChatMessageRow), String>> {
     let l = &state.cfg.limits;
     let org = state.db.get_org(repo.org_id).await?;
     if let Some(reason) = question_blocked_account(l, &repo.owner, &org.slug) {
-        return Ok(Some(reason));
+        return Ok(Err(reason));
     }
     let now = Utc::now();
     let month_start = Utc.with_ymd_and_hms(now.year(), now.month(), 1, 0, 0, 0).single().unwrap_or(now);
     let daily = daily_question_limit(l, &repo.owner, &org.slug);
-    let a = state
+    let res = state
         .db
-        .admit_question(repo.org_id, now - Duration::hours(24), i64::from(daily), month_start, i64::from(l.monthly_questions))
+        .admit_and_ask(
+            repo.org_id,
+            thread_id,
+            question,
+            key,
+            now - Duration::hours(24),
+            i64::from(daily),
+            month_start,
+            i64::from(l.monthly_questions),
+        )
         .await?;
-    Ok(question_limit_message(l, a))
+    Ok(res.map_err(|a| question_limit_message(l, a).unwrap_or_default()))
 }
 
 #[cfg(test)]

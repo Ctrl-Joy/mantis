@@ -18,7 +18,8 @@ export function linkCitations(text: string, repoId: string, sources: ChatSource[
   return text.replace(/\[`?([^\]\s`]+?)`?:(\d+)(?:-(\d+))?\](?!\()/g, (_m, path: string, a: string, b?: string) => {
     const label = b && b !== a ? `${path}:${a}-${b}` : `${path}:${a}`;
     const [lo, hi] = [Number(a), Number(b ?? a)];
-    const grounded = sources.some((s) => s.path === path && s.start_line <= Math.max(lo, hi) && s.end_line >= Math.min(lo, hi));
+    // The whole cited range must lie inside one retrieved source.
+    const grounded = sources.some((s) => s.path === path && s.start_line <= Math.min(lo, hi) && s.end_line >= Math.max(lo, hi));
     return grounded ? `[${label}](/repos/${repoId}/files?path=${encodeURIComponent(path)}&line=${a})` : `\`${label}\` (unverified)`;
   });
 }

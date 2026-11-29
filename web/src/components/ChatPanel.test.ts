@@ -14,6 +14,11 @@ describe("linkCitations", () => {
     const sources = [src("src/db/users.rs", 1, 20)];
     expect(linkCitations("[src/made_up.rs:1-2] and [src/db/users.rs:50]", "r1", sources)).toBe("`src/made_up.rs:1-2` (unverified) and `src/db/users.rs:50` (unverified)");
   });
+  it("links only ranges fully inside a source", () => {
+    const sources = [src("src/db/users.rs", 10, 20)];
+    expect(linkCitations("[src/db/users.rs:12-18]", "r1", sources)).toBe("[src/db/users.rs:12-18](/repos/r1/files?path=src%2Fdb%2Fusers.rs&line=12)");
+    expect(linkCitations("[src/db/users.rs:15-40]", "r1", sources)).toBe("`src/db/users.rs:15-40` (unverified)");
+  });
   it("leaves existing links and non-citations alone", () => {
     expect(linkCitations("[a.rs:1](http://x) and [not a cite]", "r1", [])).toBe("[a.rs:1](http://x) and [not a cite]");
   });

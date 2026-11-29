@@ -206,9 +206,10 @@ pub fn citations(text: &str) -> Vec<(String, u32, u32)> {
 }
 
 /// Rewrite every `[path:a-b]` citation in one left-to-right pass with `f(path,
-/// a, b, raw)`. A citation that is already a Markdown link (`[…](…)`) is kept
-/// as is, so rewriting twice never nests links.
-pub fn rewrite_citations(text: &str, mut f: impl FnMut(&str, u32, u32, &str) -> String) -> String {
+/// a, b, raw, linked)`. A citation that is already a Markdown link
+/// (`[path:a-b](url)`) is passed whole as `raw` with `linked = true`, so it can
+/// be kept or replaced but is never linked twice.
+pub fn rewrite_citations(text: &str, mut f: impl FnMut(&str, u32, u32, &str, bool) -> String) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(open) = rest.find('[') {
@@ -218,23 +219,25 @@ pub fn rewrite_citations(text: &str, mut f: impl FnMut(&str, u32, u32, &str) -> 
             out.push_str(after);
             return out;
         };
-        let raw = &after[..=close];
-        let linked = after[close + 1..].starts_with('(');
-        match (linked, citations(raw).into_iter().next()) {
-            (false, Some((path, a, b))) => out.push_str(&f(&path, a, b, raw)),
-            _ => out.push_str(raw),
+        // `[…](…)`: the citation and its link target together.
+        let link_end = after[close + 1..].starts_with('(').then(|| after[close + 1..].find(')').map(|e| close + 1 + e)).flatten();
+        let end = link_end.unwrap_or(close);
+        let raw = &after[..=end];
+        match citations(&after[..=close]).into_iter().next() {
+            Some((path, a, b)) => out.push_str(&f(&path, a, b, raw, link_end.is_some())),
+            None => out.push_str(raw),
         }
-        rest = &after[close + 1..];
+        rest = &after[end + 1..];
     }
     out.push_str(rest);
     out
 }
 
-/// Keep only citations that point at retrieved code: an unsupported one becomes
-/// plain text marked as unverified, so it is never shown as a link.
+/// Keep only citations that fall inside retrieved code: any other one (linked
+/// or not) becomes plain text marked as unverified, so it is never a link.
 pub fn drop_unsupported_citations(text: &str, hits: &[SearchHit]) -> String {
-    rewrite_citations(text, |path, a, b, raw| {
-        let ok = hits.iter().any(|h| h.location.path == path && h.location.lines.start <= b && h.location.lines.end >= a);
+    rewrite_citations(text, |path, a, b, raw, _linked| {
+        let ok = hits.iter().any(|h| h.location.path == path && h.location.lines.start <= a && h.location.lines.end >= b);
         if ok {
             raw.to_string()
         } else {
@@ -367,44 +370,44 @@ pub async fn answer_on_pull_request(state: &AppState, p: crate::jobs::AskPayload
     let key = format!("{}:{}:{}", repo.provider, repo.id, p.comment_id);
     let pr = state.db.find_pull_request(repo.id, p.pr_number).await?;
 
-    let (thread_id, pending_id) = match state.db.chat_message_by_key(&key).await? {
-        Some(question) => {
-            let msgs = state.db.chat_messages(question.thread_id).await?;
-            let next = msgs.iter().skip_while(|m| m.id != question.id).nth(1).filter(|m| m.role == "assistant");
-            match next {
-                Some(done) if done.status == "done" => {
-                    let a = stored_answer(done);
-                    crate::jobs::enqueue_reply(state, reply(render_reply(state, &repo, &a))).await?;
-                    return Ok(());
-                }
-                Some(unfinished) => (question.thread_id, unfinished.id),
-                None => (question.thread_id, state.db.add_chat_message(question.thread_id, "assistant", "", "pending").await?.id),
-            }
-        }
-        None => {
-            if let Some(reason) = crate::pipeline::limits::admit_question(state, &repo).await? {
-                crate::jobs::enqueue_reply(state, reply(reason)).await?;
+    let (thread_id, question_id, pending_id) = match state.db.chat_message_by_key(&key).await? {
+        // A retry: this question is already stored (and counted).
+        Some(question) => match state.db.chat_answer_for(question.id).await? {
+            Some(done) if done.status == "done" => {
+                let a = stored_answer(&done);
+                crate::jobs::enqueue_reply(state, reply(render_reply(state, &repo, &a))).await?;
                 return Ok(());
             }
+            Some(unfinished) => (question.thread_id, question.id, unfinished.id),
+            None => (question.thread_id, question.id, state.db.add_chat_answer(question.thread_id, question.id).await?.id),
+        },
+        None => {
             // One conversation per pull request and code host, so follow-ups keep context.
-            let thread = match pr.as_ref() {
+            let existing = match pr.as_ref() {
                 Some(x) => state.db.latest_pr_thread(x.id, &repo.provider).await?,
                 None => None,
             };
-            let thread = match thread {
+            let created = existing.is_none();
+            let thread = match existing {
                 Some(t) => t,
                 None => {
                     state.db.create_chat_thread(repo.org_id, repo.id, pr.as_ref().map(|x| x.id), None, &repo.provider, &p.question).await?
                 }
             };
-            let q = state.db.add_chat_message(thread.id, "user", &p.question, "done").await?;
-            state.db.set_chat_message_key(q.id, &key).await?;
-            (thread.id, state.db.add_chat_message(thread.id, "assistant", "", "pending").await?.id)
+            match crate::pipeline::limits::admit_and_ask(state, &repo, thread.id, &p.question, Some(&key)).await? {
+                Ok((q, a)) => (thread.id, q.id, a.id),
+                Err(reason) => {
+                    if created {
+                        state.db.delete_chat_thread(thread.id).await?;
+                    }
+                    crate::jobs::enqueue_reply(state, reply(reason)).await?;
+                    return Ok(());
+                }
+            }
         }
     };
     // History: everything in the conversation before this question.
-    let history: Vec<ChatMessageRow> =
-        state.db.chat_messages(thread_id).await?.into_iter().take_while(|m| m.external_key.as_deref() != Some(key.as_str())).collect();
+    let history: Vec<ChatMessageRow> = state.db.chat_messages(thread_id).await?.into_iter().take_while(|m| m.id != question_id).collect();
     let body = match answer(state, &repo, pr.as_ref(), &p.question, &history).await {
         Ok(a) => {
             state.db.finish_chat_message(pending_id, "done", &a.text, &sources_json(&a.sources), &a.providers, None).await?;
@@ -450,11 +453,11 @@ fn render_reply_with(cfg: &crate::config::AppConfig, repo: &RepoRow, a: &Answer)
             format!("{}/{}/{}/blob/{sha}/{path}#{lines}", cfg.github.web_base, repo.owner, repo.name)
         })
     };
-    let text = rewrite_citations(&a.text, |path, s, e, raw| {
+    let text = rewrite_citations(&a.text, |path, s, e, raw, linked| {
         let label = if s == e { format!("{path}:{s}") } else { format!("{path}:{s}-{e}") };
         match link(path, s, e) {
-            Some(url) => format!("[{label}]({url})"),
-            None => raw.to_string(),
+            Some(url) if !linked => format!("[{label}]({url})"),
+            _ => raw.to_string(),
         }
     });
     let short = &sha[..sha.len().min(7)];
@@ -563,6 +566,7 @@ mod tests {
             status: "done".into(),
             error: None,
             external_key: None,
+            answer_to: None,
             created_at: chrono::Utc::now(),
         };
         assert_eq!(search_query("where is login?", &[]), "where is login?");
@@ -580,7 +584,10 @@ mod tests {
     #[test]
     fn repeated_citations_are_each_linked_once() {
         let mut n = 0;
-        let out = rewrite_citations("[a.rs:1-2] then [a.rs:1-2] and [b.rs:3](http://x) [not one]", |p, a, b, _| {
+        let out = rewrite_citations("[a.rs:1-2] then [a.rs:1-2] and [b.rs:3](http://x) [not one]", |p, a, b, raw, linked| {
+            if linked {
+                return raw.to_string();
+            }
             n += 1;
             format!("[{p}:{a}-{b}](u{n})")
         });
@@ -592,5 +599,11 @@ mod tests {
         let hits = vec![hit("src/auth.rs", 1, 40)];
         let out = drop_unsupported_citations("Real [src/auth.rs:5-9], invented [src/made_up.rs:1-2].", &hits);
         assert_eq!(out, "Real [src/auth.rs:5-9], invented `src/made_up.rs:1-2` (not in the code MANTIS searched).");
+        // A model-written link is checked too, and a range must lie inside what was read.
+        let out = drop_unsupported_citations("[src/x.rs:1](http://evil) [src/auth.rs:30-60] [src/auth.rs:2](http://ok)", &hits);
+        assert_eq!(
+            out,
+            "`src/x.rs:1` (not in the code MANTIS searched) `src/auth.rs:30-60` (not in the code MANTIS searched) [src/auth.rs:2](http://ok)"
+        );
     }
 }

@@ -791,25 +791,19 @@ async fn installation_takes_over_a_read_only_repo() {
 
 #[tokio::test]
 async fn chat_threads_messages_and_counts() {
+    use mantis_db::chat::Admission;
     let db = db().await;
     let (org, repo) = org_repo(&db).await;
     let since = chrono::Utc::now() - chrono::Duration::minutes(1);
-    let t = db.create_chat_thread(org, repo.id, None, None, "dashboard", "Where is login handled?").await.unwrap();
-    db.add_chat_message(t.id, "user", "Where is login handled?", "done").await.unwrap();
-    let a = db.add_chat_message(t.id, "assistant", "", "pending").await.unwrap();
-    // Admission counts durable usage rows, atomically with the insert.
-    use mantis_db::chat::Admission;
     let month = since - chrono::Duration::days(40);
-    assert_eq!(db.admit_question(org, since, 2, month, 0).await.unwrap(), Admission::Admitted);
-    assert_eq!(db.admit_question(org, since, 2, month, 0).await.unwrap(), Admission::Admitted);
-    assert_eq!(db.admit_question(org, since, 2, month, 0).await.unwrap(), Admission::DailyLimit);
-    assert_eq!(db.count_chat_usage(since, Some(org)).await.unwrap(), 2, "a refused question is not recorded");
-    let other = db.create_org("Other", &uniq("org")).await.unwrap().id;
-    assert_eq!(db.admit_question(other, since, 2, month, 0).await.unwrap(), Admission::Admitted, "daily is per organization");
-    // Concurrent admissions never exceed the limit.
-    let busy = db.create_org("Busy", &uniq("org")).await.unwrap().id;
-    let results = futures::future::join_all((0..8).map(|_| db.admit_question(busy, since, 3, month, 0))).await;
-    assert_eq!(results.iter().filter(|r| matches!(r, Ok(Admission::Admitted))).count(), 3);
+    let t = db.create_chat_thread(org, repo.id, None, None, "dashboard", "Where is login handled?").await.unwrap();
+    // Admission stores the question, its linked pending answer and a usage row together.
+    let (q, a) = db.admit_and_ask(org, t.id, "Where is login handled?", Some("github:r:42"), since, 2, month, 0).await.unwrap().unwrap();
+    assert_eq!((q.role.as_str(), a.role.as_str(), a.status.as_str(), a.answer_to), ("user", "assistant", "pending", Some(q.id)));
+    assert_eq!(db.chat_message_by_key("github:r:42").await.unwrap().map(|m| m.id), Some(q.id));
+    assert_eq!(db.chat_answer_for(q.id).await.unwrap().map(|m| m.id), Some(a.id));
+    // A retry asking for a fresh answer to the same question gets the existing one.
+    assert_eq!(db.add_chat_answer(t.id, q.id).await.unwrap().id, a.id);
     db.finish_chat_message(
         a.id,
         "done",
@@ -821,16 +815,29 @@ async fn chat_threads_messages_and_counts() {
     .await
     .unwrap();
     let msgs = db.chat_messages(t.id).await.unwrap();
-    assert_eq!(msgs.iter().map(|m| m.role.as_str()).collect::<Vec<_>>(), ["user", "assistant"]);
     assert_eq!((msgs[1].status.as_str(), msgs[1].providers.clone()), ("done", vec!["anthropic:x".to_string()]));
     assert_eq!(db.list_chat_threads(repo.id, None, 10).await.unwrap().len(), 1);
+    // Limits: the second question takes the last daily slot; a refused one leaves nothing behind.
+    db.admit_and_ask(org, t.id, "second", None, since, 2, month, 0).await.unwrap().unwrap();
+    assert_eq!(db.admit_and_ask(org, t.id, "third", None, since, 2, month, 0).await.unwrap().unwrap_err(), Admission::DailyLimit);
+    assert_eq!(db.count_chat_usage(since, Some(org)).await.unwrap(), 2);
+    assert_eq!(db.chat_messages(t.id).await.unwrap().len(), 4, "the refused question was not stored");
+    // Daily limits are per organization; concurrent admissions never exceed the limit.
+    let busy = db.create_org("Busy", &uniq("org")).await.unwrap().id;
+    let bt = db.create_chat_thread(busy, repo.id, None, None, "dashboard", "busy").await.unwrap();
+    let results = futures::future::join_all((0..8).map(|i| {
+        let q = format!("q{i}");
+        let db = db.clone();
+        async move { db.admit_and_ask(busy, bt.id, &q, None, since, 3, month, 0).await }
+    }))
+    .await;
+    assert_eq!(results.iter().filter(|r| matches!(r, Ok(Ok(_)))).count(), 3);
     // A pending answer from before a restart is marked failed.
-    let b = db.add_chat_message(t.id, "assistant", "", "pending").await.unwrap();
+    let (_, stale) = db.admit_and_ask(org, t.id, "stale?", None, since, 0, month, 0).await.unwrap().unwrap();
     assert!(db.fail_stale_chat_answers(chrono::Utc::now() + chrono::Duration::seconds(1)).await.unwrap() >= 1);
-    assert_eq!(db.chat_messages(t.id).await.unwrap().iter().find(|m| m.id == b.id).unwrap().status, "failed");
-    db.set_chat_message_key(msgs[0].id, "github:r:42").await.unwrap();
-    assert_eq!(db.chat_message_by_key("github:r:42").await.unwrap().map(|m| m.id), Some(msgs[0].id));
+    assert_eq!(db.chat_answer_for(stale.answer_to.unwrap()).await.unwrap().unwrap().status, "failed");
+    // Deleting a conversation keeps its usage.
     db.delete_chat_thread(t.id).await.unwrap();
     assert!(db.chat_messages(t.id).await.unwrap().is_empty());
-    assert_eq!(db.count_chat_usage(since, Some(org)).await.unwrap(), 2, "deleting a conversation keeps its usage");
+    assert_eq!(db.count_chat_usage(since, Some(org)).await.unwrap(), 3);
 }

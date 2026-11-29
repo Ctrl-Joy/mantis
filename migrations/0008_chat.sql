@@ -31,6 +31,9 @@ CREATE INDEX chat_messages_thread_idx ON chat_messages (thread_id, created_at);
 -- A `@mantis ask` question is stored once per source comment, so a retried
 -- answer job reuses it instead of asking the model again.
 ALTER TABLE chat_messages ADD COLUMN external_key TEXT UNIQUE;
+-- An answer points at the question it answers (conversations can interleave).
+ALTER TABLE chat_messages ADD COLUMN answer_to UUID REFERENCES chat_messages(id) ON DELETE CASCADE;
+CREATE UNIQUE INDEX chat_messages_answer_to_idx ON chat_messages (answer_to) WHERE answer_to IS NOT NULL;
 
 -- One row per admitted question. Limits count these, so deleting a
 -- conversation never gives the allowance back.
