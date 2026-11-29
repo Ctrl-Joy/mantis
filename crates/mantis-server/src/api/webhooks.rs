@@ -270,7 +270,13 @@ async fn handle(state: &AppState, ev: WebhookEvent) -> ApiResult<(&'static str, 
                 MantisCommand::Ask(question) => {
                     jobs::enqueue_answer(
                         state,
-                        jobs::AskPayload { repo_id: repo.id, pr_number: number, comment_id: e.comment.id, question },
+                        jobs::AskPayload {
+                            repo_id: repo.id,
+                            pr_number: number,
+                            comment_id: e.comment.id,
+                            question,
+                            asker: Some(e.comment.user.login.clone()),
+                        },
                     )
                     .await?;
                     Ok(("processed", "question queued".into()))

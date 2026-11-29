@@ -205,7 +205,7 @@ async fn command(
             Ok(("ignored", "ask: author write access not confirmed".into()))
         }
         MantisCommand::Ask(question) => {
-            jobs::enqueue_answer(state, jobs::AskPayload { repo_id: repo.id, pr_number, comment_id, question }).await?;
+            jobs::enqueue_answer(state, jobs::AskPayload { repo_id: repo.id, pr_number, comment_id, question, asker: None }).await?;
             Ok(("processed", "question queued".into()))
         }
         MantisCommand::Help | MantisCommand::Unknown(_) => {

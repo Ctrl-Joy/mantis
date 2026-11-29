@@ -88,6 +88,9 @@ pub struct AskPayload {
     pub pr_number: i32,
     pub comment_id: i64,
     pub question: String,
+    /// Login of the person who asked, so the answer can address them.
+    #[serde(default)]
+    pub asker: Option<String>,
 }
 
 pub async fn enqueue_answer(state: &AppState, p: AskPayload) -> Result<(Job, bool)> {
