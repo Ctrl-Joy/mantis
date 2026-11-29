@@ -218,16 +218,22 @@ impl GitRepo {
     /// Paths that are not valid UTF-8 are skipped: a lossy conversion could
     /// alias two distinct git paths to one name.
     pub(crate) fn walk_blobs(tree: &gix::Tree<'_>) -> Result<Vec<BlobEntry>> {
+        Ok(Self::walk_raw_blobs(tree)?
+            .into_iter()
+            .filter_map(|(raw, id, executable)| Some(BlobEntry { path: String::from_utf8(raw).ok()?, id, executable }))
+            .collect())
+    }
+
+    /// Like [`Self::walk_blobs`], but keeps every path as raw bytes (git paths
+    /// need not be UTF-8).
+    fn walk_raw_blobs(tree: &gix::Tree<'_>) -> Result<Vec<(Vec<u8>, ObjectId, bool)>> {
         let mut recorder = gix::traverse::tree::Recorder::default();
         tree.traverse().breadthfirst(&mut recorder).map_err(git_err)?;
         Ok(recorder
             .records
             .into_iter()
             .filter(|e| e.mode.is_blob())
-            .filter_map(|e| {
-                let path = std::str::from_utf8(e.filepath.as_ref()).ok()?.to_owned();
-                Some(BlobEntry { path, id: e.oid, executable: e.mode.is_executable() })
-            })
+            .map(|e| (Vec::from(e.filepath.as_slice()), e.oid, e.mode.is_executable()))
             .collect())
     }
 
@@ -310,7 +316,9 @@ impl GitRepo {
 
     /// Write every regular file of commit `sha` under `dest` (which must be
     /// empty or not exist). Symlinks and submodules are skipped; any path that
-    /// could escape `dest` aborts the export.
+    /// could escape `dest` aborts the export. Paths are exported byte-for-byte
+    /// on Unix, so non-UTF-8 names are kept; elsewhere such a path is an error
+    /// rather than a silently incomplete export.
     pub fn export_tree(&self, sha: &str, dest: &Path) -> Result<()> {
         if dest.exists() {
             let mut it = std::fs::read_dir(dest).map_err(|e| MantisError::Git(format!("export dest: {e}")))?;
@@ -321,22 +329,47 @@ impl GitRepo {
         std::fs::create_dir_all(dest).map_err(|e| MantisError::Git(format!("create {}: {e}", dest.display())))?;
         let repo = self.repo();
         let tree = Self::tree_of(&repo, sha)?;
-        for entry in Self::walk_blobs(&tree)? {
-            let rel = safe_relative(&entry.path)
-                .ok_or_else(|| MantisError::Invalid(format!("refusing unsafe path in tree: {:?}", entry.path)))?;
+        for (raw, id, executable) in Self::walk_raw_blobs(&tree)? {
+            let shown = String::from_utf8_lossy(&raw).into_owned();
+            let rel = safe_relative_bytes(&raw)
+                .ok_or_else(|| MantisError::Invalid(format!("refusing unsafe or unrepresentable path in tree: {shown:?}")))?;
             let target = dest.join(rel);
             if let Some(parent) = target.parent() {
                 std::fs::create_dir_all(parent).map_err(|e| MantisError::Git(format!("create {}: {e}", parent.display())))?;
             }
-            let blob = repo.find_object(entry.id).map_err(git_err)?;
+            let blob = repo.find_object(id).map_err(git_err)?;
             std::fs::write(&target, &blob.data).map_err(|e| MantisError::Git(format!("write {}: {e}", target.display())))?;
             #[cfg(unix)]
-            if entry.executable {
+            if executable {
                 use std::os::unix::fs::PermissionsExt;
                 let _ = std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755));
             }
         }
         Ok(())
+    }
+}
+
+/// [`safe_relative`] for raw git path bytes. On Unix any bytes are a valid
+/// file name; elsewhere the path must be UTF-8.
+pub(crate) fn safe_relative_bytes(raw: &[u8]) -> Option<PathBuf> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        if raw.is_empty() || raw.contains(&b'\\') || raw.contains(&0) {
+            return None;
+        }
+        let mut out = PathBuf::new();
+        for c in Path::new(std::ffi::OsStr::from_bytes(raw)).components() {
+            match c {
+                Component::Normal(s) if !s.eq_ignore_ascii_case(".git") => out.push(s),
+                _ => return None,
+            }
+        }
+        Some(out)
+    }
+    #[cfg(not(unix))]
+    {
+        safe_relative(std::str::from_utf8(raw).ok()?)
     }
 }
 

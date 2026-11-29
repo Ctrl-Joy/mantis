@@ -201,3 +201,30 @@ fn grepo_is_send_sync() {
     fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<GitRepo>();
 }
+
+/// Git paths need not be UTF-8. Listing skips such a path (it cannot be a
+/// `String` without aliasing), but exporting keeps it byte-for-byte on Unix,
+/// so a sandbox worktree is complete.
+#[cfg(unix)]
+#[test]
+fn export_keeps_non_utf8_paths() {
+    use std::os::unix::ffi::OsStrExt;
+    let tmp = tempfile::tempdir().unwrap();
+    git(tmp.path(), &["init", "-q", "-b", "main"]);
+    let raw = std::ffi::OsStr::from_bytes(b"src-\xff.rs");
+    std::fs::write(tmp.path().join(raw), b"fn raw() {}\n").unwrap();
+    write(tmp.path(), "src-\u{fffd}.rs", b"fn lookalike() {}\n");
+    git(tmp.path(), &["add", "-A"]);
+    git(tmp.path(), &["commit", "-qm", "names"]);
+    let sha = git(tmp.path(), &["rev-parse", "HEAD"]);
+    let repo = GitRepo::open(tmp.path()).unwrap();
+
+    let listed: Vec<String> = repo.list_files(&sha).unwrap().into_iter().map(|e| e.path).collect();
+    assert_eq!(listed, vec!["src-\u{fffd}.rs".to_string()], "non-UTF-8 path skipped, no alias");
+
+    let out = tempfile::tempdir().unwrap();
+    let dest = out.path().join("tree");
+    repo.export_tree(&sha, &dest).unwrap();
+    assert_eq!(std::fs::read(dest.join(raw)).unwrap(), b"fn raw() {}\n");
+    assert_eq!(std::fs::read(dest.join("src-\u{fffd}.rs")).unwrap(), b"fn lookalike() {}\n");
+}
