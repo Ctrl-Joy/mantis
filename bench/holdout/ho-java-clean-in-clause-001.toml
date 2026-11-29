@@ -1,0 +1,130 @@
+id = "ho-java-clean-in-clause-001"
+language = "java"
+kind = "clean"
+title = "Look up many products by SKU in one query"
+description = "The cart service fetched products one SKU at a time. `ProductDao.findBySkus` loads them with a single `IN (...)` query, binding one placeholder per SKU, and the controller caps requests at 200 distinct SKUs."
+
+[[files]]
+path = "src/main/java/com/acme/catalog/ProductDao.java"
+base = '''
+package com.acme.catalog;
+
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.Optional;
+import javax.sql.DataSource;
+
+public class ProductDao {
+    private final DataSource dataSource;
+
+    public ProductDao(DataSource dataSource) {
+        this.dataSource = dataSource;
+    }
+
+    public Optional<Product> findBySku(String sku) throws SQLException {
+        String sql = "SELECT sku, name, price_cents FROM products WHERE sku = ?";
+        try (Connection c = dataSource.getConnection();
+                PreparedStatement ps = c.prepareStatement(sql)) {
+            ps.setString(1, sku);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) {
+                    return Optional.empty();
+                }
+                return Optional.of(new Product(rs.getString("sku"), rs.getString("name"), rs.getLong("price_cents")));
+            }
+        }
+    }
+}
+'''
+head = '''
+package com.acme.catalog;
+
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.List;
+import java.util.Optional;
+import javax.sql.DataSource;
+
+public class ProductDao {
+    private final DataSource dataSource;
+
+    public ProductDao(DataSource dataSource) {
+        this.dataSource = dataSource;
+    }
+
+    public Optional<Product> findBySku(String sku) throws SQLException {
+        List<Product> found = findBySkus(List.of(sku));
+        return found.isEmpty() ? Optional.empty() : Optional.of(found.get(0));
+    }
+
+    /** Products for the given SKUs, in no particular order; unknown SKUs are skipped. */
+    public List<Product> findBySkus(Collection<String> skus) throws SQLException {
+        if (skus.isEmpty()) {
+            return List.of();
+        }
+        String placeholders = String.join(", ", Collections.nCopies(skus.size(), "?"));
+        String sql = "SELECT sku, name, price_cents FROM products WHERE sku IN (" + placeholders + ")";
+        try (Connection c = dataSource.getConnection();
+                PreparedStatement ps = c.prepareStatement(sql)) {
+            int i = 1;
+            for (String sku : skus) {
+                ps.setString(i++, sku);
+            }
+            List<Product> result = new ArrayList<>();
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    result.add(new Product(rs.getString("sku"), rs.getString("name"), rs.getLong("price_cents")));
+                }
+            }
+            return result;
+        }
+    }
+}
+'''
+
+[[files]]
+path = "src/main/java/com/acme/catalog/ProductController.java"
+head = '''
+package com.acme.catalog;
+
+import java.sql.SQLException;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
+
+@RestController
+public class ProductController {
+    static final int MAX_SKUS = 200;
+
+    private final ProductDao dao;
+
+    public ProductController(ProductDao dao) {
+        this.dao = dao;
+    }
+
+    @PostMapping("/products/lookup")
+    public List<Product> lookup(@RequestBody List<String> skus) throws SQLException {
+        if (skus == null || skus.isEmpty()) {
+            return List.of();
+        }
+        Set<String> distinct = new LinkedHashSet<>(skus);
+        distinct.remove(null);
+        if (distinct.size() > MAX_SKUS) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "at most " + MAX_SKUS + " skus per request");
+        }
+        return dao.findBySkus(distinct);
+    }
+}
+'''

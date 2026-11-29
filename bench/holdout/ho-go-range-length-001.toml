@@ -1,0 +1,210 @@
+id = "ho-go-range-length-001"
+language = "go"
+kind = "bug"
+title = "Return range length from httprange.Parse; cap text previews"
+description = "Every caller of `httprange.Parse` computed `end - start + 1` itself before building an `io.SectionReader`, so `Parse` now returns the first offset and the number of bytes in the range. The download handler is updated accordingly. Text previews are also capped at 64 KiB so a huge range cannot allocate an arbitrarily large buffer."
+
+[[files]]
+path = "internal/httprange/range.go"
+base = '''
+package httprange
+
+import (
+	"errors"
+	"strconv"
+	"strings"
+)
+
+var ErrUnsatisfiable = errors.New("range not satisfiable")
+
+// Parse parses a single "bytes=start-end" Range header against a resource of
+// the given size. It returns the first and last byte offsets, inclusive.
+func Parse(header string, size int64) (int64, int64, error) {
+	spec, ok := strings.CutPrefix(header, "bytes=")
+	if !ok || strings.Contains(spec, ",") {
+		return 0, 0, ErrUnsatisfiable
+	}
+	startStr, endStr, ok := strings.Cut(spec, "-")
+	if !ok || startStr == "" {
+		return 0, 0, ErrUnsatisfiable
+	}
+	start, err := strconv.ParseInt(startStr, 10, 64)
+	if err != nil || start < 0 || start >= size {
+		return 0, 0, ErrUnsatisfiable
+	}
+	end := size - 1
+	if endStr != "" {
+		end, err = strconv.ParseInt(endStr, 10, 64)
+		if err != nil || end < start {
+			return 0, 0, ErrUnsatisfiable
+		}
+		if end > size-1 {
+			end = size - 1
+		}
+	}
+	return start, end, nil
+}
+'''
+head = '''
+package httprange
+
+import (
+	"errors"
+	"strconv"
+	"strings"
+)
+
+var ErrUnsatisfiable = errors.New("range not satisfiable")
+
+// Parse parses a single "bytes=start-end" Range header against a resource of
+// the given size. It returns the offset of the first byte and the number of
+// bytes in the range.
+func Parse(header string, size int64) (int64, int64, error) {
+	spec, ok := strings.CutPrefix(header, "bytes=")
+	if !ok || strings.Contains(spec, ",") {
+		return 0, 0, ErrUnsatisfiable
+	}
+	startStr, endStr, ok := strings.Cut(spec, "-")
+	if !ok || startStr == "" {
+		return 0, 0, ErrUnsatisfiable
+	}
+	start, err := strconv.ParseInt(startStr, 10, 64)
+	if err != nil || start < 0 || start >= size {
+		return 0, 0, ErrUnsatisfiable
+	}
+	end := size - 1
+	if endStr != "" {
+		end, err = strconv.ParseInt(endStr, 10, 64)
+		if err != nil || end < start {
+			return 0, 0, ErrUnsatisfiable
+		}
+		if end > size-1 {
+			end = size - 1
+		}
+	}
+	return start, end - start + 1, nil
+}
+'''
+
+[[files]]
+path = "internal/files/download.go"
+base = '''
+package files
+
+import (
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"strconv"
+
+	"example.com/app/internal/httprange"
+)
+
+func serveRange(w http.ResponseWriter, r *http.Request, f *os.File, size int64) {
+	start, end, err := httprange.Parse(r.Header.Get("Range"), size)
+	if err != nil {
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", size))
+		http.Error(w, err.Error(), http.StatusRequestedRangeNotSatisfiable)
+		return
+	}
+	length := end - start + 1
+	w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, size))
+	w.Header().Set("Content-Length", strconv.FormatInt(length, 10))
+	w.WriteHeader(http.StatusPartialContent)
+	_, _ = io.Copy(w, io.NewSectionReader(f, start, length))
+}
+'''
+head = '''
+package files
+
+import (
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"strconv"
+
+	"example.com/app/internal/httprange"
+)
+
+func serveRange(w http.ResponseWriter, r *http.Request, f *os.File, size int64) {
+	start, length, err := httprange.Parse(r.Header.Get("Range"), size)
+	if err != nil {
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", size))
+		http.Error(w, err.Error(), http.StatusRequestedRangeNotSatisfiable)
+		return
+	}
+	end := start + length - 1
+	w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, size))
+	w.Header().Set("Content-Length", strconv.FormatInt(length, 10))
+	w.WriteHeader(http.StatusPartialContent)
+	_, _ = io.Copy(w, io.NewSectionReader(f, start, length))
+}
+'''
+
+[[files]]
+path = "internal/files/preview.go"
+base = '''
+package files
+
+import (
+	"io"
+	"os"
+
+	"example.com/app/internal/httprange"
+)
+
+// previewChunk returns the bytes of f selected by a Range header, for the
+// text preview pane.
+func previewChunk(f *os.File, header string, size int64) ([]byte, error) {
+	start, end, err := httprange.Parse(header, size)
+	if err != nil {
+		return nil, err
+	}
+	buf := make([]byte, end-start+1)
+	n, err := f.ReadAt(buf, start)
+	if err != nil && err != io.EOF {
+		return nil, err
+	}
+	return buf[:n], nil
+}
+'''
+head = '''
+package files
+
+import (
+	"io"
+	"os"
+
+	"example.com/app/internal/httprange"
+)
+
+const maxPreviewBytes = 64 << 10
+
+// previewChunk returns the bytes of f selected by a Range header, for the
+// text preview pane, truncated to maxPreviewBytes.
+func previewChunk(f *os.File, header string, size int64) ([]byte, error) {
+	start, end, err := httprange.Parse(header, size)
+	if err != nil {
+		return nil, err
+	}
+	want := end - start + 1
+	if want > maxPreviewBytes {
+		want = maxPreviewBytes
+	}
+	buf := make([]byte, want)
+	n, err := f.ReadAt(buf, start)
+	if err != nil && err != io.EOF {
+		return nil, err
+	}
+	return buf[:n], nil
+}
+'''
+
+[[bugs]]
+path = "internal/files/preview.go"
+line_contains = "want := end - start + 1"
+categories = ["api_contract", "regression", "logic_error"]
+severity = "high"
+summary = "`Parse` now returns (start, length), but `previewChunk` still treats the second value as the inclusive end offset; for any range not starting at 0 the computed size is wrong, and when start exceeds the length (e.g. `bytes=1000-1099`) it is negative and `make` panics."

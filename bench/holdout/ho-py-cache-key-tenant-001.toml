@@ -1,0 +1,79 @@
+id = "ho-py-cache-key-tenant-001"
+language = "python"
+kind = "bug"
+title = "Cache dashboard report results for five minutes"
+description = "Dashboard widgets re-run the same report query several times per page load. `run_report` now keeps results in an in-process cache for five minutes, with a size cap so the process cannot grow without bound. Callers get a fresh copy of the rows so they can mutate them safely."
+
+[[files]]
+path = "reports/service.py"
+base = '''
+from dataclasses import dataclass
+from datetime import date
+
+from reports import queries
+
+
+@dataclass(frozen=True)
+class ReportRequest:
+    tenant_id: int
+    report: str
+    start: date
+    end: date
+
+
+def run_report(req: ReportRequest) -> list[dict]:
+    if req.end < req.start:
+        raise ValueError("end must not be before start")
+    rows = queries.fetch(req.report, req.tenant_id, req.start, req.end)
+    return [dict(r) for r in rows]
+'''
+head = '''
+import time
+from dataclasses import dataclass
+from datetime import date
+from threading import Lock
+
+from reports import queries
+
+CACHE_TTL_SECONDS = 300
+MAX_ENTRIES = 2000
+
+_cache: dict[tuple, tuple[float, list[dict]]] = {}
+_cache_lock = Lock()
+
+
+@dataclass(frozen=True)
+class ReportRequest:
+    tenant_id: int
+    report: str
+    start: date
+    end: date
+
+
+def _cache_key(req: ReportRequest) -> tuple:
+    return (req.report, req.start.isoformat(), req.end.isoformat())
+
+
+def run_report(req: ReportRequest) -> list[dict]:
+    if req.end < req.start:
+        raise ValueError("end must not be before start")
+    key = _cache_key(req)
+    now = time.monotonic()
+    with _cache_lock:
+        hit = _cache.get(key)
+        if hit is not None and now - hit[0] < CACHE_TTL_SECONDS:
+            return [dict(r) for r in hit[1]]
+    rows = [dict(r) for r in queries.fetch(req.report, req.tenant_id, req.start, req.end)]
+    with _cache_lock:
+        if len(_cache) >= MAX_ENTRIES:
+            _cache.clear()
+        _cache[key] = (now, rows)
+    return [dict(r) for r in rows]
+'''
+
+[[bugs]]
+path = "reports/service.py"
+line_contains = "return (req.report, req.start.isoformat(), req.end.isoformat())"
+categories = ["auth_z", "state_management", "logic_error"]
+severity = "high"
+summary = "The cache key omits tenant_id, so a tenant requesting the same report and date range within five minutes of another tenant receives that other tenant's cached rows (cross-tenant data leak)."

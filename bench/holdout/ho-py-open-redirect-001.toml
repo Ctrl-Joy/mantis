@@ -1,0 +1,66 @@
+id = "ho-py-open-redirect-001"
+language = "python"
+kind = "bug"
+title = "Return users to the page they were on after signing in"
+description = "Protected pages already redirect to `/login?next=<path>`. After a successful login we now send the user back to `next` when it is a local path, and fall back to the dashboard otherwise."
+
+[[files]]
+path = "accounts/views.py"
+base = '''
+from flask import Blueprint, flash, redirect, render_template, request, url_for
+from flask_login import login_user
+
+from accounts.forms import LoginForm
+from accounts.models import User
+
+bp = Blueprint("auth", __name__)
+
+
+@bp.route("/login", methods=["GET", "POST"])
+def login():
+    form = LoginForm()
+    if form.validate_on_submit():
+        user = User.query.filter_by(email=form.email.data.lower()).first()
+        if user is None or not user.check_password(form.password.data):
+            flash("Invalid email or password.")
+            return render_template("auth/login.html", form=form), 401
+        login_user(user, remember=form.remember.data)
+        return redirect(url_for("dashboard.home"))
+    return render_template("auth/login.html", form=form)
+'''
+head = '''
+from flask import Blueprint, flash, redirect, render_template, request, url_for
+from flask_login import login_user
+
+from accounts.forms import LoginForm
+from accounts.models import User
+
+bp = Blueprint("auth", __name__)
+
+
+def _local_target(target: str | None) -> str:
+    if not target or not target.startswith("/"):
+        return url_for("dashboard.home")
+    return target
+
+
+@bp.route("/login", methods=["GET", "POST"])
+def login():
+    form = LoginForm()
+    next_url = request.args.get("next")
+    if form.validate_on_submit():
+        user = User.query.filter_by(email=form.email.data.lower()).first()
+        if user is None or not user.check_password(form.password.data):
+            flash("Invalid email or password.")
+            return render_template("auth/login.html", form=form, next=next_url), 401
+        login_user(user, remember=form.remember.data)
+        return redirect(_local_target(next_url))
+    return render_template("auth/login.html", form=form, next=next_url)
+'''
+
+[[bugs]]
+path = "accounts/views.py"
+line_contains = "if not target or not target.startswith(\"/\"):"
+categories = ["insecure_config", "injection", "logic_error"]
+severity = "medium"
+summary = "A `next` value such as `//evil.example/login` (or `/\\evil.example`) starts with `/` but is a protocol-relative URL to another host, so the post-login redirect is an open redirect usable for phishing."

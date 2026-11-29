@@ -1,0 +1,58 @@
+id = "ho-js-date-utc-parse-001"
+language = "javascript"
+kind = "bug"
+title = "Friendlier due dates in the task list"
+description = "The task list showed raw `YYYY-MM-DD` due dates. `formatDueDate` now shows Today / Tomorrow / Yesterday for nearby dates and a short weekday plus day of month otherwise, relative to the viewer's local day."
+
+[[files]]
+path = "web/src/format.js"
+base = '''
+export function formatDuration(minutes) {
+  if (!Number.isFinite(minutes) || minutes < 0) return "";
+  const h = Math.floor(minutes / 60);
+  const m = Math.round(minutes % 60);
+  if (h === 0) return `${m}m`;
+  return m === 0 ? `${h}h` : `${h}h ${m}m`;
+}
+
+/**
+ * Format a task's due date ("YYYY-MM-DD", from the API) for the task list.
+ */
+export function formatDueDate(isoDate) {
+  return isoDate || "";
+}
+'''
+head = '''
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export function formatDuration(minutes) {
+  if (!Number.isFinite(minutes) || minutes < 0) return "";
+  const h = Math.floor(minutes / 60);
+  const m = Math.round(minutes % 60);
+  if (h === 0) return `${m}m`;
+  return m === 0 ? `${h}h` : `${h}h ${m}m`;
+}
+
+/**
+ * Format a task's due date ("YYYY-MM-DD", from the API) for the task list,
+ * relative to the viewer's local calendar day.
+ */
+export function formatDueDate(isoDate, now = new Date()) {
+  if (!isoDate) return "";
+  const due = new Date(isoDate);
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const days = Math.round((due.getTime() - today.getTime()) / DAY_MS);
+  if (days === 0) return "Today";
+  if (days === 1) return "Tomorrow";
+  if (days === -1) return "Yesterday";
+  return `${WEEKDAYS[due.getDay()]} ${due.getDate()}`;
+}
+'''
+
+[[bugs]]
+path = "web/src/format.js"
+line_contains = "const due = new Date(isoDate);"
+categories = ["logic_error", "edge_case"]
+severity = "medium"
+summary = "`new Date(\"YYYY-MM-DD\")` parses a date-only string as UTC midnight, while `today` and `getDay()/getDate()` use local time; for viewers west of UTC every date outside yesterday/today/tomorrow is labelled with the previous weekday and day of month (a task due Fri 4 Dec shows \"Thu 3\")."

@@ -1,0 +1,66 @@
+id = "ho-ts-cursor-direction-001"
+language = "typescript"
+kind = "bug"
+title = "Switch the activity feed to cursor pagination"
+description = "Offset pagination got slow for long feeds and skipped or repeated items while new activity arrived. `feedPage` now takes the `nextCursor` returned by the previous page (the id of its last item) and returns items newest first."
+
+[[files]]
+path = "src/feed/feed.ts"
+base = '''
+import { db } from "../db";
+
+export interface FeedItem {
+  id: number;
+  userId: string;
+  kind: string;
+  createdAt: Date;
+}
+
+export async function feedPage(userId: string, page = 1, limit = 50) {
+  const take = Math.min(Math.max(limit, 1), 100);
+  const items: FeedItem[] = await db.activity.findMany({
+    where: { userId },
+    orderBy: { id: "desc" },
+    skip: (Math.max(page, 1) - 1) * take,
+    take,
+  });
+  return { items, page };
+}
+'''
+head = '''
+import { db } from "../db";
+
+export interface FeedItem {
+  id: number;
+  userId: string;
+  kind: string;
+  createdAt: Date;
+}
+
+export interface FeedPage {
+  items: FeedItem[];
+  nextCursor: number | null;
+}
+
+export async function feedPage(userId: string, cursor?: number, limit = 50): Promise<FeedPage> {
+  const take = Math.min(Math.max(limit, 1), 100);
+  const rows: FeedItem[] = await db.activity.findMany({
+    where: {
+      userId,
+      ...(cursor !== undefined ? { id: { gt: cursor } } : {}),
+    },
+    orderBy: { id: "desc" },
+    take: take + 1,
+  });
+  const items = rows.slice(0, take);
+  const nextCursor = rows.length > take ? items[items.length - 1].id : null;
+  return { items, nextCursor };
+}
+'''
+
+[[bugs]]
+path = "src/feed/feed.ts"
+line_contains = "...(cursor !== undefined ? { id: { gt: cursor } } : {}),"
+categories = ["logic_error", "edge_case"]
+severity = "medium"
+summary = "Items are ordered by id descending, so the next page must have ids below the cursor (`lt`); with `gt` the second request returns the newest items again (page one repeated), and the feed never reaches older activity."

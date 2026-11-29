@@ -1,0 +1,98 @@
+id = "ho-go-goroutine-leak-001"
+language = "go"
+kind = "bug"
+title = "Time out slow geocoding lookups"
+description = "The geocoding vendor's SDK has no context support and occasionally hangs for minutes, which tied up checkout requests. `Lookup` now returns `ErrTimeout` after the configured timeout (or the request context's error if it is cancelled first) instead of waiting for the SDK."
+
+[[files]]
+path = "internal/geo/client.go"
+base = '''
+package geo
+
+import (
+	"context"
+	"time"
+)
+
+type Point struct {
+	Lat, Lng float64
+}
+
+// Backend is the vendor SDK; its calls do not accept a context.
+type Backend interface {
+	Geocode(address string) (Point, error)
+}
+
+type Client struct {
+	backend Backend
+	timeout time.Duration
+}
+
+func New(b Backend, timeout time.Duration) *Client {
+	return &Client{backend: b, timeout: timeout}
+}
+
+func (c *Client) Lookup(ctx context.Context, address string) (Point, error) {
+	return c.backend.Geocode(address)
+}
+'''
+head = '''
+package geo
+
+import (
+	"context"
+	"errors"
+	"time"
+)
+
+var ErrTimeout = errors.New("geocoding timed out")
+
+type Point struct {
+	Lat, Lng float64
+}
+
+// Backend is the vendor SDK; its calls do not accept a context.
+type Backend interface {
+	Geocode(address string) (Point, error)
+}
+
+type Client struct {
+	backend Backend
+	timeout time.Duration
+}
+
+func New(b Backend, timeout time.Duration) *Client {
+	return &Client{backend: b, timeout: timeout}
+}
+
+type lookupResult struct {
+	p   Point
+	err error
+}
+
+func (c *Client) Lookup(ctx context.Context, address string) (Point, error) {
+	ch := make(chan lookupResult)
+	go func() {
+		p, err := c.backend.Geocode(address)
+		ch <- lookupResult{p, err}
+	}()
+
+	timer := time.NewTimer(c.timeout)
+	defer timer.Stop()
+	select {
+	case res := <-ch:
+		return res.p, res.err
+	case <-timer.C:
+		return Point{}, ErrTimeout
+	case <-ctx.Done():
+		return Point{}, ctx.Err()
+	}
+}
+'''
+
+[[bugs]]
+path = "internal/geo/client.go"
+line_contains = "ch := make(chan lookupResult)"
+categories = ["concurrency", "resource_leak"]
+severity = "medium"
+summary = "The result channel is unbuffered, so after a timeout or cancellation nobody receives from it and the worker goroutine blocks forever on `ch <-` once the SDK returns; every slow lookup leaks a goroutine (a buffer of 1 is needed)."
