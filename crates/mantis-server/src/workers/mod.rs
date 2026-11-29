@@ -81,6 +81,11 @@ async fn maintenance(state: AppState, shutdown: CancellationToken) {
             Err(e) => tracing::warn!(error = %e, "reap failed"),
             _ => {}
         }
+        // Every 5 minutes (and right after start): review open PRs whose head was
+        // never reviewed — webhooks can be lost while the host sleeps or restarts.
+        if n.is_multiple_of(5) && state.github_app.is_some() {
+            github::schedule_catch_up(&state).await;
+        }
         if n.is_multiple_of(15) {
             let _ = state.db.purge_expired_sessions().await;
             if state.github_app.is_some() {
@@ -158,6 +163,7 @@ async fn dispatch(state: &AppState, job: &Job, cancel: CancellationToken) -> Res
         jobs::REBUILD_KNOWLEDGE => pipeline::knowledge::rebuild(state, payload::<jobs::RepoPayload>(job)?.repo_id).await.map(|_| ()),
         jobs::POLL_REACTIONS => github::poll_reactions(state, payload::<jobs::RepoPayload>(job)?.repo_id).await,
         jobs::REPLY_COMMAND => github::reply(state, payload(job)?).await,
+        jobs::CATCH_UP => github::catch_up(state, payload::<jobs::RepoPayload>(job)?.repo_id).await,
         other => Err(MantisError::Invalid(format!("unknown job kind '{other}'"))),
     }
 }

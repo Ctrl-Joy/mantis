@@ -14,8 +14,11 @@ pub const SYNC_INSTALLATION: &str = "sync_installation";
 pub const REBUILD_KNOWLEDGE: &str = "rebuild_knowledge";
 pub const POLL_REACTIONS: &str = "poll_reactions";
 pub const REPLY_COMMAND: &str = "reply_command";
+/// Reconcile open PRs with reviews (catches webhooks missed while asleep/down).
+pub const CATCH_UP: &str = "catch_up_reviews";
 
-pub const ALL_KINDS: [&str; 7] = [INDEX_REPO, REVIEW_PR, POST_REVIEW, SYNC_INSTALLATION, REBUILD_KNOWLEDGE, POLL_REACTIONS, REPLY_COMMAND];
+pub const ALL_KINDS: [&str; 8] =
+    [INDEX_REPO, REVIEW_PR, POST_REVIEW, SYNC_INSTALLATION, REBUILD_KNOWLEDGE, POLL_REACTIONS, REPLY_COMMAND, CATCH_UP];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IndexPayload {

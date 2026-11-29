@@ -171,7 +171,13 @@ impl AppConfig {
         let cfg = Self {
             database_url: Secret::new(var("DATABASE_URL").unwrap_or_else(|| "postgres://postgres@localhost:5432/mantis".into())),
             redis_url: var("REDIS_URL"),
-            bind: parse_or("MANTIS_BIND", "127.0.0.1:8080".parse().expect("valid default"))?,
+            // PaaS hosts (Render, Railway, Koyeb, ...) pass the port to listen on in `PORT`.
+            bind: match var("PORT") {
+                Some(p) => {
+                    format!("0.0.0.0:{}", p.parse::<u16>().map_err(|e| anyhow::anyhow!("PORT={p}: {e}"))?).parse().expect("valid addr")
+                }
+                None => parse_or("MANTIS_BIND", "127.0.0.1:8080".parse().expect("valid default"))?,
+            },
             cookie_secure: bool_or("MANTIS_COOKIE_SECURE", public_url.starts_with("https://"))?,
             public_url: public_url.trim_end_matches('/').to_string(),
             web_origin: var("MANTIS_WEB_ORIGIN").unwrap_or_else(|| "http://localhost:5173".into()).trim_end_matches('/').to_string(),

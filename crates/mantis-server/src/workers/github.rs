@@ -268,3 +268,72 @@ pub async fn reply(state: &AppState, p: jobs::ReplyPayload) -> Result<()> {
     }
     Ok(())
 }
+
+pub async fn schedule_catch_up(state: &AppState) {
+    let Ok(repos) = state.db.repos_by_provider("github").await else { return };
+    for r in repos.into_iter().filter(|r| r.status != "disabled") {
+        let _ =
+            jobs::enqueue(state, &NewJob::new(jobs::CATCH_UP, json!({"repo_id": r.id})).dedupe(format!("catchup:{}", r.id)).priority(-3))
+                .await;
+    }
+}
+
+/// Which open PRs need a review: auto review on, drafts only when enabled,
+/// and a head commit with no review yet — new PRs always, updated ones only
+/// when `triggerOnUpdates`.
+pub fn needs_catch_up(cfg: &mantis_core::ReviewConfig, pr: &mantis_integrations::OpenPull, reviewed_heads: Option<&[String]>) -> bool {
+    if !cfg.auto_review || (pr.draft && !cfg.review_drafts) {
+        return false;
+    }
+    match reviewed_heads {
+        None => true,
+        Some(heads) if heads.is_empty() => true,
+        Some(heads) => cfg.trigger_on_updates && !heads.iter().any(|h| h == &pr.head_sha),
+    }
+}
+
+pub async fn catch_up(state: &AppState, repo_id: Uuid) -> Result<()> {
+    let repo = state.db.get_repo(repo_id).await?;
+    let org = state.db.get_org(repo.org_id).await?;
+    let cfg = review_config::effective(&[&org.settings, &repo.settings])?;
+    let Some(inst) = repo_access::installation_id(state, &repo).await? else { return Ok(()) };
+    let Some(app) = state.github_app.as_ref() else { return Ok(()) };
+    let gh = app.provider(inst);
+    let mut queued = 0;
+    for pr in gh.list_open_pulls(&rref(&repo)).await? {
+        let heads: Option<Vec<String>> = match state.db.find_pull_request(repo.id, pr.number as i32).await? {
+            Some(row) => Some(state.db.list_reviews_for_pr(row.id).await?.into_iter().map(|r| r.head_sha).collect()),
+            None => None,
+        };
+        if needs_catch_up(&cfg, &pr, heads.as_deref()) {
+            jobs::enqueue_review_by_number(state, repo.id, pr.number as i32, "catch-up", false).await?;
+            queued += 1;
+        }
+    }
+    if queued > 0 {
+        tracing::info!(repo = %repo.id, queued, "catch-up: queued reviews for PRs whose webhooks were missed");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod catch_up_tests {
+    use super::needs_catch_up;
+    use mantis_core::ReviewConfig;
+    use mantis_integrations::OpenPull;
+
+    #[test]
+    fn decides_like_the_webhook_path() {
+        let cfg = ReviewConfig::default();
+        let pr = |draft| OpenPull { number: 1, head_sha: "h2".into(), draft };
+        assert!(needs_catch_up(&cfg, &pr(false), None), "unknown PR");
+        assert!(needs_catch_up(&cfg, &pr(false), Some(&[])), "known, never reviewed");
+        assert!(needs_catch_up(&cfg, &pr(false), Some(&["h1".into()])), "new head, triggerOnUpdates");
+        assert!(!needs_catch_up(&cfg, &pr(false), Some(&["h1".into(), "h2".into()])), "head already reviewed");
+        assert!(!needs_catch_up(&cfg, &pr(true), None), "drafts skipped by default");
+        let no_updates = ReviewConfig { trigger_on_updates: false, ..ReviewConfig::default() };
+        assert!(!needs_catch_up(&no_updates, &pr(false), Some(&["h1".into()])));
+        let off = ReviewConfig { auto_review: false, ..ReviewConfig::default() };
+        assert!(!needs_catch_up(&off, &pr(false), None));
+    }
+}
