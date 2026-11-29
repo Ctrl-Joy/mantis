@@ -68,6 +68,96 @@ function Answer({ m, repoId, onRetry }: { m: ChatMessage; repoId: string; onRetr
   );
 }
 
+type Threads = ReturnType<typeof useChatThreads>;
+
+/** Desktop: the list of conversations, with New and Delete. */
+function ConversationList({ threads, active, onSelect, onDelete }: { threads: Threads; active: string | null; onSelect: (id: string | null) => void; onDelete: (id: string) => void }) {
+  return (
+    <aside className="hidden w-60 shrink-0 flex-col border-r border-border md:flex" aria-label="Conversations">
+      <div className="flex items-center justify-between border-b border-border px-3 h-10">
+        <span className="text-xs font-medium text-fg-muted">Conversations</span>
+        <IconButton label="New question" onClick={() => onSelect(null)}><MessageSquarePlus className="h-4 w-4" /></IconButton>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {threads.isLoading ? <div className="p-2"><SkeletonRows rows={4} cols={1} /></div> : threads.error ? <div className="p-2"><ErrorState error={threads.error} compact /></div> : (
+          <ul>
+            {(threads.data ?? []).map((t) => (
+              <li key={t.id} className={cn("group flex items-center gap-1 px-3 py-2 text-xs hover:bg-muted", active === t.id && "bg-muted")}>
+                <button type="button" className="min-w-0 flex-1 text-left" onClick={() => onSelect(t.id)}>
+                  <div className="truncate">{t.title}</div>
+                  <div className="text-2xs text-fg-subtle">{t.origin !== "dashboard" ? `from ${t.origin} · ` : ""}<TimeAgo iso={t.updated_at} /></div>
+                </button>
+                <IconButton label="Delete conversation" className="opacity-0 group-hover:opacity-100" onClick={() => onDelete(t.id)}><Trash2 className="h-3.5 w-3.5" /></IconButton>
+              </li>
+            ))}
+            {threads.data?.length === 0 && <li className="px-3 py-4 text-2xs text-fg-subtle">No questions yet.</li>}
+          </ul>
+        )}
+      </div>
+    </aside>
+  );
+}
+
+/** Narrow screens: the conversation list is hidden, so offer a picker and a New button. */
+function MobileConversationBar({ threads, active, onSelect }: { threads: Threads; active: string | null; onSelect: (id: string | null) => void }) {
+  return (
+    <div className="flex items-center gap-2 border-b border-border px-3 py-2 md:hidden">
+      <select aria-label="Conversation" className="h-8 min-w-0 flex-1 rounded border border-border bg-bg px-2 text-xs" value={active ?? ""} onChange={(e) => onSelect(e.target.value || null)}>
+        <option value="">New question</option>
+        {(threads.data ?? []).map((t) => (
+          <option key={t.id} value={t.id}>{t.title}</option>
+        ))}
+      </select>
+      <Button size="sm" icon={<MessageSquarePlus className="h-3.5 w-3.5" />} onClick={() => onSelect(null)}>New</Button>
+    </div>
+  );
+}
+
+/** The conversation's messages; `onRetry` gets the question a failed answer replied to. */
+function MessageList({ messages, repoId, onRetry }: { messages: ChatMessage[]; repoId: string; onRetry: (question: string) => void }) {
+  const questionFor = (i: number) => messages.slice(0, i).reverse().find((m) => m.role === "user")?.content;
+  return (
+    <ol className="space-y-5">
+      {messages.map((m, i) => (
+        <li key={m.id} className={cn("flex gap-3", m.role === "user" && "justify-end")}>
+          {m.role === "assistant" && <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-accent/15 text-accent"><Bot className="h-3.5 w-3.5" /></span>}
+          <div className={cn("min-w-0", m.role === "user" ? "max-w-[80%] rounded-lg bg-muted px-3 py-2 text-sm whitespace-pre-wrap" : "flex-1")}>
+            {m.role === "user" ? m.content : <Answer m={m} repoId={repoId} onRetry={() => { const q = questionFor(i); if (q) onRetry(q); }} />}
+          </div>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function Composer({ draft, setDraft, placeholder, busy, sending, error, onSend }: { draft: string; setDraft: (d: string) => void; placeholder: string; busy: boolean; sending: boolean; error: unknown; onSend: () => void }) {
+  return (
+    <form className="border-t border-border p-3" onSubmit={(e) => { e.preventDefault(); onSend(); }}>
+      <div className="flex items-end gap-2">
+        <textarea
+          aria-label="Your question"
+          className="min-h-[40px] max-h-40 flex-1 resize-y rounded border border-border bg-bg px-3 py-2 text-sm outline-none focus:border-accent"
+          placeholder={placeholder}
+          value={draft}
+          maxLength={2000}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              onSend();
+            }
+          }}
+        />
+        <Button type="submit" variant="primary" icon={<Send className="h-3.5 w-3.5" />} disabled={draft.trim().length < 2 || busy} loading={sending}>Ask</Button>
+      </div>
+      <div className="mt-1.5 flex items-center justify-between gap-2">
+        <InlineError error={error} />
+        <span className="ml-auto text-2xs text-fg-subtle">Enter to send · Shift+Enter for a new line · each answer uses AI credits</span>
+      </div>
+    </form>
+  );
+}
+
 /** "Ask MANTIS": questions about a repository, or one pull request when `prId` is set. */
 export function ChatPanel({ repoId, repoName, prId }: { repoId: string; repoName: string; prId?: string | null }) {
   const threads = useChatThreads(repoId, prId);
@@ -103,52 +193,15 @@ export function ChatPanel({ repoId, repoName, prId }: { repoId: string; repoName
       },
     );
   };
-  /** The question each answer replies to, so "Ask again" retries the right one. */
-  const questionFor = (i: number) => messages.slice(0, i).reverse().find((m) => m.role === "user")?.content;
-  const threadList = threads.data ?? [];
+  // Read the open conversation when the delete finishes, not when it started.
+  const remove = (id: string) => del.mutate(id, { onSuccess: () => activeRef.current === id && setActive(null) });
   const suggestions = prId ? PR_SUGGESTIONS : REPO_SUGGESTIONS;
 
   return (
     <div className="flex h-full min-h-[480px] overflow-hidden rounded border border-border bg-bg">
-      <aside className="hidden w-60 shrink-0 flex-col border-r border-border md:flex" aria-label="Conversations">
-        <div className="flex items-center justify-between border-b border-border px-3 h-10">
-          <span className="text-xs font-medium text-fg-muted">Conversations</span>
-          <IconButton label="New question" onClick={() => setActive(null)}><MessageSquarePlus className="h-4 w-4" /></IconButton>
-        </div>
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          {threads.isLoading ? <div className="p-2"><SkeletonRows rows={4} cols={1} /></div> : threads.error ? <div className="p-2"><ErrorState error={threads.error} compact /></div> : (
-            <ul>
-              {(threads.data ?? []).map((t) => (
-                <li key={t.id} className={cn("group flex items-center gap-1 px-3 py-2 text-xs hover:bg-muted", active === t.id && "bg-muted")}>
-                  <button type="button" className="min-w-0 flex-1 text-left" onClick={() => setActive(t.id)}>
-                    <div className="truncate">{t.title}</div>
-                    <div className="text-2xs text-fg-subtle">{t.origin !== "dashboard" ? `from ${t.origin} · ` : ""}<TimeAgo iso={t.updated_at} /></div>
-                  </button>
-                  <IconButton label="Delete conversation" className="opacity-0 group-hover:opacity-100" onClick={() => del.mutate(t.id, { onSuccess: () => active === t.id && setActive(null) })}><Trash2 className="h-3.5 w-3.5" /></IconButton>
-                </li>
-              ))}
-              {threads.data?.length === 0 && <li className="px-3 py-4 text-2xs text-fg-subtle">No questions yet.</li>}
-            </ul>
-          )}
-        </div>
-      </aside>
-
+      <ConversationList threads={threads} active={active} onSelect={setActive} onDelete={remove} />
       <section className="flex min-w-0 flex-1 flex-col" aria-label="Ask MANTIS">
-        {/* Narrow screens: the conversation list is hidden, so offer a picker and a new-question button. */}
-        <div className="flex items-center gap-2 border-b border-border px-3 py-2 md:hidden">
-          <select
-            aria-label="Conversation"
-            className="h-8 min-w-0 flex-1 rounded border border-border bg-bg px-2 text-xs"
-            value={active ?? ""}
-            onChange={(e) => setActive(e.target.value || null)}
-          >
-            <option value="">New question</option>
-            {threadList.map((t) => (
-              <option key={t.id} value={t.id}>{t.title}</option>
-            ))}
-          </select>
-          <Button size="sm" icon={<MessageSquarePlus className="h-3.5 w-3.5" />} onClick={() => setActive(null)}>New</Button>
-        </div>
+        <MobileConversationBar threads={threads} active={active} onSelect={setActive} />
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
           {!active ? (
             <EmptyState
@@ -168,48 +221,19 @@ export function ChatPanel({ repoId, repoName, prId }: { repoId: string; repoName
           ) : thread.error ? (
             <ErrorState error={thread.error} compact />
           ) : (
-            <ol className="space-y-5">
-              {messages.map((m, i) => (
-                <li key={m.id} className={cn("flex gap-3", m.role === "user" && "justify-end")}>
-                  {m.role === "assistant" && <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-accent/15 text-accent"><Bot className="h-3.5 w-3.5" /></span>}
-                  <div className={cn("min-w-0", m.role === "user" ? "max-w-[80%] rounded-lg bg-muted px-3 py-2 text-sm whitespace-pre-wrap" : "flex-1")}>
-                    {m.role === "user" ? m.content : <Answer m={m} repoId={repoId} onRetry={() => { const q = questionFor(i); if (q) send(q); }} />}
-                  </div>
-                </li>
-              ))}
-            </ol>
+            <MessageList messages={messages} repoId={repoId} onRetry={send} />
           )}
           <div ref={end} />
         </div>
-        <form
-          className="border-t border-border p-3"
-          onSubmit={(e) => {
-            e.preventDefault();
-            send(draft);
-          }}
-        >
-          <div className="flex items-end gap-2">
-            <textarea
-              aria-label="Your question"
-              className="min-h-[40px] max-h-40 flex-1 resize-y rounded border border-border bg-bg px-3 py-2 text-sm outline-none focus:border-accent"
-              placeholder={active ? "Ask a follow-up…" : prId ? "Ask about this pull request…" : "Ask about this repository…"}
-              value={draft}
-              maxLength={2000}
-              onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  send(draft);
-                }
-              }}
-            />
-            <Button type="submit" variant="primary" icon={<Send className="h-3.5 w-3.5" />} disabled={draft.trim().length < 2 || pending} loading={ask.isPending}>Ask</Button>
-          </div>
-          <div className="mt-1.5 flex items-center justify-between gap-2">
-            <InlineError error={ask.error} />
-            <span className="ml-auto text-2xs text-fg-subtle">Enter to send · Shift+Enter for a new line · each answer uses AI credits</span>
-          </div>
-        </form>
+        <Composer
+          draft={draft}
+          setDraft={setDraft}
+          placeholder={active ? "Ask a follow-up…" : prId ? "Ask about this pull request…" : "Ask about this repository…"}
+          busy={pending}
+          sending={ask.isPending}
+          error={ask.error}
+          onSend={() => send(draft)}
+        />
       </section>
     </div>
   );
