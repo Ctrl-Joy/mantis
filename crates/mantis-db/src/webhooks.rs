@@ -51,12 +51,10 @@ impl Db {
     }
 
     pub async fn list_webhook_deliveries(&self, limit: i64) -> Result<Vec<WebhookDeliveryRow>> {
-        sqlx::query_as::<_, WebhookDeliveryRow>(
-            "SELECT * FROM webhook_deliveries ORDER BY received_at DESC LIMIT $1",
-        )
-        .bind(limit)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(db_err)
+        sqlx::query_as::<_, WebhookDeliveryRow>("SELECT * FROM webhook_deliveries ORDER BY received_at DESC LIMIT $1")
+            .bind(limit)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(db_err)
     }
 }

@@ -32,17 +32,31 @@ async fn async_callees(input: &AgentInput, view: &FileView<'_>) -> HashSet<Strin
     for (_, l) in view.added_code() {
         for c in CALL.captures_iter(&crate::util::mask_strings(l)) {
             let n = c[1].to_string();
-            if !matches!(n.as_str(), "if" | "for" | "while" | "switch" | "return" | "await" | "function" | "catch" | "print" | "len" | "super" | "require") {
+            if !matches!(
+                n.as_str(),
+                "if" | "for" | "while" | "switch" | "return" | "await" | "function" | "catch" | "print" | "len" | "super" | "require"
+            ) {
                 names.insert(n);
             }
         }
     }
     let mut out = HashSet::new();
     for name in names.into_iter().take(40) {
-        let local: Vec<_> = view.symbols.iter().filter(|s| s.name == name && matches!(s.kind, SymbolKind::Function | SymbolKind::Method)).cloned().collect();
+        let local: Vec<_> = view
+            .symbols
+            .iter()
+            .filter(|s| s.name == name && matches!(s.kind, SymbolKind::Function | SymbolKind::Method))
+            .cloned()
+            .collect();
         let found = if local.is_empty() { input.tools.find_symbols(&name, 5).await.unwrap_or_default() } else { local };
         let fns: Vec<_> = found.iter().filter(|s| matches!(s.kind, SymbolKind::Function | SymbolKind::Method)).collect();
-        if !fns.is_empty() && fns.iter().all(|s| s.signature.as_deref().is_some_and(|sig| sig.trim_start().starts_with("async ") || sig.contains(" async ") || sig.starts_with("export async"))) {
+        if !fns.is_empty()
+            && fns.iter().all(|s| {
+                s.signature
+                    .as_deref()
+                    .is_some_and(|sig| sig.trim_start().starts_with("async ") || sig.contains(" async ") || sig.starts_with("export async"))
+            })
+        {
             out.insert(name);
         }
     }
@@ -96,10 +110,28 @@ impl Agent for LogicAgent {
                 }
                 notes.push(AgentNote {
                     location: Some(cs.symbol.location.clone()),
-                    text: format!("`{}` (changed) has {} dependents; behaviour changes propagate to them", cs.symbol.name, cs.dependents.len()),
-                    evidence: cs.dependents.iter().take(10).map(|d| Evidence::Relationship { from: d.id.clone(), to: cs.symbol.id.clone(), relation: "depends on".into() }).collect(),
+                    text: format!(
+                        "`{}` (changed) has {} dependents; behaviour changes propagate to them",
+                        cs.symbol.name,
+                        cs.dependents.len()
+                    ),
+                    evidence: cs
+                        .dependents
+                        .iter()
+                        .take(10)
+                        .map(|d| Evidence::Relationship { from: d.id.clone(), to: cs.symbol.id.clone(), relation: "depends on".into() })
+                        .collect(),
                 });
-                let found = common::investigate(&input, "logic", RESPONSIBILITY, &files, &context, &[], "Focus on whether the change breaks assumptions of the callers shown.\n").await?;
+                let found = common::investigate(
+                    &input,
+                    "logic",
+                    RESPONSIBILITY,
+                    &files,
+                    &context,
+                    &[],
+                    "Focus on whether the change breaks assumptions of the callers shown.\n",
+                )
+                .await?;
                 Ok(AgentOutput { findings: found, notes })
             }
             _ => {
@@ -108,7 +140,9 @@ impl Agent for LogicAgent {
                 let mut findings = common::run_static(&input, &files, &analyzers, |_| false).await;
                 // missing-await needs the code context (async declarations elsewhere).
                 let mut n_await = 0;
-                for fc in files.iter().filter(|f| f.head.is_some() && matches!(f.language, Language::JavaScript | Language::TypeScript | Language::Tsx | Language::Python)) {
+                for fc in files.iter().filter(|f| {
+                    f.head.is_some() && matches!(f.language, Language::JavaScript | Language::TypeScript | Language::Tsx | Language::Python)
+                }) {
                     let view = FileView::from_change(fc);
                     let names = async_callees(&input, &view).await;
                     let cands = logic::missing_await(&view, &names);
@@ -120,7 +154,15 @@ impl Agent for LogicAgent {
                 let mut context = common::scoped_context(&input, &files).await;
                 // Callee signatures of changed functions in scope.
                 let mut sigs = BTreeSet::new();
-                for cs in ws.analysis.changed_symbols.iter().filter(|c| c.change != SymbolChange::Removed && c.is_callable() && files.iter().any(|f| f.path == c.symbol.location.path)).take(15) {
+                for cs in ws
+                    .analysis
+                    .changed_symbols
+                    .iter()
+                    .filter(|c| {
+                        c.change != SymbolChange::Removed && c.is_callable() && files.iter().any(|f| f.path == c.symbol.location.path)
+                    })
+                    .take(15)
+                {
                     for callee in input.tools.callees(&cs.symbol.id).await.unwrap_or_default().into_iter().take(10) {
                         if let Some(sig) = callee.signature {
                             sigs.insert(format!("{} ({}): {}", callee.name, callee.location.path, sig));

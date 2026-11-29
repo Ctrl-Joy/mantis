@@ -55,9 +55,14 @@ pub async fn run(state: &AppState, repo_id: Uuid, mode: Option<&str>, cancel: &C
     match result {
         Ok(counts) => {
             state.db.finish_index_run(run.id, &counts, None).await?;
-            progress(state, org, repo_id, ProgressEvent::Completed {
-                summary: format!("Indexed {} files, {} symbols, {} edges", counts.files_total, counts.symbols, counts.edges),
-            })
+            progress(
+                state,
+                org,
+                repo_id,
+                ProgressEvent::Completed {
+                    summary: format!("Indexed {} files, {} symbols, {} edges", counts.files_total, counts.symbols, counts.edges),
+                },
+            )
             .await;
             Ok(IndexResult { sha, mode: mode_s.into(), counts, skipped_unchanged: false })
         }
@@ -110,10 +115,15 @@ async fn index_inner(
         ..Default::default()
     };
     state.db.update_index_run_progress(run_id, &counts).await?;
-    progress(state, org, repo_id, ProgressEvent::Stage {
-        stage: "parse".into(),
-        message: format!("Parsing {} files ({} unchanged, {} removed)", plan.to_parse.len(), plan.unchanged.len(), plan.removed.len()),
-    })
+    progress(
+        state,
+        org,
+        repo_id,
+        ProgressEvent::Stage {
+            stage: "parse".into(),
+            message: format!("Parsing {} files ({} unchanged, {} removed)", plan.to_parse.len(), plan.unchanged.len(), plan.removed.len()),
+        },
+    )
     .await;
 
     // Parse in a blocking task; a ticker publishes progress meanwhile.
@@ -231,7 +241,8 @@ async fn index_inner(
     for f in &all {
         *langs.entry(f.language.as_str()).or_default() += 1;
     }
-    progress(state, org, repo_id, ProgressEvent::Stage { stage: "embed".into(), message: "Embedding code for semantic search".into() }).await;
+    progress(state, org, repo_id, ProgressEvent::Stage { stage: "embed".into(), message: "Embedding code for semantic search".into() })
+        .await;
     let embeddings = state.search.embed_pending(repo_id).await;
     let chunks_total = state.db.count_chunks(repo_id).await?;
     let stats = json!({

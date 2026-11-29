@@ -6,7 +6,7 @@ use common::{commit, git, write};
 use mantis_core::{CodeContext, LineRange, RepoId, RepoKnowledge};
 use mantis_git::GitRepo;
 use mantis_intel::{
-    chunk_file, parse_files, plan, resolve_imports, IndexLimits, InMemorySearch, RepoCodeContext, SearchBackend, SymbolChangeKind,
+    chunk_file, parse_files, plan, resolve_imports, InMemorySearch, IndexLimits, RepoCodeContext, SearchBackend, SymbolChangeKind,
 };
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -83,7 +83,8 @@ async fn context_over_base_index_and_head_overlay() {
 
     let changes = git_repo.diff(&base, &head).unwrap();
     let knowledge = RepoKnowledge { test_commands: vec!["pytest -q".into()], ..Default::default() };
-    let ctx = RepoCodeContext::new(repo_id, git_repo.clone(), base.clone(), head.clone(), base_files, &changes, backend, knowledge).unwrap();
+    let ctx =
+        RepoCodeContext::new(repo_id, git_repo.clone(), base.clone(), head.clone(), base_files, &changes, backend, knowledge).unwrap();
 
     assert_eq!(ctx.revision(), head);
     assert_eq!(ctx.repo_id(), repo_id);
@@ -130,7 +131,10 @@ async fn context_over_base_index_and_head_overlay() {
     assert_eq!(ctx.read_base_file("app/db.py").await.unwrap().as_deref(), Some(DB_BASE));
     assert!(ctx.read_file("app/old.py").await.unwrap().is_none());
     assert_eq!(ctx.read_base_file("app/old.py").await.unwrap().as_deref(), Some("def gone():\n    return 1\n"));
-    assert_eq!(ctx.read_lines("app/db.py", LineRange::new(5, 6)).await.unwrap().as_deref(), Some("def query(sql):\n    conn = connect('db://')"));
+    assert_eq!(
+        ctx.read_lines("app/db.py", LineRange::new(5, 6)).await.unwrap().as_deref(),
+        Some("def query(sql):\n    conn = connect('db://')")
+    );
     assert_eq!(ctx.read_lines("app/db.py", LineRange::new(11, 99)).await.unwrap().as_deref(), Some("def fresh_helper():\n    return 1"));
     assert_eq!(ctx.read_lines("app/repo.py", LineRange::single(1)).await.unwrap().as_deref(), Some("from app.db import query"));
 

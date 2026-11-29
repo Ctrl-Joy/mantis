@@ -21,7 +21,14 @@ pub fn image_for(knowledge: &RepoKnowledge, fallback: Language) -> String {
     .to_string()
 }
 
-pub fn spec(kind: TestRunKind, workdir: &Path, image: &str, command: &str, files: Vec<(String, String)>, fingerprint: Option<String>) -> TestSpec {
+pub fn spec(
+    kind: TestRunKind,
+    workdir: &Path,
+    image: &str,
+    command: &str,
+    files: Vec<(String, String)>,
+    fingerprint: Option<String>,
+) -> TestSpec {
     TestSpec {
         kind,
         workdir: workdir.to_path_buf(),
@@ -61,9 +68,8 @@ pub fn execution_evidence(exec: &TestExecution) -> Evidence {
 pub fn stack_frames(output: &str) -> Vec<(String, u32)> {
     use once_cell::sync::Lazy;
     use regex::Regex;
-    static PATH_LINE: Lazy<Regex> = Lazy::new(|| {
-        Regex::new(r"([A-Za-z0-9_./\\-]+\.(?:js|jsx|mjs|cjs|ts|tsx|mts|py|rs|go|java|kt)):(\d+)").unwrap()
-    });
+    static PATH_LINE: Lazy<Regex> =
+        Lazy::new(|| Regex::new(r"([A-Za-z0-9_./\\-]+\.(?:js|jsx|mjs|cjs|ts|tsx|mts|py|rs|go|java|kt)):(\d+)").unwrap());
     static PY_FRAME: Lazy<Regex> = Lazy::new(|| Regex::new(r#"File "([^"]+\.py)", line (\d+)"#).unwrap());
     let mut out: Vec<(String, u32)> = vec![];
     let norm = |p: &str| -> Option<String> {

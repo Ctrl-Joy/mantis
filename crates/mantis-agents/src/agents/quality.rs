@@ -16,7 +16,8 @@ use mantis_core::{AgentKind, AgentStep, Result};
 
 pub struct QualityAgent;
 
-const RESPONSIBILITY: &str = "repository rules and conventions, leftover TODO/FIXME markers and debug output, duplicated or overly long code.";
+const RESPONSIBILITY: &str =
+    "repository rules and conventions, leftover TODO/FIXME markers and debug output, duplicated or overly long code.";
 
 #[async_trait]
 impl Agent for QualityAgent {
@@ -57,7 +58,11 @@ impl Agent for QualityAgent {
         let mut extra = vec![];
         if !rules.is_empty() {
             let conventions: Vec<String> = ws.ctx.knowledge().conventions.iter().take(20).map(|c| format!("- {c}")).collect();
-            let prompt = format!("## Repository rules to enforce (report violations as category custom_rule)\n{}\n\n## Conventions\n{}\n", rules.join("\n"), conventions.join("\n"));
+            let prompt = format!(
+                "## Repository rules to enforce (report violations as category custom_rule)\n{}\n\n## Conventions\n{}\n",
+                rules.join("\n"),
+                conventions.join("\n")
+            );
             extra = common::investigate(&input, "quality", RESPONSIBILITY, &files, &context, &judged, &prompt).await?;
         }
         let mut all = judged;

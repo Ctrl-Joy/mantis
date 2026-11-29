@@ -115,7 +115,8 @@ pub fn merge(mut g: Vec<Finding>) -> Finding {
     let mut primary = g[0].clone();
     let open: Vec<&Finding> = g.iter().filter(|f| f.status != FindingStatus::Rejected).collect();
     let pool: Vec<&Finding> = if open.is_empty() { g.iter().collect() } else { open };
-    primary.severity = pool.iter().filter(|f| f.source == primary.source).map(|f| f.severity).max_by_key(|s| s.rank()).unwrap_or(primary.severity);
+    primary.severity =
+        pool.iter().filter(|f| f.source == primary.source).map(|f| f.severity).max_by_key(|s| s.rank()).unwrap_or(primary.severity);
     let miss: f32 = pool.iter().map(|f| 1.0 - f.confidence.value()).product();
     primary.confidence = Confidence::new((1.0 - miss).min(0.99));
     let mut providers: Vec<String> = vec![];

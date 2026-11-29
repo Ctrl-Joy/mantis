@@ -240,9 +240,7 @@ impl WebhookEvent {
     /// Parse by `X-GitHub-Event` name.
     pub fn parse(event: &str, body: &[u8]) -> Result<Self> {
         fn de<T: serde::de::DeserializeOwned>(event: &str, body: &[u8]) -> Result<Box<T>> {
-            serde_json::from_slice(body)
-                .map(Box::new)
-                .map_err(|e| MantisError::Invalid(format!("malformed {event} payload: {e}")))
+            serde_json::from_slice(body).map(Box::new).map_err(|e| MantisError::Invalid(format!("malformed {event} payload: {e}")))
         }
         Ok(match event {
             "ping" => WebhookEvent::Ping,
@@ -309,11 +307,8 @@ pub fn parse_command(body: &str, handle: &str) -> Option<MantisCommand> {
         if lower[line_start..start].trim_start().starts_with('>') {
             continue;
         }
-        let word: String = lower[end..]
-            .trim_start_matches([' ', '\t', ':', ','])
-            .chars()
-            .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
-            .collect();
+        let word: String =
+            lower[end..].trim_start_matches([' ', '\t', ':', ',']).chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
         return Some(match word.as_str() {
             "review" => MantisCommand::Review,
             "re-review" | "rereview" | "retry" => MantisCommand::ReReview,

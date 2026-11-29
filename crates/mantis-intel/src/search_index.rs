@@ -17,9 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tantivy::collector::TopDocs;
 use tantivy::query::{BooleanQuery, BoostQuery, Occur, Query, TermQuery};
-use tantivy::schema::{
-    Field, IndexRecordOption, Schema, TextFieldIndexing, TextOptions, Value, STORED, STRING,
-};
+use tantivy::schema::{Field, IndexRecordOption, Schema, TextFieldIndexing, TextOptions, Value, STORED, STRING};
 use tantivy::tokenizer::{TextAnalyzer, Token, TokenStream, Tokenizer};
 use tantivy::{doc, Index, IndexReader, IndexWriter, ReloadPolicy, TantivyDocument, Term};
 
@@ -249,7 +247,10 @@ impl RepoSearchIndex {
             let num = |field: Field| d.get_first(field).and_then(|v| v.as_u64()).unwrap_or(1) as u32;
             let content = text(f.content).unwrap_or_default();
             hits.push(SearchHit {
-                location: CodeLocation { path: text(f.path).unwrap_or_default(), lines: LineRange::new(num(f.start).max(1), num(f.end).max(1)) },
+                location: CodeLocation {
+                    path: text(f.path).unwrap_or_default(),
+                    lines: LineRange::new(num(f.start).max(1), num(f.end).max(1)),
+                },
                 snippet: truncate(&content, 1200),
                 score,
                 symbol_id: text(f.symbol),

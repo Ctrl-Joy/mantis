@@ -93,9 +93,8 @@ fn code_terms(text: &str) -> Vec<String> {
             let mut cur = String::new();
             let chars: Vec<char> = piece.chars().collect();
             for (i, &c) in chars.iter().enumerate() {
-                let boundary = i > 0
-                    && c.is_uppercase()
-                    && (chars[i - 1].is_lowercase() || chars.get(i + 1).is_some_and(|n| n.is_lowercase()));
+                let boundary =
+                    i > 0 && c.is_uppercase() && (chars[i - 1].is_lowercase() || chars.get(i + 1).is_some_and(|n| n.is_lowercase()));
                 if boundary && !cur.is_empty() {
                     parts.push(std::mem::take(&mut cur).to_lowercase());
                 }
@@ -174,7 +173,11 @@ pub struct GeminiEmbedder {
 
 impl std::fmt::Debug for GeminiEmbedder {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("GeminiEmbedder").field("api_key", &"<redacted>").field("base_url", &self.base_url).field("model", &self.model).finish()
+        f.debug_struct("GeminiEmbedder")
+            .field("api_key", &"<redacted>")
+            .field("base_url", &self.base_url)
+            .field("model", &self.model)
+            .finish()
     }
 }
 
@@ -213,7 +216,8 @@ impl GeminiEmbedder {
     }
 
     pub fn parse_response(body: &Value, expected: usize) -> Result<Vec<Vec<f32>>> {
-        let items = body["embeddings"].as_array().ok_or_else(|| provider_error("gemini", "embedding response has no `embeddings`", false))?;
+        let items =
+            body["embeddings"].as_array().ok_or_else(|| provider_error("gemini", "embedding response has no `embeddings`", false))?;
         if items.len() != expected {
             return Err(provider_error("gemini", format!("expected {expected} embeddings, got {}", items.len()), false));
         }
@@ -268,7 +272,8 @@ impl Embedder for GeminiEmbedder {
             if !(200..300).contains(&status) {
                 return Err(classify_status("gemini", status, &text));
             }
-            let v: Value = serde_json::from_str(&text).map_err(|e| provider_error("gemini", format!("invalid embedding body: {e}"), false))?;
+            let v: Value =
+                serde_json::from_str(&text).map_err(|e| provider_error("gemini", format!("invalid embedding body: {e}"), false))?;
             out.extend(Self::parse_response(&v, batch.len())?);
         }
         Ok(out)
@@ -292,7 +297,11 @@ mod tests {
         let e = HashingEmbedder;
         let v = e
             .embed(
-                &["fn fetch_user_profile(id: u64) -> User".into(), "async function fetchUserProfile(id)".into(), "render the chart legend".into()],
+                &[
+                    "fn fetch_user_profile(id: u64) -> User".into(),
+                    "async function fetchUserProfile(id)".into(),
+                    "render the chart legend".into(),
+                ],
                 EmbedKind::Document,
             )
             .await

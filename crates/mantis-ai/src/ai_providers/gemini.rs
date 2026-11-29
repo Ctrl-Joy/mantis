@@ -61,7 +61,11 @@ impl GeminiProvider {
         self
     }
     fn model_for(&self, req: &CompletionRequest) -> String {
-        if req.model.is_empty() { self.default_model.clone() } else { req.model.clone() }
+        if req.model.is_empty() {
+            self.default_model.clone()
+        } else {
+            req.model.clone()
+        }
     }
 
     pub fn build_body(&self, req: &CompletionRequest) -> Value {
@@ -91,11 +95,7 @@ impl GeminiProvider {
     }
 
     fn request(&self, url: String, body: &Value) -> reqwest::RequestBuilder {
-        self.client
-            .post(url)
-            .header("x-goog-api-key", &self.api_key)
-            .header("content-type", "application/json")
-            .json(body)
+        self.client.post(url).header("x-goog-api-key", &self.api_key).header("content-type", "application/json").json(body)
     }
 
     /// Parse one GenerateContentResponse (full or a streamed piece).
@@ -107,11 +107,7 @@ impl GeminiProvider {
         let text: String = cand["content"]["parts"]
             .as_array()
             .map(|ps| {
-                ps.iter()
-                    .filter(|p| p["thought"].as_bool() != Some(true))
-                    .filter_map(|p| p["text"].as_str())
-                    .collect::<Vec<_>>()
-                    .join("")
+                ps.iter().filter(|p| p["thought"].as_bool() != Some(true)).filter_map(|p| p["text"].as_str()).collect::<Vec<_>>().join("")
             })
             .unwrap_or_default();
         let finish = cand["finishReason"].as_str().map(str::to_string);
@@ -178,10 +174,8 @@ pub fn to_gemini_schema(schema: &Value) -> Value {
                 out.insert("enum".into(), Value::Array(vals));
             }
             "properties" => {
-                let props: Map<String, Value> = v
-                    .as_object()
-                    .map(|m| m.iter().map(|(pk, pv)| (pk.clone(), to_gemini_schema(pv))).collect())
-                    .unwrap_or_default();
+                let props: Map<String, Value> =
+                    v.as_object().map(|m| m.iter().map(|(pk, pv)| (pk.clone(), to_gemini_schema(pv))).collect()).unwrap_or_default();
                 // Keep the declared order so the model emits fields predictably.
                 out.insert("propertyOrdering".into(), Value::Array(props.keys().map(|k| json!(k)).collect()));
                 out.insert("properties".into(), Value::Object(props));

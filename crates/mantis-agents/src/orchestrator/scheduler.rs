@@ -5,6 +5,7 @@
 
 use crate::agents::{Agent, AgentInput, AgentOutput};
 use crate::orchestrator::workspace::{ReviewWorkspace, TaskEmitter};
+use futures::FutureExt;
 use mantis_core::{AgentKind, AgentResult, AgentTask, MantisError, TaskId, TaskStatus};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -12,7 +13,6 @@ use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
-use futures::FutureExt;
 use tracing::Instrument;
 
 fn terminal(task: &AgentTask, status: TaskStatus, error: Option<String>) -> AgentResult {
@@ -26,7 +26,14 @@ enum Attempt {
     Cancelled,
 }
 
-async fn run_task(ws: Arc<ReviewWorkspace>, agent: Arc<dyn Agent>, mut task: AgentTask, prior: Vec<AgentResult>, sem: Arc<Semaphore>, token: CancellationToken) -> AgentResult {
+async fn run_task(
+    ws: Arc<ReviewWorkspace>,
+    agent: Arc<dyn Agent>,
+    mut task: AgentTask,
+    prior: Vec<AgentResult>,
+    sem: Arc<Semaphore>,
+    token: CancellationToken,
+) -> AgentResult {
     let permit = tokio::select! {
         biased;
         _ = token.cancelled() => return terminal(&task, TaskStatus::Cancelled, Some("cancelled before start".into())),
@@ -63,7 +70,9 @@ async fn run_task(ws: Arc<ReviewWorkspace>, agent: Arc<dyn Agent>, mut task: Age
         match attempt {
             Attempt::Done(o) => break (TaskStatus::Succeeded, o, None),
             Attempt::Cancelled => break (TaskStatus::Cancelled, AgentOutput::default(), Some("cancelled".into())),
-            Attempt::TimedOut => break (TaskStatus::TimedOut, AgentOutput::default(), Some(format!("timed out after {:?}", cfg.task_timeout))),
+            Attempt::TimedOut => {
+                break (TaskStatus::TimedOut, AgentOutput::default(), Some(format!("timed out after {:?}", cfg.task_timeout)))
+            }
             Attempt::Err(e) if e.is_retryable() && task.attempt < cfg.max_retries => {
                 let delay = Duration::from_millis(200u64 << task.attempt.min(6));
                 emitter.note(format!("attempt {} failed with retryable error: {e}; retrying in {delay:?}", task.attempt + 1)).await;
@@ -88,7 +97,9 @@ async fn run_task(ws: Arc<ReviewWorkspace>, agent: Arc<dyn Agent>, mut task: Age
             output.findings = recovered
                 .into_iter()
                 .map(|mut f| {
-                    f.body.push_str(&format!("\n\n_Not model-reviewed: this agent's model step did not complete ({why}); reported from deterministic analysis._"));
+                    f.body.push_str(&format!(
+                        "\n\n_Not model-reviewed: this agent's model step did not complete ({why}); reported from deterministic analysis._"
+                    ));
                     f
                 })
                 .collect();
@@ -115,7 +126,12 @@ async fn run_task(ws: Arc<ReviewWorkspace>, agent: Arc<dyn Agent>, mut task: Age
 }
 
 /// Execute the DAG. Always returns one result per task, in planning order.
-pub async fn execute(ws: Arc<ReviewWorkspace>, agents: &[Arc<dyn Agent>], tasks: Vec<AgentTask>, cancel: CancellationToken) -> Vec<AgentResult> {
+pub async fn execute(
+    ws: Arc<ReviewWorkspace>,
+    agents: &[Arc<dyn Agent>],
+    tasks: Vec<AgentTask>,
+    cancel: CancellationToken,
+) -> Vec<AgentResult> {
     let by_kind: HashMap<AgentKind, Arc<dyn Agent>> = agents.iter().map(|a| (a.kind(), a.clone())).collect();
     let sem = Arc::new(Semaphore::new(ws.config.max_parallel_tasks.max(1)));
     let order: Vec<TaskId> = tasks.iter().map(|t| t.id).collect();
@@ -164,7 +180,8 @@ pub async fn execute(ws: Arc<ReviewWorkspace>, agents: &[Arc<dyn Agent>], tasks:
         // Spawn ready tasks.
         let mut keep = vec![];
         for t in pending.drain(..) {
-            let ready = t.depends_on.iter().all(|d| status.get(d).is_some_and(|s| s.is_terminal())) && (t.depends_on.is_empty() || t.depends_on.iter().any(|d| status.get(d) == Some(&TaskStatus::Succeeded)));
+            let ready = t.depends_on.iter().all(|d| status.get(d).is_some_and(|s| s.is_terminal()))
+                && (t.depends_on.is_empty() || t.depends_on.iter().any(|d| status.get(d) == Some(&TaskStatus::Succeeded)));
             if !ready {
                 keep.push(t);
                 continue;
@@ -199,9 +216,19 @@ pub async fn execute(ws: Arc<ReviewWorkspace>, agents: &[Arc<dyn Agent>], tasks:
             Some(Ok((tid, kind, res))) => {
                 running_ids -= 1;
                 let r = res.unwrap_or_else(|p| {
-                    let msg = p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
+                    let msg =
+                        p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
                     tracing::error!(task_id = %tid, "agent task panicked: {msg}");
-                    AgentResult { task_id: tid, agent: kind, status: TaskStatus::Failed, findings: vec![], notes: vec![], steps: vec![], error: Some(format!("agent panicked: {msg}")), duration_ms: 0 }
+                    AgentResult {
+                        task_id: tid,
+                        agent: kind,
+                        status: TaskStatus::Failed,
+                        findings: vec![],
+                        notes: vec![],
+                        steps: vec![],
+                        error: Some(format!("agent panicked: {msg}")),
+                        duration_ms: 0,
+                    }
                 });
                 status.insert(r.task_id, r.status);
                 results.insert(r.task_id, r);

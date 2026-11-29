@@ -55,7 +55,9 @@ pub fn status_json(state: &AppState) -> Value {
             })
             .collect();
         if !status.iter().any(|s| s.id.starts_with("mock")) {
-            providers.push(json!({"id": "mock", "name": "Mock (deterministic)", "configured": true, "models": ["deterministic"], "env_var": null}));
+            providers.push(
+                json!({"id": "mock", "name": "Mock (deterministic)", "configured": true, "models": ["deterministic"], "env_var": null}),
+            );
         }
         let mut role_names: Vec<&String> = cfg.roles.keys().collect();
         role_names.sort();
@@ -71,7 +73,9 @@ pub fn status_json(state: &AppState) -> Value {
                     .collect();
                 let eff = cfg.roles[role].iter().find(|t| configured(&t.provider));
                 let (ep, em) = match eff {
-                    Some(t) => (t.provider.clone(), t.model.clone().or_else(|| cfg.providers.get(&t.provider).map(|p| p.default_model.clone()))),
+                    Some(t) => {
+                        (t.provider.clone(), t.model.clone().or_else(|| cfg.providers.get(&t.provider).map(|p| p.default_model.clone())))
+                    }
                     None => ("mock".to_string(), Some("deterministic".to_string())),
                 };
                 json!({"role": role, "chain": chain, "effective_provider": ep, "effective_model": em})

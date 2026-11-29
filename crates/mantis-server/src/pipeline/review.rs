@@ -7,8 +7,7 @@
 use super::sink::DbSink;
 use crate::{events, jobs, repo_access, review_config, state::AppState};
 use mantis_core::{
-    ChangeSet, FindingStatus, MantisError, ProgressEvent, Result, ReviewConfig, ReviewOutcome, ReviewRequest, ReviewRule,
-    RuleId,
+    ChangeSet, FindingStatus, MantisError, ProgressEvent, Result, ReviewConfig, ReviewOutcome, ReviewRequest, ReviewRule, RuleId,
 };
 use mantis_db::{PullRequestRow, RepoRow, ReviewRow};
 use mantis_git::GitRepo;
@@ -48,7 +47,13 @@ pub async fn prepare(state: &AppState, review_id: Uuid, cancel: &CancellationTok
     let pr = state.db.get_pull_request(review.pr_id).await?;
     let repo = state.db.get_repo(review.repo_id).await?;
     let org = state.db.get_org(repo.org_id).await?;
-    emit(state, &review, org.id, ProgressEvent::Stage { stage: "prepare".into(), message: "Fetching repository and checking index".into() }).await;
+    emit(
+        state,
+        &review,
+        org.id,
+        ProgressEvent::Stage { stage: "prepare".into(), message: "Fetching repository and checking index".into() },
+    )
+    .await;
 
     // Ensure the base index is current (incremental; no-op when up to date).
     super::index::run(state, repo.id, None, cancel).await?;
@@ -129,9 +134,7 @@ pub async fn prepare(state: &AppState, review_id: Uuid, cancel: &CancellationTok
         let dest = state.cfg.worktrees_dir().join(review.id.to_string());
         let _ = std::fs::remove_dir_all(&dest);
         let (g, head, d) = (git.clone(), review.head_sha.clone(), dest.clone());
-        tokio::task::spawn_blocking(move || g.export_tree(&head, &d))
-            .await
-            .map_err(|e| MantisError::Internal(e.to_string()))??;
+        tokio::task::spawn_blocking(move || g.export_tree(&head, &d)).await.map_err(|e| MantisError::Internal(e.to_string()))??;
         Some(dest)
     } else {
         None
@@ -197,12 +200,7 @@ async fn run_inner(state: &AppState, review_id: Uuid, cancel: CancellationToken)
 }
 
 #[cfg(feature = "review-pipeline")]
-async fn orchestrate(
-    state: &AppState,
-    p: &Prepared,
-    sink: Arc<DbSink>,
-    cancel: CancellationToken,
-) -> Result<(ReviewOutcome, Vec<String>)> {
+async fn orchestrate(state: &AppState, p: &Prepared, sink: Arc<DbSink>, cancel: CancellationToken) -> Result<(ReviewOutcome, Vec<String>)> {
     use super::sink::RecordingExecutor;
     use mantis_core::{RepoId, TestExecutor};
     let base_files = state.db.load_parsed_files(p.repo.id).await?;
@@ -225,18 +223,13 @@ async fn orchestrate(
 
     let router = crate::ai::router(state);
     let executor: Option<Arc<dyn TestExecutor>> = match (&state.sandbox, &p.worktree) {
-        (Some(sb), Some(_)) => Some(Arc::new(RecordingExecutor {
-            inner: sb.clone(),
-            state: state.clone(),
-            review_id: p.review.id,
-            repo_id: p.repo.id,
-        })),
+        (Some(sb), Some(_)) => {
+            Some(Arc::new(RecordingExecutor { inner: sb.clone(), state: state.clone(), review_id: p.review.id, repo_id: p.repo.id }))
+        }
         _ => None,
     };
     let orch = mantis_agents::Orchestrator::new(router.clone(), executor, mantis_agents::OrchestratorConfig::default());
-    let report = orch
-        .run_detailed(Arc::new(ctx), Arc::new(p.request.clone()), sink, cancel, p.worktree.clone())
-        .await?;
+    let report = orch.run_detailed(Arc::new(ctx), Arc::new(p.request.clone()), sink, cancel, p.worktree.clone()).await?;
     if report.cancelled {
         return Err(MantisError::Cancelled);
     }
@@ -260,7 +253,5 @@ async fn orchestrate(
 ) -> Result<(ReviewOutcome, Vec<String>)> {
     // TODO(review-pipeline): enabled once mantis-agents compiles; see the cfg'd function above
     // for the wired call site. Never fabricate a review outcome here.
-    Err(MantisError::Internal(
-        "review engine not built into this binary (build mantis-server with --features review-pipeline)".into(),
-    ))
+    Err(MantisError::Internal("review engine not built into this binary (build mantis-server with --features review-pipeline)".into()))
 }

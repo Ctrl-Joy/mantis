@@ -96,25 +96,21 @@ impl Db {
     }
 
     pub async fn find_repo(&self, provider: &str, owner: &str, name: &str) -> Result<Option<RepoRow>> {
-        sqlx::query_as::<_, RepoRow>(
-            "SELECT * FROM repositories WHERE provider=$1 AND lower(owner)=lower($2) AND lower(name)=lower($3)",
-        )
-        .bind(provider)
-        .bind(owner)
-        .bind(name)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(db_err)
+        sqlx::query_as::<_, RepoRow>("SELECT * FROM repositories WHERE provider=$1 AND lower(owner)=lower($2) AND lower(name)=lower($3)")
+            .bind(provider)
+            .bind(owner)
+            .bind(name)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(db_err)
     }
 
     pub async fn list_repos(&self, org_id: Uuid) -> Result<Vec<RepoRow>> {
-        sqlx::query_as::<_, RepoRow>(
-            "SELECT * FROM repositories WHERE org_id=$1 ORDER BY owner, name",
-        )
-        .bind(org_id)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(db_err)
+        sqlx::query_as::<_, RepoRow>("SELECT * FROM repositories WHERE org_id=$1 ORDER BY owner, name")
+            .bind(org_id)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(db_err)
     }
 
     pub async fn list_integration_repos(&self, integration_id: Uuid) -> Result<Vec<RepoRow>> {
@@ -126,21 +122,12 @@ impl Db {
     }
 
     pub async fn delete_repo(&self, id: Uuid) -> Result<()> {
-        sqlx::query("DELETE FROM repositories WHERE id=$1")
-            .bind(id)
-            .execute(&self.pool)
-            .await
-            .map_err(db_err)?;
+        sqlx::query("DELETE FROM repositories WHERE id=$1").bind(id).execute(&self.pool).await.map_err(db_err)?;
         Ok(())
     }
 
     pub async fn set_repo_status(&self, id: Uuid, status: &str) -> Result<()> {
-        sqlx::query("UPDATE repositories SET status=$2 WHERE id=$1")
-            .bind(id)
-            .bind(status)
-            .execute(&self.pool)
-            .await
-            .map_err(db_err)?;
+        sqlx::query("UPDATE repositories SET status=$2 WHERE id=$1").bind(id).bind(status).execute(&self.pool).await.map_err(db_err)?;
         Ok(())
     }
 
@@ -180,13 +167,7 @@ impl Db {
     }
 
     // ───── index runs ─────
-    pub async fn create_index_run(
-        &self,
-        repo_id: Uuid,
-        commit_sha: &str,
-        base_sha: Option<&str>,
-        mode: &str,
-    ) -> Result<IndexRunRow> {
+    pub async fn create_index_run(&self, repo_id: Uuid, commit_sha: &str, base_sha: Option<&str>, mode: &str) -> Result<IndexRunRow> {
         sqlx::query_as::<_, IndexRunRow>(
             "INSERT INTO index_runs (id, repo_id, commit_sha, base_sha, mode, status, started_at)
              VALUES ($1,$2,$3,$4,$5,'running', now()) RETURNING *",
@@ -239,14 +220,12 @@ impl Db {
     }
 
     pub async fn list_index_runs(&self, repo_id: Uuid, limit: i64) -> Result<Vec<IndexRunRow>> {
-        sqlx::query_as::<_, IndexRunRow>(
-            "SELECT * FROM index_runs WHERE repo_id=$1 ORDER BY created_at DESC LIMIT $2",
-        )
-        .bind(repo_id)
-        .bind(limit)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(db_err)
+        sqlx::query_as::<_, IndexRunRow>("SELECT * FROM index_runs WHERE repo_id=$1 ORDER BY created_at DESC LIMIT $2")
+            .bind(repo_id)
+            .bind(limit)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(db_err)
     }
 }
 

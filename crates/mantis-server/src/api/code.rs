@@ -1,8 +1,10 @@
-use super::{dto::{self, to_value, with}, repo_for};
-use validator::Validate;
+use super::{
+    dto::{self, to_value, with},
+    repo_for,
+};
 use crate::{
     auth::{Auth, Role},
-    error::{ApiError, ApiResult, JsonBody, OptJson, Q, RawJson},
+    error::{ApiError, ApiResult, JsonBody, OptJson, RawJson, Q},
     jobs, pipeline, repo_access, review_config,
     state::AppState,
 };
@@ -16,6 +18,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
+use validator::Validate;
 
 pub async fn list_repos(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<Value>> {
     Ok(Json(to_value(&state.db.list_repos(auth.org_id()).await?)))
@@ -33,7 +36,11 @@ pub struct CreateRepo {
     name: Option<String>,
 }
 
-pub async fn create_repo(State(state): State<AppState>, auth: Auth, JsonBody(b): JsonBody<CreateRepo>) -> ApiResult<(StatusCode, Json<Value>)> {
+pub async fn create_repo(
+    State(state): State<AppState>,
+    auth: Auth,
+    JsonBody(b): JsonBody<CreateRepo>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
     auth.require(Role::Member)?;
     let repo = match b.provider.as_str() {
         "local" => {
@@ -41,15 +48,17 @@ pub async fn create_repo(State(state): State<AppState>, auth: Auth, JsonBody(b):
             let canon = repo_access::validate_local_path(&state.cfg.local_repo_roots, path)?;
             let git = mantis_git::GitRepo::open(&canon)?;
             let default_branch = git.default_branch().unwrap_or_else(|_| "main".into());
-            let name = b.name.clone().unwrap_or_else(|| {
-                canon.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "repo".into())
-            });
+            let name = b
+                .name
+                .clone()
+                .unwrap_or_else(|| canon.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "repo".into()));
             let clone_url = canon.to_string_lossy().into_owned();
             if state.db.list_repos(auth.org_id()).await?.iter().any(|r| r.provider == "local" && r.clone_url == clone_url) {
                 return Err(ApiError::conflict(format!("{clone_url} is already connected")));
             }
             // owner = parent directory name keeps (provider, owner, name) unique for distinct paths.
-            let owner = canon.parent().and_then(|p| p.file_name()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "local".into());
+            let owner =
+                canon.parent().and_then(|p| p.file_name()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "local".into());
             state
                 .db
                 .create_repo(&NewRepo {
@@ -70,15 +79,18 @@ pub async fn create_repo(State(state): State<AppState>, auth: Auth, JsonBody(b):
                 (Some(o), Some(n)) => (o, n),
                 _ => return Err(ApiError::invalid("`owner` and `name` are required for provider github")),
             };
-            let r = state.db.find_repo("github", owner, name).await?.filter(|r| r.org_id == auth.org_id()).ok_or_else(|| {
-                ApiError::invalid(format!("{owner}/{name} is not accessible: install the MANTIS GitHub App on it first"))
-            })?;
+            let r =
+                state.db.find_repo("github", owner, name).await?.filter(|r| r.org_id == auth.org_id()).ok_or_else(|| {
+                    ApiError::invalid(format!("{owner}/{name} is not accessible: install the MANTIS GitHub App on it first"))
+                })?;
             if r.status == "disabled" {
                 state.db.set_repo_status(r.id, "pending").await?;
             }
             r
         }
-        "gitlab" | "bitbucket" => return Err(ApiError(mantis_core::MantisError::Integration(format!("{} is not yet supported", b.provider)))),
+        "gitlab" | "bitbucket" => {
+            return Err(ApiError(mantis_core::MantisError::Integration(format!("{} is not yet supported", b.provider))))
+        }
         other => return Err(ApiError::invalid(format!("unknown provider '{other}'"))),
     };
     let (job, _) = jobs::enqueue_index(&state, repo.id, None).await?;
@@ -92,8 +104,11 @@ pub async fn get_repo(State(state): State<AppState>, auth: Auth, Path(id): Path<
     let effective = review_config::effective(&[&auth.org.settings, &repo.settings])?;
     let learning = state.db.learning_stats(id).await?;
     let suppressed = state.db.suppressed_categories(id).await?;
-    Ok(Json(with(to_value(&repo), json!({"latest_index_run": runs.first(), "effective_settings": effective,
-                   "learning": learning, "suppressed_categories": suppressed}))))
+    Ok(Json(with(
+        to_value(&repo),
+        json!({"latest_index_run": runs.first(), "effective_settings": effective,
+                   "learning": learning, "suppressed_categories": suppressed}),
+    )))
 }
 
 pub async fn delete_repo(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
@@ -108,7 +123,12 @@ pub async fn delete_repo(State(state): State<AppState>, auth: Auth, Path(id): Pa
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub async fn patch_repo_settings(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>, RawJson(b): RawJson) -> ApiResult<Json<Value>> {
+pub async fn patch_repo_settings(
+    State(state): State<AppState>,
+    auth: Auth,
+    Path(id): Path<Uuid>,
+    RawJson(b): RawJson,
+) -> ApiResult<Json<Value>> {
     auth.require(Role::Admin)?;
     let repo = repo_for(&state, &auth, id).await?;
     let merged = review_config::apply_patch(&repo.settings, &b)?;
@@ -124,7 +144,12 @@ pub struct IndexBody {
     mode: Option<String>,
 }
 
-pub async fn start_index(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>, OptJson(body): OptJson<IndexBody>) -> ApiResult<(StatusCode, Json<Value>)> {
+pub async fn start_index(
+    State(state): State<AppState>,
+    auth: Auth,
+    Path(id): Path<Uuid>,
+    OptJson(body): OptJson<IndexBody>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
     auth.require(Role::Member)?;
     repo_for(&state, &auth, id).await?;
     let mode = body.and_then(|b| b.mode);
@@ -261,7 +286,10 @@ pub async fn graph(State(state): State<AppState>, auth: Auth, Path(id): Path<Uui
                     next.push(k.clone());
                 }
             }
-            if seen.contains(&e.from_key) && seen.contains(&e.to_key) && edge_set.insert((e.from_key.clone(), e.to_key.clone(), e.kind.clone())) {
+            if seen.contains(&e.from_key)
+                && seen.contains(&e.to_key)
+                && edge_set.insert((e.from_key.clone(), e.to_key.clone(), e.kind.clone()))
+            {
                 edges.push(e);
             }
         }
@@ -272,12 +300,16 @@ pub async fn graph(State(state): State<AppState>, auth: Auth, Path(id): Path<Uui
     let known: HashSet<&str> = syms.iter().map(|s| s.symbol_key.as_str()).collect();
     let mut nodes: Vec<Value> = syms
         .iter()
-        .map(|s| json!({"id": s.symbol_key, "name": s.name, "kind": s.kind, "path": s.path, "line": s.start_line,
-                        "qualified_name": s.qualified_name, "signature": s.signature}))
+        .map(|s| {
+            json!({"id": s.symbol_key, "name": s.name, "kind": s.kind, "path": s.path, "line": s.start_line,
+                        "qualified_name": s.qualified_name, "signature": s.signature})
+        })
         .collect();
-    nodes.extend(keys.iter().filter(|k| !known.contains(k.as_str())).map(|k| {
-        json!({"id": k, "name": k.rsplit('/').next().unwrap_or(k), "kind": "file", "path": k, "line": null})
-    }));
+    nodes.extend(
+        keys.iter()
+            .filter(|k| !known.contains(k.as_str()))
+            .map(|k| json!({"id": k, "name": k.rsplit('/').next().unwrap_or(k), "kind": "file", "path": k, "line": null})),
+    );
     let edges: Vec<mantis_core::Edge> = edges.into_iter().filter_map(|e| e.into_edge().ok()).collect();
     let truncated = nodes.len() >= GRAPH_NODE_CAP;
     Ok(Json(json!({"root": root, "nodes": nodes, "edges": edges, "truncated": truncated})))
@@ -295,12 +327,7 @@ pub async fn search(State(state): State<AppState>, auth: Auth, Path(id): Path<Uu
     let repo = repo_for(&state, &auth, id).await?;
     let limit = q.limit.unwrap_or(30).clamp(1, 200);
     // Results are cached per index revision: a re-index changes the key.
-    let key = format!(
-        "search:{}:{}:{limit}:{}",
-        repo.id,
-        repo.last_indexed_sha.as_deref().unwrap_or("none"),
-        crate::cache::digest(&q.q)
-    );
+    let key = format!("search:{}:{}:{limit}:{}", repo.id, repo.last_indexed_sha.as_deref().unwrap_or("none"), crate::cache::digest(&q.q));
     if let Some(hit) = state.cache.get_json::<Value>(&key).await {
         return Ok(Json(hit));
     }
@@ -332,7 +359,12 @@ pub struct LocalPull {
     body: Option<String>,
 }
 
-pub async fn create_local_pull(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>, JsonBody(b): JsonBody<LocalPull>) -> ApiResult<(StatusCode, Json<Value>)> {
+pub async fn create_local_pull(
+    State(state): State<AppState>,
+    auth: Auth,
+    Path(id): Path<Uuid>,
+    JsonBody(b): JsonBody<LocalPull>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
     auth.require(Role::Member)?;
     let repo = repo_for(&state, &auth, id).await?;
     if repo.provider != "local" {
@@ -389,7 +421,12 @@ pub struct PutDoc {
     kind: Option<String>,
 }
 
-pub async fn put_knowledge(State(state): State<AppState>, auth: Auth, Path((id, slug)): Path<(Uuid, String)>, JsonBody(b): JsonBody<PutDoc>) -> ApiResult<Json<Value>> {
+pub async fn put_knowledge(
+    State(state): State<AppState>,
+    auth: Auth,
+    Path((id, slug)): Path<(Uuid, String)>,
+    JsonBody(b): JsonBody<PutDoc>,
+) -> ApiResult<Json<Value>> {
     auth.require(Role::Member)?;
     repo_for(&state, &auth, id).await?;
     let existing = state.db.get_knowledge(id, &slug).await.ok();
@@ -397,7 +434,12 @@ pub async fn put_knowledge(State(state): State<AppState>, auth: Auth, Path((id, 
     let title = b.title.or_else(|| existing.as_ref().map(|d| d.title.clone())).unwrap_or_else(|| slug.clone());
     let doc = state
         .db
-        .upsert_knowledge(id, &NewKnowledgeDoc { slug, kind, title, content: b.content, generated_by: "user".into(), source_sha: None }, Some(auth.user.id), true)
+        .upsert_knowledge(
+            id,
+            &NewKnowledgeDoc { slug, kind, title, content: b.content, generated_by: "user".into(), source_sha: None },
+            Some(auth.user.id),
+            true,
+        )
         .await?;
     Ok(Json(to_value(&doc)))
 }

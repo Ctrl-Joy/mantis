@@ -1,11 +1,10 @@
 use crate::{
     ai,
     auth::{Auth, Role},
-    error::{ApiError, ApiResult, JsonBody, Q, RawJson},
+    error::{ApiError, ApiResult, JsonBody, RawJson, Q},
     review_config,
     state::AppState,
 };
-use validator::Validate;
 use axum::{
     extract::{Path, State},
     http::StatusCode,
@@ -15,6 +14,7 @@ use mantis_db::orgs::UpsertUser;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
+use validator::Validate;
 
 pub async fn health(State(state): State<AppState>) -> Json<Value> {
     let db = state.db.ping().await;
@@ -85,7 +85,11 @@ fn check_grant(auth: &Auth, role: Role) -> ApiResult<()> {
     Ok(())
 }
 
-pub async fn add_member(State(state): State<AppState>, auth: Auth, JsonBody(b): JsonBody<AddMember>) -> ApiResult<(StatusCode, Json<Value>)> {
+pub async fn add_member(
+    State(state): State<AppState>,
+    auth: Auth,
+    JsonBody(b): JsonBody<AddMember>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
     auth.require(Role::Admin)?;
     let role = parse_role(b.role.as_deref().unwrap_or("member"))?;
     check_grant(&auth, role)?;

@@ -26,9 +26,15 @@ impl Agent for SecurityAgent {
     }
 
     fn plan(&self, ws: &ReviewWorkspace) -> Vec<TaskSpec> {
-        let mut specs = common::file_group_specs(ws, AgentKind::Security, "Look for security issues", 90, |f| !f.is_manifest() && !f.diff.is_binary);
+        let mut specs =
+            common::file_group_specs(ws, AgentKind::Security, "Look for security issues", 90, |f| !f.is_manifest() && !f.diff.is_binary);
         if ws.analysis.files.iter().any(|f| f.is_manifest() && f.head.is_some() && !f.added_lines.is_empty()) {
-            specs.push(TaskSpec::new("security:deps", TaskScope::ChangeSet, "Check added/updated dependencies against known advisories", 85));
+            specs.push(TaskSpec::new(
+                "security:deps",
+                TaskScope::ChangeSet,
+                "Check added/updated dependencies against known advisories",
+                85,
+            ));
         }
         specs
     }
@@ -47,7 +53,12 @@ impl Agent for SecurityAgent {
             input.emitter.emit(AgentStep::Analyze { analyzer: "vulnerable_dependencies".into(), candidates: findings.len() as u32 }).await;
             let note = AgentNote {
                 location: None,
-                text: format!("Checked {n_deps} added/updated dependency declaration(s) in {} manifest(s) against {} sample advisories. {}", manifests.len(), deps::ADVISORIES.len(), deps::OSV_NOTE),
+                text: format!(
+                    "Checked {n_deps} added/updated dependency declaration(s) in {} manifest(s) against {} sample advisories. {}",
+                    manifests.len(),
+                    deps::ADVISORIES.len(),
+                    deps::OSV_NOTE
+                ),
                 evidence: vec![],
             };
             input.emitter.note(note.text.clone()).await;
@@ -67,11 +78,18 @@ impl Agent for SecurityAgent {
                 continue;
             }
             if let Some(sym) = input.tools.find_symbols(&name, 3).await.unwrap_or_default().into_iter().next() {
-                f.evidence.push(Evidence::Relationship { from: format!("{}:{}", f.location.path, f.location.lines.start), to: sym.id.clone(), relation: "sibling routes are guarded by".into() });
+                f.evidence.push(Evidence::Relationship {
+                    from: format!("{}:{}", f.location.path, f.location.lines.start),
+                    to: sym.id.clone(),
+                    relation: "sibling routes are guarded by".into(),
+                });
             }
             let uses = input.tools.search(&name, 30).await.unwrap_or_default();
             if !uses.is_empty() {
-                f.evidence.push(Evidence::Rule { rule_id: "security/route-missing-auth".into(), detail: format!("`{name}` appears {} time(s) in the repository", uses.len()) });
+                f.evidence.push(Evidence::Rule {
+                    rule_id: "security/route-missing-auth".into(),
+                    detail: format!("`{name}` appears {} time(s) in the repository", uses.len()),
+                });
             }
         }
 

@@ -6,10 +6,10 @@ use mantis_core::{FindingCategory as C, Language, LineRange, Severity as S};
 use once_cell::sync::Lazy;
 use regex::Regex;
 
-static EXPRESS_ROUTE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r#"\b(app|router|api|server)\.(get|post|put|patch|delete)\(\s*['"`]([^'"`]+)['"`]\s*,(?P<rest>.*)$"#).unwrap()
-});
-static PY_ROUTE: Lazy<Regex> = Lazy::new(|| Regex::new(r#"^\s*@(app|router|bp|blueprint|api)\.(route|get|post|put|patch|delete)\(\s*['"]([^'"]+)['"]"#).unwrap());
+static EXPRESS_ROUTE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r#"\b(app|router|api|server)\.(get|post|put|patch|delete)\(\s*['"`]([^'"`]+)['"`]\s*,(?P<rest>.*)$"#).unwrap());
+static PY_ROUTE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r#"^\s*@(app|router|bp|blueprint|api)\.(route|get|post|put|patch|delete)\(\s*['"]([^'"]+)['"]"#).unwrap());
 pub static AUTH_HINT: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"(?i)\b(auth\w*|requireAuth|ensureAuth\w*|isAuthenticated|authenticate\w*|login_required|jwt\w*|verifyToken|requireUser|requireLogin|protect(ed)?|passport\.authenticate|permission_required|requires_auth|get_current_user|current_user|Depends\(\s*\w*auth\w*)").unwrap()
 });
@@ -35,7 +35,12 @@ pub fn routes_missing_auth(v: &FileView) -> Vec<Candidate> {
         } else if v.lang == Language::Python {
             if let Some(c) = PY_ROUTE.captures(l) {
                 // decorators directly above/below + the def line's parameters
-                let end = (n + 1..=(n + 6).min(v.len())).find(|k| { let t = v.line(*k).trim_start(); t.starts_with("def ") || t.starts_with("async def ") }).unwrap_or(n);
+                let end = (n + 1..=(n + 6).min(v.len()))
+                    .find(|k| {
+                        let t = v.line(*k).trim_start();
+                        t.starts_with("def ") || t.starts_with("async def ")
+                    })
+                    .unwrap_or(n);
                 let tok = first_auth_token(&v.text(LineRange::new(n, end)));
                 routes.push((n, c[3].to_string(), tok.is_some(), tok));
             }
@@ -59,7 +64,12 @@ pub fn routes_missing_auth(v: &FileView) -> Vec<Candidate> {
     let token = siblings_with_auth[0].3.clone().unwrap_or_default();
     let public_like = |p: &str| {
         let p = p.to_ascii_lowercase();
-        ["login", "signin", "sign-in", "signup", "register", "health", "status", "public", "webhook", "callback", "logout", "ping", "metrics", "docs", "openapi"].iter().any(|k| p.contains(k))
+        [
+            "login", "signin", "sign-in", "signup", "register", "health", "status", "public", "webhook", "callback", "logout", "ping",
+            "metrics", "docs", "openapi",
+        ]
+        .iter()
+        .any(|k| p.contains(k))
     };
     routes
         .iter()

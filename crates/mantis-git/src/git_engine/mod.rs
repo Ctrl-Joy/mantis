@@ -88,8 +88,8 @@ impl GitRepo {
     /// (parent directories are not searched). Global and system git config are
     /// ignored so behaviour does not depend on the host.
     pub fn open(path: &Path) -> Result<Self> {
-        let inner = gix::open_opts(path, gix::open::Options::isolated())
-            .map_err(|e| MantisError::Git(format!("open {}: {e}", path.display())))?;
+        let inner =
+            gix::open_opts(path, gix::open::Options::isolated()).map_err(|e| MantisError::Git(format!("open {}: {e}", path.display())))?;
         Ok(GitRepo { path: path.to_path_buf(), inner: inner.into() })
     }
 
@@ -124,11 +124,7 @@ impl GitRepo {
             return Err(MantisError::Invalid("empty revision".into()));
         }
         let id = repo.rev_parse_single(rev).map_err(|e| MantisError::Git(format!("resolve {rev}: {e}")))?;
-        let commit = id
-            .object()
-            .map_err(git_err)?
-            .peel_to_commit()
-            .map_err(|e| MantisError::Git(format!("{rev} is not a commit: {e}")))?;
+        let commit = id.object().map_err(git_err)?.peel_to_commit().map_err(|e| MantisError::Git(format!("{rev} is not a commit: {e}")))?;
         Ok(commit.id)
     }
 
@@ -208,11 +204,7 @@ impl GitRepo {
             .records
             .into_iter()
             .filter(|e| e.mode.is_blob())
-            .map(|e| BlobEntry {
-                path: e.filepath.to_str_lossy().into_owned(),
-                id: e.oid,
-                executable: e.mode.is_executable(),
-            })
+            .map(|e| BlobEntry { path: e.filepath.to_str_lossy().into_owned(), id: e.oid, executable: e.mode.is_executable() })
             .collect())
     }
 
@@ -278,11 +270,7 @@ impl GitRepo {
     pub fn commits(&self, rev: &str, limit: usize) -> Result<Vec<CommitInfo>> {
         let repo = self.repo();
         let start = Self::commit_oid(&repo, rev)?;
-        let walk = repo
-            .rev_walk([start])
-            .sorting(gix::revision::walk::Sorting::ByCommitTime(Default::default()))
-            .all()
-            .map_err(git_err)?;
+        let walk = repo.rev_walk([start]).sorting(gix::revision::walk::Sorting::ByCommitTime(Default::default())).all().map_err(git_err)?;
         let mut out = Vec::new();
         for info in walk.take(limit) {
             let info = info.map_err(git_err)?;

@@ -365,7 +365,10 @@ mod tests {
             "crates/app-core/src/ids.rs",
         ]);
         let src = "use crate::config::Settings;\nuse crate::db::pool::Pool;\nuse app_core::ids::RepoId;\nuse app_core::Thing;\nuse std::fmt;\nuse serde::Serialize;\nmod db;\n";
-        let mut files = vec![parse_file("crates/app/src/lib.rs", src), parse_file("crates/app/src/db.rs", "mod pool;\nuse super::config;\nuse self::pool::Pool;\n")];
+        let mut files = vec![
+            parse_file("crates/app/src/lib.rs", src),
+            parse_file("crates/app/src/db.rs", "mod pool;\nuse super::config;\nuse self::pool::Pool;\n"),
+        ];
         resolve_imports(&mut files, &all);
         let r = resolved(&files[0]);
         assert_eq!(r[0].1.as_deref(), Some("crates/app/src/config/mod.rs"));

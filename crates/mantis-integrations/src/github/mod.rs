@@ -133,12 +133,9 @@ impl GitHubApp {
             .clone()
             .filter(|s| !s.trim().is_empty())
             .ok_or_else(|| MantisError::Invalid("GITHUB_APP_ID is not configured".into()))?;
-        let pem = cfg
-            .private_key_pem
-            .clone()
-            .ok_or_else(|| MantisError::Invalid("GitHub App private key is not configured".into()))?;
-        let key = EncodingKey::from_rsa_pem(pem.as_bytes())
-            .map_err(|e| MantisError::Invalid(format!("invalid GitHub App private key: {e}")))?;
+        let pem = cfg.private_key_pem.clone().ok_or_else(|| MantisError::Invalid("GitHub App private key is not configured".into()))?;
+        let key =
+            EncodingKey::from_rsa_pem(pem.as_bytes()).map_err(|e| MantisError::Invalid(format!("invalid GitHub App private key: {e}")))?;
         let http = http_client(cfg.timeout_secs)?;
         Ok(Self { cfg, app_id, key, http, cache: Mutex::new(HashMap::new()) })
     }

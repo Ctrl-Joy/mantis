@@ -64,7 +64,11 @@ impl AnthropicProvider {
     }
 
     fn model_for(&self, req: &CompletionRequest) -> String {
-        if req.model.is_empty() { self.default_model.clone() } else { req.model.clone() }
+        if req.model.is_empty() {
+            self.default_model.clone()
+        } else {
+            req.model.clone()
+        }
     }
 
     /// Request body (public for tests / debugging; contains no secrets).
@@ -109,14 +113,7 @@ impl AnthropicProvider {
     pub fn parse_response(body: &Value, want_json: bool, latency_ms: u64) -> Result<CompletionResponse> {
         let text: String = body["content"]
             .as_array()
-            .map(|blocks| {
-                blocks
-                    .iter()
-                    .filter(|b| b["type"] == "text")
-                    .filter_map(|b| b["text"].as_str())
-                    .collect::<Vec<_>>()
-                    .join("")
-            })
+            .map(|blocks| blocks.iter().filter(|b| b["type"] == "text").filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join(""))
             .unwrap_or_default();
         let stop_reason = body["stop_reason"].as_str().map(str::to_string);
         if stop_reason.as_deref() == Some("refusal") {
@@ -145,14 +142,10 @@ impl AnthropicProvider {
         };
         let ty = event.map(str::to_string).or_else(|| v["type"].as_str().map(str::to_string))?;
         match ty.as_str() {
-            "message_start" => Some(Ok(StreamChunk {
-                input_tokens: v["message"]["usage"]["input_tokens"].as_u64(),
-                ..Default::default()
-            })),
-            "content_block_delta" if v["delta"]["type"] == "text_delta" => Some(Ok(StreamChunk {
-                delta: v["delta"]["text"].as_str().unwrap_or_default().to_string(),
-                ..Default::default()
-            })),
+            "message_start" => Some(Ok(StreamChunk { input_tokens: v["message"]["usage"]["input_tokens"].as_u64(), ..Default::default() })),
+            "content_block_delta" if v["delta"]["type"] == "text_delta" => {
+                Some(Ok(StreamChunk { delta: v["delta"]["text"].as_str().unwrap_or_default().to_string(), ..Default::default() }))
+            }
             "message_delta" => {
                 let stop = v["delta"]["stop_reason"].as_str().map(str::to_string);
                 if stop.as_deref() == Some("refusal") {

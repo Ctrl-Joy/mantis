@@ -171,9 +171,7 @@ fn js<'t>(ex: &Extractor<'_>, node: Node<'t>) -> Option<Def<'t>> {
             let n = name().unwrap_or("default");
             def(SymbolKind::Function, n, node, js_exported(node))
         }
-        "class_declaration" | "abstract_class_declaration" => {
-            def(SymbolKind::Class, name()?, node, js_exported(node))
-        }
+        "class_declaration" | "abstract_class_declaration" => def(SymbolKind::Class, name()?, node, js_exported(node)),
         "interface_declaration" => def(SymbolKind::Interface, name()?, node, js_exported(node)),
         "enum_declaration" => def(SymbolKind::Enum, name()?, node, js_exported(node)),
         "type_alias_declaration" => {
@@ -186,13 +184,11 @@ fn js<'t>(ex: &Extractor<'_>, node: Node<'t>) -> Option<Def<'t>> {
         "method_definition" | "method_signature" | "abstract_method_signature" => {
             let n = name()?;
             let parent = ex.in_container();
-            let private = n.starts_with('#')
-                || ex.text(node).starts_with("private")
-                || {
-                    let mut c = node.walk();
-                    let p = node.children(&mut c).any(|ch| ch.kind() == "accessibility_modifier" && ex.text(ch) != "public");
-                    p
-                };
+            let private = n.starts_with('#') || ex.text(node).starts_with("private") || {
+                let mut c = node.walk();
+                let p = node.children(&mut c).any(|ch| ch.kind() == "accessibility_modifier" && ex.text(ch) != "public");
+                p
+            };
             let exported = parent.is_some_and(|p| p.exported) && !private;
             def(SymbolKind::Method, n, node, exported)
         }
@@ -223,7 +219,9 @@ fn js<'t>(ex: &Extractor<'_>, node: Node<'t>) -> Option<Def<'t>> {
                     d.body = v.child_by_field_name("body");
                     d
                 }
-                Some("call_expression") if value.and_then(|v| v.child_by_field_name("function")).is_some_and(|f| ex.text(f) == "require") => {
+                Some("call_expression")
+                    if value.and_then(|v| v.child_by_field_name("function")).is_some_and(|f| ex.text(f) == "require") =>
+                {
                     return None
                 }
                 _ if top && ex.text(decl).starts_with("const") => {
@@ -255,10 +253,9 @@ fn go_exported(name: &str) -> bool {
 
 fn go<'t>(ex: &Extractor<'_>, node: Node<'t>) -> Vec<Def<'t>> {
     match node.kind() {
-        "function_declaration" => ex
-            .field_text(node, "name")
-            .map(|n| vec![def(SymbolKind::Function, n, node, go_exported(n))])
-            .unwrap_or_default(),
+        "function_declaration" => {
+            ex.field_text(node, "name").map(|n| vec![def(SymbolKind::Function, n, node, go_exported(n))]).unwrap_or_default()
+        }
         "method_declaration" => {
             let Some(n) = ex.field_text(node, "name") else { return vec![] };
             let mut d = def(SymbolKind::Method, n, node, go_exported(n));
@@ -364,12 +361,15 @@ fn java<'t>(ex: &Extractor<'_>, node: Node<'t>) -> Vec<Def<'t>> {
 
 fn last_ident<'s>(ex: &Extractor<'s>, n: Node<'_>) -> Option<&'s str> {
     match n.kind() {
-        "identifier" | "type_identifier" | "field_identifier" | "property_identifier" | "private_property_identifier"
+        "identifier"
+        | "type_identifier"
+        | "field_identifier"
+        | "property_identifier"
+        | "private_property_identifier"
         | "package_identifier" => Some(ex.text(n)),
-        "scoped_identifier" | "scoped_type_identifier" => n
-            .child_by_field_name("name")
-            .or_else(|| n.named_child(n.named_child_count().saturating_sub(1)))
-            .and_then(|c| last_ident(ex, c)),
+        "scoped_identifier" | "scoped_type_identifier" => {
+            n.child_by_field_name("name").or_else(|| n.named_child(n.named_child_count().saturating_sub(1))).and_then(|c| last_ident(ex, c))
+        }
         "field_expression" => n.child_by_field_name("field").and_then(|c| last_ident(ex, c)),
         "member_expression" => n.child_by_field_name("property").and_then(|c| last_ident(ex, c)),
         "selector_expression" => n.child_by_field_name("field").and_then(|c| last_ident(ex, c)),

@@ -15,8 +15,7 @@ pub const REBUILD_KNOWLEDGE: &str = "rebuild_knowledge";
 pub const POLL_REACTIONS: &str = "poll_reactions";
 pub const REPLY_COMMAND: &str = "reply_command";
 
-pub const ALL_KINDS: [&str; 7] =
-    [INDEX_REPO, REVIEW_PR, POST_REVIEW, SYNC_INSTALLATION, REBUILD_KNOWLEDGE, POLL_REACTIONS, REPLY_COMMAND];
+pub const ALL_KINDS: [&str; 7] = [INDEX_REPO, REVIEW_PR, POST_REVIEW, SYNC_INSTALLATION, REBUILD_KNOWLEDGE, POLL_REACTIONS, REPLY_COMMAND];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IndexPayload {
@@ -81,8 +80,7 @@ pub async fn enqueue_index(state: &AppState, repo_id: Uuid, mode: Option<&str>) 
 }
 
 pub async fn enqueue_knowledge(state: &AppState, repo_id: Uuid) -> Result<(Job, bool)> {
-    enqueue(state, &NewJob::new(REBUILD_KNOWLEDGE, json!({"repo_id": repo_id})).dedupe(format!("knowledge:{repo_id}")))
-        .await
+    enqueue(state, &NewJob::new(REBUILD_KNOWLEDGE, json!({"repo_id": repo_id})).dedupe(format!("knowledge:{repo_id}"))).await
 }
 
 /// Create a queued review for the PR's current head and enqueue it. If a review of
@@ -90,8 +88,8 @@ pub async fn enqueue_knowledge(state: &AppState, repo_id: Uuid) -> Result<(Job, 
 pub async fn enqueue_review(state: &AppState, org_id: Option<Uuid>, pr: &PullRequestRow, trigger: &str) -> Result<(ReviewRow, Job, bool)> {
     let review = state.db.create_review(pr.id, pr.repo_id, &pr.head_sha, &pr.base_sha, trigger).await?;
     let payload = serde_json::to_value(ReviewPayload { review_id: review.id }).expect("json");
-    let (job, inserted) = enqueue(state, &NewJob::new(REVIEW_PR, payload).dedupe(format!("review:{}:{}", pr.id, pr.head_sha)).priority(10))
-        .await?;
+    let (job, inserted) =
+        enqueue(state, &NewJob::new(REVIEW_PR, payload).dedupe(format!("review:{}:{}", pr.id, pr.head_sha)).priority(10)).await?;
     if !inserted {
         state.db.delete_review(review.id).await?;
         let existing_id: Uuid = serde_json::from_value(job.payload["review_id"].clone())
@@ -106,22 +104,19 @@ pub async fn enqueue_review(state: &AppState, org_id: Option<Uuid>, pr: &PullReq
 
 pub async fn enqueue_review_by_number(state: &AppState, repo_id: Uuid, pr_number: i32, trigger: &str, force: bool) -> Result<(Job, bool)> {
     let payload = serde_json::to_value(ReviewByNumberPayload { repo_id, pr_number, trigger: trigger.into(), force }).expect("json");
-    enqueue(state, &NewJob::new(REVIEW_PR, payload).dedupe(format!("review-num:{repo_id}:{pr_number}")).priority(10))
-        .await
+    enqueue(state, &NewJob::new(REVIEW_PR, payload).dedupe(format!("review-num:{repo_id}:{pr_number}")).priority(10)).await
 }
 
 pub async fn enqueue_post(state: &AppState, review_id: Uuid) -> Result<(Job, bool)> {
-    enqueue(state, &NewJob::new(POST_REVIEW, json!({"review_id": review_id})).dedupe(format!("post:{review_id}")).priority(8))
-        .await
+    enqueue(state, &NewJob::new(POST_REVIEW, json!({"review_id": review_id})).dedupe(format!("post:{review_id}")).priority(8)).await
 }
 
 pub async fn enqueue_sync_installation(state: &AppState, integration_id: Uuid) -> Result<(Job, bool)> {
-    enqueue(state, 
-            &NewJob::new(SYNC_INSTALLATION, json!({"integration_id": integration_id}))
-                .dedupe(format!("sync:{integration_id}"))
-                .priority(6),
-        )
-        .await
+    enqueue(
+        state,
+        &NewJob::new(SYNC_INSTALLATION, json!({"integration_id": integration_id})).dedupe(format!("sync:{integration_id}")).priority(6),
+    )
+    .await
 }
 
 pub async fn enqueue_reply(state: &AppState, p: ReplyPayload) -> Result<(Job, bool)> {

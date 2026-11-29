@@ -52,7 +52,9 @@ fn candidate_names(path: &str) -> Vec<String> {
             v
         }
         Language::Go => vec![format!("{stem}_test.go")],
-        Language::Java => vec![format!("{stem}Test.java"), format!("{stem}Tests.java"), format!("Test{stem}.java"), format!("{stem}IT.java")],
+        Language::Java => {
+            vec![format!("{stem}Test.java"), format!("{stem}Tests.java"), format!("Test{stem}.java"), format!("{stem}IT.java")]
+        }
         Language::Unknown => vec![],
     }
 }

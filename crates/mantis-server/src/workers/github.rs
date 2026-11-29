@@ -126,7 +126,13 @@ pub async fn post_review(state: &AppState, review_id: Uuid) -> Result<()> {
         }
     }
     let score = review.merge_score.unwrap_or(3);
-    let conclusion = if score >= 4 { "success" } else if score == 3 { "neutral" } else { "failure" };
+    let conclusion = if score >= 4 {
+        "success"
+    } else if score == 3 {
+        "neutral"
+    } else {
+        "failure"
+    };
     let check = CheckRun {
         id: None,
         name: "MANTIS review".into(),
@@ -146,7 +152,8 @@ pub async fn post_review(state: &AppState, review_id: Uuid) -> Result<()> {
 pub async fn sync_installation(state: &AppState, integration_id: Uuid) -> Result<()> {
     let i = state.db.get_integration(integration_id).await?;
     let app = state.github_app.as_ref().ok_or_else(|| MantisError::Integration("GitHub App is not configured".into()))?;
-    let inst: i64 = i.external_id.as_deref().and_then(|s| s.parse().ok()).ok_or_else(|| MantisError::Invalid("no installation id".into()))?;
+    let inst: i64 =
+        i.external_id.as_deref().and_then(|s| s.parse().ok()).ok_or_else(|| MantisError::Invalid("no installation id".into()))?;
     let repos = app.provider(inst).list_installation_repos().await?;
     let mut seen = Vec::new();
     for r in repos {
@@ -180,8 +187,11 @@ pub async fn sync_installation(state: &AppState, integration_id: Uuid) -> Result
 pub async fn schedule_reaction_polls(state: &AppState) {
     let Ok(repos) = state.db.repos_by_provider("github").await else { return };
     for r in repos {
-        let _ = jobs::enqueue(state, &NewJob::new(jobs::POLL_REACTIONS, json!({"repo_id": r.id})).dedupe(format!("reactions:{}", r.id)).priority(-5))
-            .await;
+        let _ = jobs::enqueue(
+            state,
+            &NewJob::new(jobs::POLL_REACTIONS, json!({"repo_id": r.id})).dedupe(format!("reactions:{}", r.id)).priority(-5),
+        )
+        .await;
     }
 }
 

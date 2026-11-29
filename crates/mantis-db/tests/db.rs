@@ -97,10 +97,7 @@ fn finding(title: &str, cat: FindingCategory, sev: Severity, status: FindingStat
 async fn orgs_users_sessions() {
     let db = db().await;
     let org = db.create_org("Acme", &uniq("acme")).await.unwrap();
-    let u = db
-        .upsert_user(&mantis_db::orgs::UpsertUser { login: uniq("alice"), ..Default::default() })
-        .await
-        .unwrap();
+    let u = db.upsert_user(&mantis_db::orgs::UpsertUser { login: uniq("alice"), ..Default::default() }).await.unwrap();
     db.add_member(org.id, u.id, "owner").await.unwrap();
     assert_eq!(db.get_role(org.id, u.id).await.unwrap().as_deref(), Some("owner"));
     assert!(db.add_member(org.id, u.id, "god").await.is_err());
@@ -224,8 +221,20 @@ async fn index_files_graph_chunks_search() {
         repo.id,
         &["src/user.rs".into()],
         &[
-            NewChunk { path: "src/user.rs".into(), start_line: 1, end_line: 4, symbol_key: Some("src/user.rs::get_user_by_id".into()), content: "fn get_user_by_id(id: u64) -> User { db.users.find(id) }".into() },
-            NewChunk { path: "src/user.rs".into(), start_line: 6, end_line: 9, symbol_key: Some("src/user.rs::delete_account".into()), content: "fn delete_account() { let u = get_user_by_id(1); self.audit.log(u) }".into() },
+            NewChunk {
+                path: "src/user.rs".into(),
+                start_line: 1,
+                end_line: 4,
+                symbol_key: Some("src/user.rs::get_user_by_id".into()),
+                content: "fn get_user_by_id(id: u64) -> User { db.users.find(id) }".into(),
+            },
+            NewChunk {
+                path: "src/user.rs".into(),
+                start_line: 6,
+                end_line: 9,
+                symbol_key: Some("src/user.rs::delete_account".into()),
+                content: "fn delete_account() { let u = get_user_by_id(1); self.audit.log(u) }".into(),
+            },
         ],
     )
     .await
@@ -277,7 +286,8 @@ async fn findings_lifecycle_learning_and_filters() {
     assert_eq!(high.len(), 1);
     let q = db.list_findings(&FindingFilter { org_id: Some(org), q: Some("naming".into()), ..Default::default() }).await.unwrap();
     assert_eq!(q.len(), 1);
-    let open = db.list_findings(&FindingFilter { repo_id: Some(repo.id), status: Some("open".into()), ..Default::default() }).await.unwrap();
+    let open =
+        db.list_findings(&FindingFilter { repo_id: Some(repo.id), status: Some("open".into()), ..Default::default() }).await.unwrap();
     assert_eq!(open.len(), 1);
 
     // feedback + learning
@@ -301,10 +311,21 @@ async fn findings_lifecycle_learning_and_filters() {
     assert!(db.update_finding_status(a2.id.0, FindingStatus::Rejected).await.is_err());
 
     // analytics smoke
-    db.complete_review(r2.id, &ReviewOutcome {
-        summary: "s".into(), file_summaries: vec![], merge_score: MergeScore(4), diagram: None,
-        findings: vec![], rejected: vec![], stats: ReviewStats::default(),
-    }, &["mock:deterministic".into()]).await.unwrap();
+    db.complete_review(
+        r2.id,
+        &ReviewOutcome {
+            summary: "s".into(),
+            file_summaries: vec![],
+            merge_score: MergeScore(4),
+            diagram: None,
+            findings: vec![],
+            rejected: vec![],
+            stats: ReviewStats::default(),
+        },
+        &["mock:deterministic".into()],
+    )
+    .await
+    .unwrap();
     let ov = db.analytics_overview(Scope { org_id: org, repo_id: None, days: 30 }).await.unwrap();
     assert_eq!(ov.reviews, 1);
     assert_eq!(ov.mock_reviews, 1);
@@ -395,29 +416,74 @@ async fn rules_webhooks_tasks_testruns() {
     assert_eq!(db.list_agent_events(rv.id, task.id.0).await.unwrap().len(), 1);
 
     let tr = db.create_test_run(Some(rv.id), repo.id, TestRunKind::ExistingSuite, "alpine", "true", None, None).await.unwrap();
-    db.finish_test_run(tr.id, &TestExecution {
-        outcome: TestOutcome::Blocked, exit_code: None, stdout: String::new(), stderr: String::new(),
-        duration_ms: 0, blocker: Some("docker unavailable".into()), image: "alpine".into(), command: "true".into(),
-    }).await.unwrap();
+    db.finish_test_run(
+        tr.id,
+        &TestExecution {
+            outcome: TestOutcome::Blocked,
+            exit_code: None,
+            stdout: String::new(),
+            stderr: String::new(),
+            duration_ms: 0,
+            blocker: Some("docker unavailable".into()),
+            image: "alpine".into(),
+            command: "true".into(),
+        },
+    )
+    .await
+    .unwrap();
     let tr = db.get_test_run(tr.id).await.unwrap();
     assert_eq!((tr.status.as_str(), tr.blocker.as_deref()), ("blocked", Some("docker unavailable")));
 
     assert!(db.cancel_review(rv.id).await.unwrap());
     assert_eq!(db.review_status(rv.id).await.unwrap(), "cancelled");
 
-    db.upsert_knowledge(repo.id, &mantis_db::knowledge::NewKnowledgeDoc {
-        slug: "index".into(), kind: "index".into(), title: "Overview".into(), content: "# x".into(),
-        generated_by: "static".into(), source_sha: None,
-    }, None, false).await.unwrap();
+    db.upsert_knowledge(
+        repo.id,
+        &mantis_db::knowledge::NewKnowledgeDoc {
+            slug: "index".into(),
+            kind: "index".into(),
+            title: "Overview".into(),
+            content: "# x".into(),
+            generated_by: "static".into(),
+            source_sha: None,
+        },
+        None,
+        false,
+    )
+    .await
+    .unwrap();
     // user edit is preserved against regeneration
-    db.upsert_knowledge(repo.id, &mantis_db::knowledge::NewKnowledgeDoc {
-        slug: "index".into(), kind: "index".into(), title: "Overview".into(), content: "# mine".into(),
-        generated_by: "user".into(), source_sha: None,
-    }, None, true).await.unwrap();
-    let skipped = db.upsert_knowledge(repo.id, &mantis_db::knowledge::NewKnowledgeDoc {
-        slug: "index".into(), kind: "index".into(), title: "Overview".into(), content: "# regenerated".into(),
-        generated_by: "static".into(), source_sha: None,
-    }, None, false).await.unwrap();
+    db.upsert_knowledge(
+        repo.id,
+        &mantis_db::knowledge::NewKnowledgeDoc {
+            slug: "index".into(),
+            kind: "index".into(),
+            title: "Overview".into(),
+            content: "# mine".into(),
+            generated_by: "user".into(),
+            source_sha: None,
+        },
+        None,
+        true,
+    )
+    .await
+    .unwrap();
+    let skipped = db
+        .upsert_knowledge(
+            repo.id,
+            &mantis_db::knowledge::NewKnowledgeDoc {
+                slug: "index".into(),
+                kind: "index".into(),
+                title: "Overview".into(),
+                content: "# regenerated".into(),
+                generated_by: "static".into(),
+                source_sha: None,
+            },
+            None,
+            false,
+        )
+        .await
+        .unwrap();
     assert!(skipped.is_none());
     assert_eq!(db.get_knowledge(repo.id, "index").await.unwrap().content, "# mine");
 }

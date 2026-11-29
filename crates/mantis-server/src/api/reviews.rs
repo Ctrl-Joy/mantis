@@ -1,5 +1,7 @@
-use super::{dto::{self, to_value, with}, pr_for, repo_for, review_for};
-use validator::Validate;
+use super::{
+    dto::{self, to_value, with},
+    pr_for, repo_for, review_for,
+};
 use crate::{
     auth::{Auth, Role},
     error::{ApiError, ApiResult, JsonBody, Q},
@@ -21,6 +23,7 @@ use mantis_db::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
+use validator::Validate;
 
 #[derive(Deserialize, Validate)]
 pub struct PullsQuery {
@@ -58,7 +61,10 @@ pub async fn list_pulls(State(state): State<AppState>, auth: Auth, Q(q): Q<Pulls
         .map(|r| {
             let brief = r.latest_review_id.and_then(|id| briefs.get(&id).cloned());
             let repo = repos.get(&r.pr.repo_id).map(dto::repo_ref);
-            with(to_value(&r.pr), json!({"repo": repo, "latest_review": brief, "open_findings": r.open_findings, "review_count": r.review_count}))
+            with(
+                to_value(&r.pr),
+                json!({"repo": repo, "latest_review": brief, "open_findings": r.open_findings, "review_count": r.review_count}),
+            )
         })
         .collect();
     Ok(Json(Value::Array(out)))
@@ -126,11 +132,14 @@ pub async fn get_review(State(state): State<AppState>, auth: Auth, Path(id): Pat
     let tasks = state.db.list_agent_tasks(id).await?;
     let test_runs = state.db.list_test_runs(id).await?;
     let is_mock = review.is_mock();
-    Ok(Json(with(to_value(&review), json!({
-        "pull_request": pr, "repo": dto::repo_ref(&repo), "findings": all, "rejected": rejected,
-        "tasks": tasks, "test_runs": test_runs, "is_mock": is_mock,
-        "mock_label": if is_mock { Some("Mock AI — not real model analysis") } else { None },
-    }))))
+    Ok(Json(with(
+        to_value(&review),
+        json!({
+            "pull_request": pr, "repo": dto::repo_ref(&repo), "findings": all, "rejected": rejected,
+            "tasks": tasks, "test_runs": test_runs, "is_mock": is_mock,
+            "mock_label": if is_mock { Some("Mock AI — not real model analysis") } else { None },
+        }),
+    )))
 }
 
 pub async fn cancel_review(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
@@ -212,7 +221,12 @@ pub async fn list_findings(State(state): State<AppState>, auth: Auth, Q(q): Q<Fi
     let out: Vec<Value> = rows
         .into_iter()
         .map(|r| {
-            let votes = mantis_db::findings::VoteCounts { finding_id: r.finding.id, upvotes: r.upvotes, downvotes: r.downvotes, mine: mine.get(&r.finding.id).cloned().flatten() };
+            let votes = mantis_db::findings::VoteCounts {
+                finding_id: r.finding.id,
+                upvotes: r.upvotes,
+                downvotes: r.downvotes,
+                mine: mine.get(&r.finding.id).cloned().flatten(),
+            };
             let extra = json!({
                 "pr": {"id": r.finding.pr_id, "number": r.pr_number, "title": r.pr_title},
                 "repo": {"id": r.finding.repo_id, "provider": r.repo_provider, "owner": r.repo_owner, "name": r.repo_name},
@@ -234,7 +248,12 @@ pub struct FindingPatch {
     status: FindingStatus,
 }
 
-pub async fn patch_finding(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>, JsonBody(b): JsonBody<FindingPatch>) -> ApiResult<Json<Value>> {
+pub async fn patch_finding(
+    State(state): State<AppState>,
+    auth: Auth,
+    Path(id): Path<Uuid>,
+    JsonBody(b): JsonBody<FindingPatch>,
+) -> ApiResult<Json<Value>> {
     auth.require(Role::Member)?;
     finding_in_org(&state, &auth, id).await?;
     let row = state.db.update_finding_status(id, b.status).await?;
@@ -249,7 +268,12 @@ pub struct FeedbackBody {
     comment: Option<String>,
 }
 
-pub async fn finding_feedback(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>, JsonBody(b): JsonBody<FeedbackBody>) -> ApiResult<(StatusCode, Json<Value>)> {
+pub async fn finding_feedback(
+    State(state): State<AppState>,
+    auth: Auth,
+    Path(id): Path<Uuid>,
+    JsonBody(b): JsonBody<FeedbackBody>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
     auth.require(Role::Member)?;
     finding_in_org(&state, &auth, id).await?;
     let fb = state.db.add_feedback(id, Some(auth.user.id), None, &b.kind, b.comment.as_deref()).await?;
@@ -281,7 +305,11 @@ pub struct CreateRuleBody {
     enabled: Option<bool>,
 }
 
-pub async fn create_rule(State(state): State<AppState>, auth: Auth, JsonBody(b): JsonBody<CreateRuleBody>) -> ApiResult<(StatusCode, Json<Value>)> {
+pub async fn create_rule(
+    State(state): State<AppState>,
+    auth: Auth,
+    JsonBody(b): JsonBody<CreateRuleBody>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
     auth.require(Role::Member)?;
     if let Some(r) = b.repo_id {
         repo_for(&state, &auth, r).await?;
@@ -319,7 +347,12 @@ pub struct RulePatchBody {
     enabled: Option<bool>,
 }
 
-pub async fn patch_rule(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>, JsonBody(b): JsonBody<RulePatchBody>) -> ApiResult<Json<Value>> {
+pub async fn patch_rule(
+    State(state): State<AppState>,
+    auth: Auth,
+    Path(id): Path<Uuid>,
+    JsonBody(b): JsonBody<RulePatchBody>,
+) -> ApiResult<Json<Value>> {
     auth.require(Role::Member)?;
     rule_in_org(&state, &auth, id).await?;
     let rule = state.db.update_rule(id, &RulePatch { text: b.text, scope: b.scope, severity: b.severity, enabled: b.enabled }).await?;

@@ -87,14 +87,8 @@ impl DockerExecutor {
     pub fn run_args(&self, spec: &TestSpec, container: &str, host_dir: &Path) -> Vec<String> {
         let mem = spec.memory_mb.clamp(64, self.cfg.max_memory_mb.max(64));
         let cpus = if spec.cpus.is_finite() && spec.cpus > 0.0 { spec.cpus.min(self.cfg.max_cpus) } else { 1.0 };
-        let mut a: Vec<String> = vec![
-            "run".into(),
-            "--rm".into(),
-            "--name".into(),
-            container.into(),
-            "--label".into(),
-            "mantis.sandbox=1".into(),
-        ];
+        let mut a: Vec<String> =
+            vec!["run".into(), "--rm".into(), "--name".into(), container.into(), "--label".into(), "mantis.sandbox=1".into()];
         if !spec.allow_network {
             a.extend(["--network".into(), "none".into()]);
         }
@@ -165,10 +159,9 @@ impl DockerExecutor {
         tracing::info!(image, "sandbox: pulling missing image");
         match self.docker(&["pull", "--quiet", image], Duration::from_secs(self.cfg.pull_timeout_secs)).await {
             Ok(Some(o)) if o.status.success() => Ok(()),
-            Ok(Some(o)) => Err(format!(
-                "image '{image}' is not available and could not be pulled: {}",
-                String::from_utf8_lossy(&o.stderr).trim()
-            )),
+            Ok(Some(o)) => {
+                Err(format!("image '{image}' is not available and could not be pulled: {}", String::from_utf8_lossy(&o.stderr).trim()))
+            }
             Ok(None) => Err(format!("image '{image}' pull timed out after {}s", self.cfg.pull_timeout_secs)),
             Err(e) => Err(format!("docker pull failed to start: {e}")),
         }
@@ -469,8 +462,15 @@ mod tests {
         let a = ex.run_args(&spec, "c1", Path::new("/tmp/x"));
         let s = a.join(" ");
         for needle in [
-            "--network none", "--read-only", "--cap-drop ALL", "--security-opt no-new-privileges",
-            "--pids-limit 256", "--user 1000:1000", "--memory 4096m", "--cpus 4.00", "-v /tmp/x:/work:rw",
+            "--network none",
+            "--read-only",
+            "--cap-drop ALL",
+            "--security-opt no-new-privileges",
+            "--pids-limit 256",
+            "--user 1000:1000",
+            "--memory 4096m",
+            "--cpus 4.00",
+            "-v /tmp/x:/work:rw",
         ] {
             assert!(s.contains(needle), "missing {needle} in {s}");
         }

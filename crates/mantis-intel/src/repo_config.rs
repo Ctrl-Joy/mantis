@@ -45,7 +45,9 @@ fn camelize(key: &str) -> String {
 fn rule_text(v: &Value) -> Option<String> {
     match v {
         Value::String(s) => Some(s.trim().to_string()).filter(|s| !s.is_empty()),
-        Value::Object(o) => o.get("rule").or_else(|| o.get("text")).and_then(Value::as_str).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
+        Value::Object(o) => {
+            o.get("rule").or_else(|| o.get("text")).and_then(Value::as_str).map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+        }
         _ => None,
     }
 }

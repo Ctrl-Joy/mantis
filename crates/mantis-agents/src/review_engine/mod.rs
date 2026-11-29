@@ -33,7 +33,10 @@ pub async fn aggregate(ws: &ReviewWorkspace, results: &[AgentResult], cancelled:
     for mut f in merged {
         if f.status == FindingStatus::Rejected {
             if f.validation.is_none() {
-                f.validation = Some(ValidationReport { passed: false, checks: vec![ValidationCheck { name: "model_judge".into(), passed: false, detail: "rejected by model judge".into() }] });
+                f.validation = Some(ValidationReport {
+                    passed: false,
+                    checks: vec![ValidationCheck { name: "model_judge".into(), passed: false, detail: "rejected by model judge".into() }],
+                });
             }
             rejected.push(f);
             continue;
@@ -41,7 +44,11 @@ pub async fn aggregate(ws: &ReviewWorkspace, results: &[AgentResult], cancelled:
         let mut pre = vec![];
         if f.source == FindingSource::RuntimeReproduced {
             f.confidence = Confidence::new(f.confidence.value().max(0.9));
-            pre.push(ValidationCheck { name: "runtime_reproduction".into(), passed: true, detail: "reproduced: generated test fails at head".into() });
+            pre.push(ValidationCheck {
+                name: "runtime_reproduction".into(),
+                passed: true,
+                detail: "reproduced: generated test fails at head".into(),
+            });
         } else {
             for v in verifications.iter().filter(|v| v.fingerprint == f.fingerprint) {
                 match v.outcome {
@@ -50,10 +57,18 @@ pub async fn aggregate(ws: &ReviewWorkspace, results: &[AgentResult], cancelled:
                         if let Some(e) = &v.evidence {
                             f.evidence.push(e.clone());
                         }
-                        pre.push(ValidationCheck { name: "runtime_reproduction".into(), passed: true, detail: "reproduction test PASSED at head (not reproduced); confidence ×0.5".into() });
+                        pre.push(ValidationCheck {
+                            name: "runtime_reproduction".into(),
+                            passed: true,
+                            detail: "reproduction test PASSED at head (not reproduced); confidence ×0.5".into(),
+                        });
                     }
                     TestOutcome::Failed => {}
-                    other => pre.push(ValidationCheck { name: "runtime_reproduction".into(), passed: true, detail: format!("not validated ({other:?}): {}", v.detail) }),
+                    other => pre.push(ValidationCheck {
+                        name: "runtime_reproduction".into(),
+                        passed: true,
+                        detail: format!("not validated ({other:?}): {}", v.detail),
+                    }),
                 }
             }
         }
@@ -78,7 +93,11 @@ pub async fn aggregate(ws: &ReviewWorkspace, results: &[AgentResult], cancelled:
             f.status = FindingStatus::Rejected;
             if let Some(v) = f.validation.as_mut() {
                 v.passed = false;
-                v.checks.push(ValidationCheck { name: "max_comments".into(), passed: false, detail: format!("beyond the max_comments cap of {cap}") });
+                v.checks.push(ValidationCheck {
+                    name: "max_comments".into(),
+                    passed: false,
+                    detail: format!("beyond the max_comments cap of {cap}"),
+                });
             }
             stats.rejected_by_validation += 1;
             rejected.push(f);
@@ -87,7 +106,8 @@ pub async fn aggregate(ws: &ReviewWorkspace, results: &[AgentResult], cancelled:
     stats.runtime_reproduced = accepted.iter().filter(|f| f.source == FindingSource::RuntimeReproduced).count() as u32;
 
     let current: std::collections::BTreeSet<&str> = accepted.iter().map(|f| f.fingerprint.as_str()).collect();
-    let (still, resolved): (Vec<String>, Vec<String>) = ws.request.previous_fingerprints.iter().cloned().partition(|p| current.contains(p.as_str()));
+    let (still, resolved): (Vec<String>, Vec<String>) =
+        ws.request.previous_fingerprints.iter().cloned().partition(|p| current.contains(p.as_str()));
 
     let s = summary::summarize(ws, &accepted, &resolved, cancelled).await;
     Aggregated {

@@ -10,10 +10,28 @@ pub const SEVERITIES: [&str; 5] = ["critical", "high", "medium", "low", "info"];
 
 /// snake_case names of `mantis_core::FindingCategory`.
 pub const CATEGORIES: [&str; 22] = [
-    "logic_error", "null_reference", "concurrency", "resource_leak", "error_handling", "api_contract",
-    "database", "auth_n", "auth_z", "state_management", "regression", "edge_case", "injection",
-    "secret_exposure", "insecure_config", "vulnerable_dependency", "performance", "architecture",
-    "missing_tests", "code_quality", "style", "custom_rule",
+    "logic_error",
+    "null_reference",
+    "concurrency",
+    "resource_leak",
+    "error_handling",
+    "api_contract",
+    "database",
+    "auth_n",
+    "auth_z",
+    "state_management",
+    "regression",
+    "edge_case",
+    "injection",
+    "secret_exposure",
+    "insecure_config",
+    "vulnerable_dependency",
+    "performance",
+    "architecture",
+    "missing_tests",
+    "code_quality",
+    "style",
+    "custom_rule",
 ];
 
 fn nullable(schema: Value) -> Value {

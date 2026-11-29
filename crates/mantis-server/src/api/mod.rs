@@ -1,8 +1,8 @@
 //! HTTP API (architecture §7), all under `/api`.
 
 mod code;
-mod dto;
 mod core;
+mod dto;
 mod reviews;
 mod sse;
 mod webhooks;
@@ -93,10 +93,7 @@ pub(crate) async fn pr_for(state: &AppState, auth: &Auth, id: Uuid) -> ApiResult
 
 pub(crate) async fn review_for(state: &AppState, auth: &Auth, id: Uuid) -> ApiResult<(ReviewRow, RepoRow)> {
     let r = state.db.get_review(id).await?;
-    let repo = state
-        .db
-        .get_org_repo(auth.org_id(), r.repo_id)
-        .await
-        .map_err(|_| crate::error::ApiError::not_found(format!("review {id}")))?;
+    let repo =
+        state.db.get_org_repo(auth.org_id(), r.repo_id).await.map_err(|_| crate::error::ApiError::not_found(format!("review {id}")))?;
     Ok((r, repo))
 }

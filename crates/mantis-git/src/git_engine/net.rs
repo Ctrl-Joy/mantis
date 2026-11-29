@@ -37,9 +37,7 @@ fn git_command(auth: Option<&GitAuth>) -> Command {
         .kill_on_drop(true);
     match auth {
         Some(a) => {
-            cmd.env("GIT_CONFIG_COUNT", "1")
-                .env("GIT_CONFIG_KEY_0", "http.extraHeader")
-                .env("GIT_CONFIG_VALUE_0", auth_header(a));
+            cmd.env("GIT_CONFIG_COUNT", "1").env("GIT_CONFIG_KEY_0", "http.extraHeader").env("GIT_CONFIG_VALUE_0", auth_header(a));
         }
         None => {
             cmd.env_remove("GIT_CONFIG_COUNT");

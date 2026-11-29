@@ -114,9 +114,7 @@ impl RepoCodeContext {
                 // Base parse: from the index when available, else parse now.
                 let base_parse = match base_by_path.get(bp.as_str()) {
                     Some(f) => Some((*f).clone()),
-                    None if !fd.is_binary && skip_reason(bp).is_none() => {
-                        git.read_file(&base_sha, bp)?.map(|b| parse_file(bp, &lossy(b)))
-                    }
+                    None if !fd.is_binary && skip_reason(bp).is_none() => git.read_file(&base_sha, bp)?.map(|b| parse_file(bp, &lossy(b))),
                     None => None,
                 };
                 if let Some(p) = base_parse {
@@ -141,10 +139,8 @@ impl RepoCodeContext {
         }
         resolve_imports(&mut head_list, &head_paths);
         let graph = CodeGraph::build_overlay(&base_files, &head_list, &removed);
-        let overlay_chunks = head_list
-            .iter()
-            .flat_map(|f| head_sources.get(&f.path).map(|s| chunk_file(f, s)).unwrap_or_default())
-            .collect();
+        let overlay_chunks =
+            head_list.iter().flat_map(|f| head_sources.get(&f.path).map(|s| chunk_file(f, s)).unwrap_or_default()).collect();
         let head_changed = head_list.into_iter().map(|f| (f.path.clone(), f)).collect();
         Ok(Self {
             repo_id,
@@ -294,7 +290,9 @@ impl CodeContext for RepoCodeContext {
                 .graph
                 .symbols()
                 .filter(|s| s.name != name)
-                .filter(|s| s.qualified_name == name || s.qualified_name.ends_with(&format!("::{name}")) || s.name.to_lowercase().contains(&lower))
+                .filter(|s| {
+                    s.qualified_name == name || s.qualified_name.ends_with(&format!("::{name}")) || s.name.to_lowercase().contains(&lower)
+                })
                 .cloned()
                 .collect();
             extra.sort_by(|a, b| {

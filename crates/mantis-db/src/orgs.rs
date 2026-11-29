@@ -20,15 +20,13 @@ pub struct UpsertUser {
 impl Db {
     // ───── orgs ─────
     pub async fn create_org(&self, name: &str, slug: &str) -> Result<OrgRow> {
-        sqlx::query_as::<_, OrgRow>(
-            "INSERT INTO orgs (id, name, slug) VALUES ($1, $2, $3) RETURNING *",
-        )
-        .bind(Uuid::new_v4())
-        .bind(name)
-        .bind(slug)
-        .fetch_one(&self.pool)
-        .await
-        .map_err(db_err)
+        sqlx::query_as::<_, OrgRow>("INSERT INTO orgs (id, name, slug) VALUES ($1, $2, $3) RETURNING *")
+            .bind(Uuid::new_v4())
+            .bind(name)
+            .bind(slug)
+            .fetch_one(&self.pool)
+            .await
+            .map_err(db_err)
     }
 
     pub async fn get_org(&self, id: Uuid) -> Result<OrgRow> {
@@ -41,11 +39,7 @@ impl Db {
     }
 
     pub async fn get_org_by_slug(&self, slug: &str) -> Result<Option<OrgRow>> {
-        sqlx::query_as::<_, OrgRow>("SELECT * FROM orgs WHERE slug = $1")
-            .bind(slug)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(db_err)
+        sqlx::query_as::<_, OrgRow>("SELECT * FROM orgs WHERE slug = $1").bind(slug).fetch_optional(&self.pool).await.map_err(db_err)
     }
 
     pub async fn update_org(&self, id: Uuid, name: Option<&str>, settings: Option<&Value>) -> Result<OrgRow> {
@@ -73,11 +67,7 @@ impl Db {
     }
 
     pub async fn get_user_by_login(&self, login: &str) -> Result<Option<UserRow>> {
-        sqlx::query_as::<_, UserRow>("SELECT * FROM users WHERE login = $1")
-            .bind(login)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(db_err)
+        sqlx::query_as::<_, UserRow>("SELECT * FROM users WHERE login = $1").bind(login).fetch_optional(&self.pool).await.map_err(db_err)
     }
 
     /// Insert or update by `github_id` (when present) else by `login`.
@@ -219,24 +209,13 @@ impl Db {
         .map_err(db_err)?;
         Ok(rows
             .into_iter()
-            .map(|r| {
-                (
-                    OrgRow { id: r.id, name: r.name, slug: r.slug, settings: r.settings, created_at: r.created_at },
-                    r.role,
-                )
-            })
+            .map(|r| (OrgRow { id: r.id, name: r.name, slug: r.slug, settings: r.settings, created_at: r.created_at }, r.role))
             .collect())
     }
 
     // ───── sessions ─────
     /// `token_hash` is sha256(cookie token) hex; the raw token is never stored.
-    pub async fn create_session(
-        &self,
-        token_hash: &str,
-        user_id: Uuid,
-        org_id: Option<Uuid>,
-        expires_at: DateTime<Utc>,
-    ) -> Result<()> {
+    pub async fn create_session(&self, token_hash: &str, user_id: Uuid, org_id: Option<Uuid>, expires_at: DateTime<Utc>) -> Result<()> {
         sqlx::query("INSERT INTO sessions (id, user_id, org_id, expires_at) VALUES ($1,$2,$3,$4)")
             .bind(token_hash)
             .bind(user_id)
@@ -257,20 +236,12 @@ impl Db {
     }
 
     pub async fn delete_session(&self, token_hash: &str) -> Result<()> {
-        sqlx::query("DELETE FROM sessions WHERE id=$1")
-            .bind(token_hash)
-            .execute(&self.pool)
-            .await
-            .map_err(db_err)?;
+        sqlx::query("DELETE FROM sessions WHERE id=$1").bind(token_hash).execute(&self.pool).await.map_err(db_err)?;
         Ok(())
     }
 
     pub async fn purge_expired_sessions(&self) -> Result<u64> {
-        Ok(sqlx::query("DELETE FROM sessions WHERE expires_at <= now()")
-            .execute(&self.pool)
-            .await
-            .map_err(db_err)?
-            .rows_affected())
+        Ok(sqlx::query("DELETE FROM sessions WHERE expires_at <= now()").execute(&self.pool).await.map_err(db_err)?.rows_affected())
     }
 
     // ───── credentials (ciphertext only; encryption happens in the server) ─────
@@ -313,12 +284,7 @@ impl Db {
         Ok(id)
     }
 
-    pub async fn get_credential(
-        &self,
-        org_id: Option<Uuid>,
-        user_id: Option<Uuid>,
-        provider: &str,
-    ) -> Result<Option<CredentialRow>> {
+    pub async fn get_credential(&self, org_id: Option<Uuid>, user_id: Option<Uuid>, provider: &str) -> Result<Option<CredentialRow>> {
         sqlx::query_as::<_, CredentialRow>(
             "SELECT * FROM credentials WHERE provider=$1 AND org_id IS NOT DISTINCT FROM $2
              AND user_id IS NOT DISTINCT FROM $3 ORDER BY created_at DESC LIMIT 1",
@@ -362,13 +328,11 @@ impl Db {
     }
 
     pub async fn list_integrations(&self, org_id: Uuid) -> Result<Vec<IntegrationRow>> {
-        sqlx::query_as::<_, IntegrationRow>(
-            "SELECT * FROM integrations WHERE org_id=$1 ORDER BY created_at",
-        )
-        .bind(org_id)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(db_err)
+        sqlx::query_as::<_, IntegrationRow>("SELECT * FROM integrations WHERE org_id=$1 ORDER BY created_at")
+            .bind(org_id)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(db_err)
     }
 
     pub async fn get_integration(&self, id: Uuid) -> Result<IntegrationRow> {
@@ -381,23 +345,16 @@ impl Db {
     }
 
     pub async fn get_integration_by_external(&self, provider: &str, external_id: &str) -> Result<Option<IntegrationRow>> {
-        sqlx::query_as::<_, IntegrationRow>(
-            "SELECT * FROM integrations WHERE provider=$1 AND external_id=$2",
-        )
-        .bind(provider)
-        .bind(external_id)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(db_err)
+        sqlx::query_as::<_, IntegrationRow>("SELECT * FROM integrations WHERE provider=$1 AND external_id=$2")
+            .bind(provider)
+            .bind(external_id)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(db_err)
     }
 
     pub async fn set_integration_status(&self, id: Uuid, status: &str) -> Result<()> {
-        sqlx::query("UPDATE integrations SET status=$2 WHERE id=$1")
-            .bind(id)
-            .bind(status)
-            .execute(&self.pool)
-            .await
-            .map_err(db_err)?;
+        sqlx::query("UPDATE integrations SET status=$2 WHERE id=$1").bind(id).bind(status).execute(&self.pool).await.map_err(db_err)?;
         Ok(())
     }
 
@@ -423,14 +380,12 @@ impl Db {
     }
 
     pub async fn list_audit(&self, org_id: Uuid, limit: i64) -> Result<Vec<AuditRow>> {
-        sqlx::query_as::<_, AuditRow>(
-            "SELECT * FROM audit_log WHERE org_id=$1 ORDER BY at DESC LIMIT $2",
-        )
-        .bind(org_id)
-        .bind(limit)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(db_err)
+        sqlx::query_as::<_, AuditRow>("SELECT * FROM audit_log WHERE org_id=$1 ORDER BY at DESC LIMIT $2")
+            .bind(org_id)
+            .bind(limit)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(db_err)
     }
 }
 

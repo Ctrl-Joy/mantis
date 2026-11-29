@@ -120,9 +120,9 @@ pub fn discover_instruction_files(git: &GitRepo, sha: &str) -> Result<Vec<(Strin
 }
 
 fn has_ancestor_hint(hints: &[TestCommandHint], dir: &str, language: &str) -> bool {
-    hints.iter().any(|h| {
-        h.language == language && (h.workdir.is_empty() || dir == h.workdir || dir.starts_with(&format!("{}/", h.workdir)))
-    })
+    hints
+        .iter()
+        .any(|h| h.language == language && (h.workdir.is_empty() || dir == h.workdir || dir.starts_with(&format!("{}/", h.workdir))))
 }
 
 fn with_cd(dir: &str, cmd: &str) -> String {
@@ -143,8 +143,17 @@ pub fn detect_test_commands(paths: &[String], read: impl Fn(&str) -> Option<Stri
         .filter(|p| {
             matches!(
                 basename(p),
-                "Cargo.toml" | "package.json" | "pyproject.toml" | "pytest.ini" | "setup.cfg" | "tox.ini" | "conftest.py"
-                    | "go.mod" | "pom.xml" | "build.gradle" | "build.gradle.kts"
+                "Cargo.toml"
+                    | "package.json"
+                    | "pyproject.toml"
+                    | "pytest.ini"
+                    | "setup.cfg"
+                    | "tox.ini"
+                    | "conftest.py"
+                    | "go.mod"
+                    | "pom.xml"
+                    | "build.gradle"
+                    | "build.gradle.kts"
             )
         })
         .collect();
@@ -215,7 +224,15 @@ mod tests {
 
     #[test]
     fn instruction_file_patterns() {
-        for p in ["AGENTS.md", "sub/CLAUDE.md", ".cursorrules", ".cursor/rules/style.mdc", "pkg/.cursor/rules/a/b.md", ".github/copilot-instructions.md", "CONTRIBUTING.md"] {
+        for p in [
+            "AGENTS.md",
+            "sub/CLAUDE.md",
+            ".cursorrules",
+            ".cursor/rules/style.mdc",
+            "pkg/.cursor/rules/a/b.md",
+            ".github/copilot-instructions.md",
+            "CONTRIBUTING.md",
+        ] {
             assert!(is_instruction_file(p), "{p}");
         }
         for p in ["README.md", "docs/agents.txt", "cursor/rules/x.md"] {

@@ -53,13 +53,7 @@ impl Db {
     /// Insert a review's findings (accepted + rejected, each with its own status) in one
     /// transaction. Earlier open rows of the same PR with a re-reported fingerprint are
     /// marked `superseded_by` the new row. Increments `learning_stats.made` for accepted ones.
-    pub async fn insert_findings(
-        &self,
-        review_id: Uuid,
-        pr_id: Uuid,
-        repo_id: Uuid,
-        findings: &[Finding],
-    ) -> Result<()> {
+    pub async fn insert_findings(&self, review_id: Uuid, pr_id: Uuid, repo_id: Uuid, findings: &[Finding]) -> Result<()> {
         let mut tx = self.pool.begin().await.map_err(db_err)?;
         for f in findings {
             let status = enum_str(&f.status);
@@ -129,23 +123,16 @@ impl Db {
 
     /// Open, non-superseded fingerprints on a PR (input to the next review).
     pub async fn open_fingerprints(&self, pr_id: Uuid) -> Result<Vec<String>> {
-        sqlx::query_scalar(
-            "SELECT DISTINCT fingerprint FROM findings WHERE pr_id=$1 AND status='open' AND superseded_by IS NULL",
-        )
-        .bind(pr_id)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(db_err)
+        sqlx::query_scalar("SELECT DISTINCT fingerprint FROM findings WHERE pr_id=$1 AND status='open' AND superseded_by IS NULL")
+            .bind(pr_id)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(db_err)
     }
 
     /// Mark earlier open findings of the PR whose fingerprint is absent from `present`
     /// as resolved by `review_id`; counts them as "addressed" for learning. Returns count.
-    pub async fn resolve_missing_fingerprints(
-        &self,
-        pr_id: Uuid,
-        review_id: Uuid,
-        present: &[String],
-    ) -> Result<u64> {
+    pub async fn resolve_missing_fingerprints(&self, pr_id: Uuid, review_id: Uuid, present: &[String]) -> Result<u64> {
         let mut tx = self.pool.begin().await.map_err(db_err)?;
         let rows: Vec<(Uuid, String)> = sqlx::query_as(
             "UPDATE findings SET status='resolved', resolved_at=now(), resolved_by_review=$2
@@ -381,13 +368,11 @@ impl Db {
     }
 
     pub async fn list_feedback(&self, finding_id: Uuid) -> Result<Vec<FeedbackRow>> {
-        sqlx::query_as::<_, FeedbackRow>(
-            "SELECT * FROM finding_feedback WHERE finding_id=$1 ORDER BY created_at",
-        )
-        .bind(finding_id)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(db_err)
+        sqlx::query_as::<_, FeedbackRow>("SELECT * FROM finding_feedback WHERE finding_id=$1 ORDER BY created_at")
+            .bind(finding_id)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(db_err)
     }
 
     // ───── learning ─────
@@ -406,13 +391,11 @@ impl Db {
     }
 
     pub async fn learning_stats(&self, repo_id: Uuid) -> Result<Vec<LearningStatsRow>> {
-        sqlx::query_as::<_, LearningStatsRow>(
-            "SELECT * FROM learning_stats WHERE repo_id=$1 ORDER BY made DESC",
-        )
-        .bind(repo_id)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(db_err)
+        sqlx::query_as::<_, LearningStatsRow>("SELECT * FROM learning_stats WHERE repo_id=$1 ORDER BY made DESC")
+            .bind(repo_id)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(db_err)
     }
 
     /// Categories to suppress: made ≥ 5, addressed/made < 0.1, downvotes > upvotes,

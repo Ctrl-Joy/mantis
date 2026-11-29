@@ -174,10 +174,20 @@ pub(crate) fn hunks(old: &[u8], new: &[u8]) -> Vec<Hunk> {
         for h in &group {
             context(&mut lines, &mut i, &mut j, h.before.start);
             for k in h.before.clone() {
-                lines.push(DiffLine { kind: DiffLineKind::Removed, old_line: Some(k + 1), new_line: None, content: strip_eol(before[k as usize]) });
+                lines.push(DiffLine {
+                    kind: DiffLineKind::Removed,
+                    old_line: Some(k + 1),
+                    new_line: None,
+                    content: strip_eol(before[k as usize]),
+                });
             }
             for k in h.after.clone() {
-                lines.push(DiffLine { kind: DiffLineKind::Added, old_line: None, new_line: Some(k + 1), content: strip_eol(after[k as usize]) });
+                lines.push(DiffLine {
+                    kind: DiffLineKind::Added,
+                    old_line: None,
+                    new_line: Some(k + 1),
+                    content: strip_eol(after[k as usize]),
+                });
             }
             i = h.before.end;
             j = h.after.end;

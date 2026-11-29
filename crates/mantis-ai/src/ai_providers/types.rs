@@ -135,11 +135,7 @@ pub fn provider_error(provider: &str, message: impl Into<String>, retryable: boo
 }
 
 /// Collect a stream into a single response (helper for callers and tests).
-pub async fn collect_stream(
-    mut s: BoxStream<'static, Result<StreamChunk>>,
-    provider: &str,
-    model: &str,
-) -> Result<CompletionResponse> {
+pub async fn collect_stream(mut s: BoxStream<'static, Result<StreamChunk>>, provider: &str, model: &str) -> Result<CompletionResponse> {
     use futures::StreamExt;
     let started = std::time::Instant::now();
     let mut resp = CompletionResponse {

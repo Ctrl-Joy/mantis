@@ -72,14 +72,12 @@ impl Db {
 
     /// Remove generated docs whose slug is not in `keep` (user-edited docs stay).
     pub async fn prune_knowledge(&self, repo_id: Uuid, keep: &[String]) -> Result<u64> {
-        Ok(sqlx::query(
-            "DELETE FROM knowledge_docs WHERE repo_id=$1 AND generated_by <> 'user' AND NOT (slug = ANY($2))",
-        )
-        .bind(repo_id)
-        .bind(keep)
-        .execute(&self.pool)
-        .await
-        .map_err(db_err)?
-        .rows_affected())
+        Ok(sqlx::query("DELETE FROM knowledge_docs WHERE repo_id=$1 AND generated_by <> 'user' AND NOT (slug = ANY($2))")
+            .bind(repo_id)
+            .bind(keep)
+            .execute(&self.pool)
+            .await
+            .map_err(db_err)?
+            .rows_affected())
     }
 }

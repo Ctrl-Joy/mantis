@@ -105,12 +105,7 @@ impl Db {
     }
 
     pub async fn delete_rule(&self, id: Uuid) -> Result<()> {
-        let n = sqlx::query("DELETE FROM rules WHERE id=$1")
-            .bind(id)
-            .execute(&self.pool)
-            .await
-            .map_err(db_err)?
-            .rows_affected();
+        let n = sqlx::query("DELETE FROM rules WHERE id=$1").bind(id).execute(&self.pool).await.map_err(db_err)?.rows_affected();
         if n == 0 {
             return Err(MantisError::NotFound(format!("rule {id}")));
         }
@@ -118,11 +113,7 @@ impl Db {
     }
 
     pub async fn increment_rule_hits(&self, ids: &[Uuid]) -> Result<()> {
-        sqlx::query("UPDATE rules SET hits = hits + 1 WHERE id = ANY($1)")
-            .bind(ids)
-            .execute(&self.pool)
-            .await
-            .map_err(db_err)?;
+        sqlx::query("UPDATE rules SET hits = hits + 1 WHERE id = ANY($1)").bind(ids).execute(&self.pool).await.map_err(db_err)?;
         Ok(())
     }
 }
