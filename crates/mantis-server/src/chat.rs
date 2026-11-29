@@ -323,8 +323,9 @@ pub async fn answer(
             more.extend(state.search.search(RepoId(repo.id), q, 4).await.unwrap_or_default());
         }
         widen(state, repo, &mut more).await;
-        let known: HashSet<(String, u32)> = ctx.hits.iter().map(|h| (h.location.path.clone(), h.location.lines.start)).collect();
-        more.retain(|h| !known.contains(&(h.location.path.clone(), h.location.lines.start)));
+        // Drop hits already in the context, and duplicates between the extra queries.
+        let mut known: HashSet<(String, u32)> = ctx.hits.iter().map(|h| (h.location.path.clone(), h.location.lines.start)).collect();
+        more.retain(|h| known.insert((h.location.path.clone(), h.location.lines.start)));
         let extra = Context { hits: more.clone(), overview: None, pr: None };
         ctx.hits.extend(more);
         req.messages.push(Message::assistant(resp.text.clone()));
@@ -473,19 +474,35 @@ fn stored_answer(m: &ChatMessageRow) -> Answer {
     Answer { text: m.content.clone(), sources, providers: m.providers.clone(), sha: m.source_sha.clone() }
 }
 
-/// The answer as a PR comment: citations link to the indexed code on GitHub.
+/// A link to `path` lines `s..=e` at `sha` on the repository's code host, when its web URL is known.
+fn code_link(cfg: &crate::config::AppConfig, repo: &RepoRow, sha: &str, path: &str, s: u32, e: u32) -> Option<String> {
+    let (owner, name) = (&repo.owner, &repo.name);
+    match repo.provider.as_str() {
+        "github" => {
+            let lines = if s == e { format!("L{s}") } else { format!("L{s}-L{e}") };
+            Some(format!("{}/{owner}/{name}/blob/{sha}/{path}#{lines}", cfg.github.web_base))
+        }
+        "gitlab" => {
+            let lines = if s == e { format!("L{s}") } else { format!("L{s}-{e}") };
+            Some(format!("{}/{owner}/{name}/-/blob/{sha}/{path}#{lines}", cfg.gitlab.url))
+        }
+        // Bitbucket Cloud only: a self-hosted API URL doesn't tell us the web URL.
+        "bitbucket" if cfg.bitbucket.api_url.contains("api.bitbucket.org") => {
+            let lines = if s == e { format!("lines-{s}") } else { format!("lines-{s}:{e}") };
+            Some(format!("https://bitbucket.org/{owner}/{name}/src/{sha}/{path}#{lines}"))
+        }
+        _ => None,
+    }
+}
+
+/// The answer as a PR comment: citations link to the indexed code on the code host.
 pub fn render_reply(state: &AppState, repo: &RepoRow, a: &Answer) -> String {
     render_reply_with(&state.cfg, repo, a)
 }
 
 fn render_reply_with(cfg: &crate::config::AppConfig, repo: &RepoRow, a: &Answer) -> String {
     let sha = a.sha.clone().or_else(|| repo.last_indexed_sha.clone()).unwrap_or_else(|| repo.default_branch.clone());
-    let link = |path: &str, s: u32, e: u32| -> Option<String> {
-        (repo.provider == "github").then(|| {
-            let lines = if s == e { format!("L{s}") } else { format!("L{s}-L{e}") };
-            format!("{}/{}/{}/blob/{sha}/{path}#{lines}", cfg.github.web_base, repo.owner, repo.name)
-        })
-    };
+    let link = |path: &str, s: u32, e: u32| code_link(cfg, repo, &sha, path, s, e);
     let text = rewrite_citations(&a.text, |path, s, e, raw, linked| {
         let label = if s == e { format!("{path}:{s}") } else { format!("{path}:{s}-{e}") };
         match link(path, s, e) {
@@ -586,7 +603,7 @@ mod tests {
         assert!(body.contains(&want), "{body}");
         assert!(body.contains("indexed code at `0123456`"));
         // A stored answer keeps pointing at the commit it was answered from after re-indexing.
-        let pinned = Answer { sha: Some("fedcba9876543210".into()), ..a };
+        let pinned = Answer { sha: Some("fedcba9876543210".into()), ..a.clone() };
         let body = render_reply_with(&state_cfg, &repo, &pinned);
         assert!(body.contains("/blob/fedcba9876543210/api/orders.py#L10-L12"), "{body}");
         assert!(body.contains("indexed code at `fedcba9`"), "{body}");
@@ -594,6 +611,15 @@ mod tests {
         let unindexed = RepoRow { last_indexed_sha: None, default_branch: "fünf-ветка".into(), ..repo.clone() };
         let body = render_reply_with(&state_cfg, &unindexed, &Answer { sha: None, ..pinned });
         assert!(body.contains("indexed code at `fünf-ве`"), "{body}");
+        // GitLab and Bitbucket Cloud replies link to their own code views.
+        let gl = RepoRow { provider: "gitlab".into(), ..repo.clone() };
+        let body = render_reply_with(&state_cfg, &gl, &Answer { sha: None, ..a.clone() });
+        assert!(body.contains(&format!("({}/acme/shop/-/blob/0123456789abcdef/api/orders.py#L10-12)", state_cfg.gitlab.url)), "{body}");
+        let mut bb_cfg = state_cfg.clone();
+        bb_cfg.bitbucket.api_url = "https://api.bitbucket.org/2.0".into();
+        let bb = RepoRow { provider: "bitbucket".into(), ..repo.clone() };
+        let body = render_reply_with(&bb_cfg, &bb, &Answer { sha: None, ..a.clone() });
+        assert!(body.contains("(https://bitbucket.org/acme/shop/src/0123456789abcdef/api/orders.py#lines-10:12)"), "{body}");
     }
 
     #[test]
