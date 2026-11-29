@@ -106,7 +106,8 @@ async fn cached_repo_facts(state: &AppState, repo: &RepoRow) -> Option<String> {
     if let Some(hit) = cache.lock().ok().and_then(|c| c.get(&key).cloned()) {
         return hit;
     }
-    let facts = repo_facts(state, repo).await;
+    // Only a complete result is cached; after a read failure the next question retries.
+    let Ok(facts) = repo_facts(state, repo).await else { return None };
     if let Ok(mut c) = cache.lock() {
         if c.len() >= 256 {
             c.clear();
@@ -118,9 +119,11 @@ async fn cached_repo_facts(state: &AppState, repo: &RepoRow) -> Option<String> {
 
 /// Languages, top-level layout (directories with file counts) and the start of
 /// the README at the indexed commit.
-async fn repo_facts(state: &AppState, repo: &RepoRow) -> Option<String> {
-    let files = state.db.list_files(repo.id).await.unwrap_or_default();
-    let langs = state.db.language_counts(repo.id).await.unwrap_or_default();
+/// `Err` when the database or Git could not be read, so the caller does not
+/// cache a partial result.
+async fn repo_facts(state: &AppState, repo: &RepoRow) -> std::result::Result<Option<String>, ()> {
+    let files = state.db.list_files(repo.id).await.map_err(|e| tracing::warn!(error = %e, "repo facts: listing files failed"))?;
+    let langs = state.db.language_counts(repo.id).await.map_err(|e| tracing::warn!(error = %e, "repo facts: language counts failed"))?;
     let mut s = String::new();
     if !files.is_empty() {
         let lines: i64 = files.iter().map(|f| f.line_count as i64).sum();
@@ -132,12 +135,12 @@ async fn repo_facts(state: &AppState, repo: &RepoRow) -> Option<String> {
         s.push_str(&format!("Languages: {}.\n", langs.join(", ")));
     }
     s.push_str(&layout(files.iter().map(|f| f.path.as_str())));
-    if let Some(readme) = read_readme(state, repo, &files).await {
+    if let Some(readme) = read_readme(state, repo, &files).await? {
         s.push_str("\nREADME (start):\n");
         s.push_str(&truncate(&readme, README_CHARS));
         s.push('\n');
     }
-    (!s.trim().is_empty()).then_some(s)
+    Ok((!s.trim().is_empty()).then_some(s))
 }
 
 /// "Layout:" with each top-level directory (and its first-level children for the
@@ -183,17 +186,25 @@ pub fn layout<'a>(paths: impl Iterator<Item = &'a str>) -> String {
     s
 }
 
-async fn read_readme(state: &AppState, repo: &RepoRow, files: &[mantis_db::FileMetaRow]) -> Option<String> {
-    let sha = repo.last_indexed_sha.clone()?;
-    let path = files
+/// `Ok(None)` when the repository has no README; `Err` when Git could not be read.
+async fn read_readme(state: &AppState, repo: &RepoRow, files: &[mantis_db::FileMetaRow]) -> std::result::Result<Option<String>, ()> {
+    let Some(sha) = repo.last_indexed_sha.clone() else { return Ok(None) };
+    let Some(path) = files
         .iter()
         .map(|f| f.path.as_str())
         .find(|p| p.eq_ignore_ascii_case("README.md"))
-        .or_else(|| files.iter().map(|f| f.path.as_str()).find(|p| !p.contains('/') && p.to_ascii_lowercase().starts_with("readme")))?
-        .to_string();
-    let git = crate::repo_access::open_repo(state, repo).ok()?;
-    let bytes = tokio::task::spawn_blocking(move || git.read_file(&sha, &path).ok().flatten()).await.ok()??;
-    String::from_utf8(bytes).ok()
+        .or_else(|| files.iter().map(|f| f.path.as_str()).find(|p| !p.contains('/') && p.to_ascii_lowercase().starts_with("readme")))
+        .map(str::to_string)
+    else {
+        return Ok(None);
+    };
+    let git =
+        crate::repo_access::open_repo(state, repo).map_err(|e| tracing::warn!(error = %e, "repo facts: opening the repository failed"))?;
+    let bytes = tokio::task::spawn_blocking(move || git.read_file(&sha, &path))
+        .await
+        .map_err(|_| ())?
+        .map_err(|e| tracing::warn!(error = %e, "repo facts: reading the README failed"))?;
+    Ok(bytes.and_then(|b| String::from_utf8(b).ok()))
 }
 
 /// Search chunks are small; give the model a wider window of the best files:
