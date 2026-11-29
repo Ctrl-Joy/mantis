@@ -1,0 +1,831 @@
+{
+  "meta": {
+    "tool": "mantis",
+    "label": "holdout-mantis-claude-v1.1-2026-11-29",
+    "started_at": "2026-11-29T10:37:56.204625996+00:00",
+    "cases": 24,
+    "cases_digest": "81067d88ec3cf4f758e723cf",
+    "mantis_commit": "9192c06",
+    "providers": [
+      "anthropic:claude-opus-5-5",
+      "anthropic:claude-sonnet-5-5",
+      "anthropic:claude-sonnet-5-5,anthropic:claude-opus-5-5"
+    ],
+    "mock_only": false,
+    "line_tolerance": 3
+  },
+  "metrics": {
+    "recall": {
+      "hit": 20,
+      "total": 20
+    },
+    "precision": {
+      "hit": 23,
+      "total": 31
+    },
+    "f1": 0.8518518518518519,
+    "near_misses": 0,
+    "clean_pr_false_alarm": {
+      "hit": 1,
+      "total": 4
+    },
+    "findings_per_pr": 1.2916666666666667,
+    "errors": 0,
+    "recall_by_language": {
+      "go": {
+        "hit": 3,
+        "total": 3
+      },
+      "java": {
+        "hit": 2,
+        "total": 2
+      },
+      "javascript": {
+        "hit": 4,
+        "total": 4
+      },
+      "python": {
+        "hit": 5,
+        "total": 5
+      },
+      "rust": {
+        "hit": 2,
+        "total": 2
+      },
+      "typescript": {
+        "hit": 4,
+        "total": 4
+      }
+    },
+    "recall_by_category": {
+      "api_contract": {
+        "hit": 4,
+        "total": 4
+      },
+      "auth_z": {
+        "hit": 2,
+        "total": 2
+      },
+      "concurrency": {
+        "hit": 2,
+        "total": 2
+      },
+      "error_handling": {
+        "hit": 2,
+        "total": 2
+      },
+      "injection": {
+        "hit": 3,
+        "total": 3
+      },
+      "insecure_config": {
+        "hit": 1,
+        "total": 1
+      },
+      "logic_error": {
+        "hit": 3,
+        "total": 3
+      },
+      "performance": {
+        "hit": 2,
+        "total": 2
+      },
+      "secret_exposure": {
+        "hit": 1,
+        "total": 1
+      }
+    }
+  },
+  "metrics_medium_plus": {
+    "recall": {
+      "hit": 20,
+      "total": 20
+    },
+    "precision": {
+      "hit": 23,
+      "total": 29
+    },
+    "f1": 0.8846153846153846,
+    "near_misses": 0,
+    "clean_pr_false_alarm": {
+      "hit": 1,
+      "total": 4
+    },
+    "findings_per_pr": 1.2083333333333333,
+    "errors": 0,
+    "recall_by_language": {
+      "go": {
+        "hit": 3,
+        "total": 3
+      },
+      "java": {
+        "hit": 2,
+        "total": 2
+      },
+      "javascript": {
+        "hit": 4,
+        "total": 4
+      },
+      "python": {
+        "hit": 5,
+        "total": 5
+      },
+      "rust": {
+        "hit": 2,
+        "total": 2
+      },
+      "typescript": {
+        "hit": 4,
+        "total": 4
+      }
+    },
+    "recall_by_category": {
+      "api_contract": {
+        "hit": 4,
+        "total": 4
+      },
+      "auth_z": {
+        "hit": 2,
+        "total": 2
+      },
+      "concurrency": {
+        "hit": 2,
+        "total": 2
+      },
+      "error_handling": {
+        "hit": 2,
+        "total": 2
+      },
+      "injection": {
+        "hit": 3,
+        "total": 3
+      },
+      "insecure_config": {
+        "hit": 1,
+        "total": 1
+      },
+      "logic_error": {
+        "hit": 3,
+        "total": 3
+      },
+      "performance": {
+        "hit": 2,
+        "total": 2
+      },
+      "secret_exposure": {
+        "hit": 1,
+        "total": 1
+      }
+    }
+  },
+  "results": [
+    {
+      "id": "ho-go-clean-backoff-jitter-001",
+      "language": "go",
+      "kind": "clean",
+      "categories": [],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "ho-go-goroutine-leak-001",
+      "language": "go",
+      "kind": "bug",
+      "categories": [
+        "concurrency",
+        "resource_leak"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "Goroutine leaks on timeout/cancel: unbuffered result channel blocks sender forever"
+    },
+    {
+      "id": "ho-go-ignored-copy-error-001",
+      "language": "go",
+      "kind": "bug",
+      "categories": [
+        "error_handling",
+        "edge_case"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 2,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": "Error returned by `io.Copy` is discarded"
+    },
+    {
+      "id": "ho-go-range-length-001",
+      "language": "go",
+      "kind": "bug",
+      "categories": [
+        "api_contract",
+        "regression",
+        "logic_error"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 3,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": "previewChunk still treats Parse's second return as an end offset, causing wrong reads and panics"
+    },
+    {
+      "id": "ho-java-boxed-compare-001",
+      "language": "java",
+      "kind": "bug",
+      "categories": [
+        "logic_error",
+        "edge_case"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "Boxed Long compared with != (reference equality) in version check"
+    },
+    {
+      "id": "ho-java-clean-in-clause-001",
+      "language": "java",
+      "kind": "clean",
+      "categories": [],
+      "detected": false,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "ho-java-deserialize-001",
+      "language": "java",
+      "kind": "bug",
+      "categories": [
+        "injection",
+        "insecure_config"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 3,
+      "false_positives": 2,
+      "error": null,
+      "matched_title": "Unsafe Java deserialization of a client-controlled cookie (RCE)"
+    },
+    {
+      "id": "ho-js-date-utc-parse-001",
+      "language": "javascript",
+      "kind": "bug",
+      "categories": [
+        "logic_error",
+        "edge_case"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "Date-only string parsed as UTC causes off-by-one day in local timezones"
+    },
+    {
+      "id": "ho-js-n-plus-one-001",
+      "language": "javascript",
+      "kind": "bug",
+      "categories": [
+        "performance",
+        "database"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "Database query inside a loop (N+1)"
+    },
+    {
+      "id": "ho-js-nosql-operator-001",
+      "language": "javascript",
+      "kind": "bug",
+      "categories": [
+        "injection",
+        "auth_n"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "NoSQL operator injection via untyped reset token allows account takeover"
+    },
+    {
+      "id": "ho-js-spread-reduce-001",
+      "language": "javascript",
+      "kind": "bug",
+      "categories": [
+        "performance"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "Quadratic index rebuild on every request blocks the event loop"
+    },
+    {
+      "id": "ho-py-cache-key-tenant-001",
+      "language": "python",
+      "kind": "bug",
+      "categories": [
+        "auth_z",
+        "state_management",
+        "logic_error"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "Cache key omits tenant_id, serving one tenant's report to another"
+    },
+    {
+      "id": "ho-py-clean-slug-tests-001",
+      "language": "python",
+      "kind": "clean",
+      "categories": [],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "ho-py-open-redirect-001",
+      "language": "python",
+      "kind": "bug",
+      "categories": [
+        "insecure_config",
+        "injection",
+        "logic_error"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 2,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "Open redirect via protocol-relative `//host` next parameter"
+    },
+    {
+      "id": "ho-py-page-base-contract-001",
+      "language": "python",
+      "kind": "bug",
+      "categories": [
+        "api_contract",
+        "logic_error",
+        "regression"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 2,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": "HTML product list still passes 1-based page to now zero-based paginate, hiding the first page"
+    },
+    {
+      "id": "ho-py-renamed-key-001",
+      "language": "python",
+      "kind": "bug",
+      "categories": [
+        "api_contract",
+        "regression",
+        "error_handling"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "Digest still reads removed `amount` key → KeyError"
+    },
+    {
+      "id": "ho-py-yaml-load-001",
+      "language": "python",
+      "kind": "bug",
+      "categories": [
+        "injection",
+        "insecure_config"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "Unsafe YAML loader on request body allows remote code execution"
+    },
+    {
+      "id": "ho-rs-debug-secret-log-001",
+      "language": "rust",
+      "kind": "bug",
+      "categories": [
+        "secret_exposure",
+        "insecure_config"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "Startup log leaks database credentials via derived Debug on Config"
+    },
+    {
+      "id": "ho-rs-slice-panic-001",
+      "language": "rust",
+      "kind": "bug",
+      "categories": [
+        "error_handling",
+        "edge_case"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "Slicing `presented[..8]` panics on API keys shorter than 8 bytes"
+    },
+    {
+      "id": "ho-ts-check-then-act-001",
+      "language": "typescript",
+      "kind": "bug",
+      "categories": [
+        "concurrency",
+        "database",
+        "state_management"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 2,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": "Race condition: check-then-set balance update allows double spending"
+    },
+    {
+      "id": "ho-ts-clean-param-rename-001",
+      "language": "typescript",
+      "kind": "clean",
+      "categories": [],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "ho-ts-cursor-direction-001",
+      "language": "typescript",
+      "kind": "bug",
+      "categories": [
+        "logic_error",
+        "edge_case"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "Cursor comparison direction is wrong for descending order"
+    },
+    {
+      "id": "ho-ts-flag-inverted-001",
+      "language": "typescript",
+      "kind": "bug",
+      "categories": [
+        "api_contract",
+        "logic_error",
+        "regression"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 3,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": "billableSeats now counts deactivated members due to inverted flag"
+    },
+    {
+      "id": "ho-ts-idor-wrong-scope-001",
+      "language": "typescript",
+      "kind": "bug",
+      "categories": [
+        "auth_z"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "IDOR: invoice not scoped to the authorized workspace"
+    }
+  ],
+  "findings": {
+    "ho-go-clean-backoff-jitter-001": [],
+    "ho-go-goroutine-leak-001": [
+      {
+        "path": "internal/geo/client.go",
+        "line": 35,
+        "end_line": 39,
+        "category": "resource_leak",
+        "severity": "high",
+        "title": "Goroutine leaks on timeout/cancel: unbuffered result channel blocks sender forever"
+      }
+    ],
+    "ho-go-ignored-copy-error-001": [
+      {
+        "path": "internal/attachments/upload.go",
+        "line": 48,
+        "end_line": 48,
+        "category": "error_handling",
+        "severity": "medium",
+        "title": "Error returned by `io.Copy` is discarded"
+      },
+      {
+        "path": "internal/attachments/upload.go",
+        "line": 44,
+        "end_line": 44,
+        "category": "error_handling",
+        "severity": "medium",
+        "title": "File close/flush error ignored; record persisted before file is closed"
+      }
+    ],
+    "ho-go-range-length-001": [
+      {
+        "path": "internal/files/preview.go",
+        "line": 15,
+        "end_line": 19,
+        "category": "regression",
+        "severity": "high",
+        "title": "previewChunk still treats Parse's second return as an end offset, causing wrong reads and panics"
+      },
+      {
+        "path": "internal/files/preview.go",
+        "line": 15,
+        "end_line": 23,
+        "category": "logic_error",
+        "severity": "high",
+        "title": "previewChunk not updated for new Parse contract; negative make() panic from client Range header"
+      },
+      {
+        "path": "internal/httprange/range.go",
+        "line": 37,
+        "end_line": 37,
+        "category": "regression",
+        "severity": "high",
+        "title": "Semantic change of Parse's second return value breaks preview.go caller still treating it as end offset"
+      }
+    ],
+    "ho-java-boxed-compare-001": [
+      {
+        "path": "src/main/java/com/acme/docs/DocumentService.java",
+        "line": 21,
+        "end_line": 21,
+        "category": "logic_error",
+        "severity": "high",
+        "title": "Boxed Long compared with != (reference equality) in version check"
+      }
+    ],
+    "ho-java-clean-in-clause-001": [
+      {
+        "path": "src/main/java/com/acme/catalog/ProductDao.java",
+        "line": 22,
+        "end_line": 22,
+        "category": "regression",
+        "severity": "medium",
+        "title": "findBySku(null) now throws NPE instead of returning empty"
+      }
+    ],
+    "ho-java-deserialize-001": [
+      {
+        "path": "src/main/java/com/acme/onboarding/WizardCookie.java",
+        "line": 34,
+        "end_line": 35,
+        "category": "injection",
+        "severity": "critical",
+        "title": "Unsafe Java deserialization of a client-controlled cookie (RCE)"
+      },
+      {
+        "path": "src/main/java/com/acme/onboarding/WizardCookie.java",
+        "line": 24,
+        "end_line": 24,
+        "category": "auth_z",
+        "severity": "medium",
+        "title": "Wizard state cookie is unsigned and can be tampered with"
+      },
+      {
+        "path": "src/main/java/com/acme/onboarding/WizardCookie.java",
+        "line": 37,
+        "end_line": 37,
+        "category": "error_handling",
+        "severity": "low",
+        "title": "Malformed cookies can still throw unchecked exceptions"
+      }
+    ],
+    "ho-js-date-utc-parse-001": [
+      {
+        "path": "web/src/format.js",
+        "line": 18,
+        "end_line": 18,
+        "category": "logic_error",
+        "severity": "medium",
+        "title": "Date-only string parsed as UTC causes off-by-one day in local timezones"
+      }
+    ],
+    "ho-js-n-plus-one-001": [
+      {
+        "path": "server/routes/comments.js",
+        "line": 13,
+        "end_line": 13,
+        "category": "performance",
+        "severity": "medium",
+        "title": "Database query inside a loop (N+1)"
+      }
+    ],
+    "ho-js-nosql-operator-001": [
+      {
+        "path": "server/routes/passwordReset.js",
+        "line": 16,
+        "end_line": 20,
+        "category": "injection",
+        "severity": "critical",
+        "title": "NoSQL operator injection via untyped reset token allows account takeover"
+      }
+    ],
+    "ho-js-spread-reduce-001": [
+      {
+        "path": "server/routes/prices.js",
+        "line": 8,
+        "end_line": 8,
+        "category": "performance",
+        "severity": "high",
+        "title": "Quadratic index rebuild on every request blocks the event loop"
+      }
+    ],
+    "ho-py-cache-key-tenant-001": [
+      {
+        "path": "reports/service.py",
+        "line": 24,
+        "end_line": 24,
+        "category": "auth_z",
+        "severity": "critical",
+        "title": "Cache key omits tenant_id, serving one tenant's report to another"
+      }
+    ],
+    "ho-py-clean-slug-tests-001": [],
+    "ho-py-open-redirect-001": [
+      {
+        "path": "accounts/views.py",
+        "line": 11,
+        "end_line": 13,
+        "category": "logic_error",
+        "severity": "high",
+        "title": "Open redirect via protocol-relative `//host` next parameter"
+      },
+      {
+        "path": "accounts/views.py",
+        "line": 11,
+        "end_line": 13,
+        "category": "injection",
+        "severity": "medium",
+        "title": "Open redirect: `//host` and `/\\host` pass the local-path check"
+      }
+    ],
+    "ho-py-page-base-contract-001": [
+      {
+        "path": "catalog/views.py",
+        "line": 21,
+        "end_line": 21,
+        "category": "regression",
+        "severity": "high",
+        "title": "HTML product list still passes 1-based page to now zero-based paginate, hiding the first page"
+      },
+      {
+        "path": "catalog/paging.py",
+        "line": 27,
+        "end_line": 27,
+        "category": "regression",
+        "severity": "high",
+        "title": "Silent semantic change to paginate breaks 1-based caller in views.product_list"
+      }
+    ],
+    "ho-py-renamed-key-001": [
+      {
+        "path": "notifications/digest.py",
+        "line": 14,
+        "end_line": 14,
+        "category": "regression",
+        "severity": "high",
+        "title": "Digest still reads removed `amount` key → KeyError"
+      }
+    ],
+    "ho-py-yaml-load-001": [
+      {
+        "path": "app/pipelines.py",
+        "line": 16,
+        "end_line": 16,
+        "category": "injection",
+        "severity": "critical",
+        "title": "Unsafe YAML loader on request body allows remote code execution"
+      }
+    ],
+    "ho-rs-debug-secret-log-001": [
+      {
+        "path": "src/main.rs",
+        "line": 13,
+        "end_line": 13,
+        "category": "secret_exposure",
+        "severity": "high",
+        "title": "Startup log leaks database credentials via derived Debug on Config"
+      }
+    ],
+    "ho-rs-slice-panic-001": [
+      {
+        "path": "src/middleware/api_key.rs",
+        "line": 29,
+        "end_line": 29,
+        "category": "edge_case",
+        "severity": "high",
+        "title": "Slicing `presented[..8]` panics on API keys shorter than 8 bytes"
+      }
+    ],
+    "ho-ts-check-then-act-001": [
+      {
+        "path": "src/giftcards/redeem.ts",
+        "line": 27,
+        "end_line": 30,
+        "category": "concurrency",
+        "severity": "high",
+        "title": "Race condition: check-then-set balance update allows double spending"
+      },
+      {
+        "path": "src/giftcards/redeem.ts",
+        "line": 31,
+        "end_line": 31,
+        "category": "error_handling",
+        "severity": "medium",
+        "title": "Balance deduction and redemption record not atomic"
+      }
+    ],
+    "ho-ts-clean-param-rename-001": [],
+    "ho-ts-cursor-direction-001": [
+      {
+        "path": "src/feed/feed.ts",
+        "line": 20,
+        "end_line": 22,
+        "category": "logic_error",
+        "severity": "high",
+        "title": "Cursor comparison direction is wrong for descending order"
+      }
+    ],
+    "ho-ts-flag-inverted-001": [
+      {
+        "path": "src/billing/seats.ts",
+        "line": 10,
+        "end_line": 10,
+        "category": "regression",
+        "severity": "high",
+        "title": "billableSeats now counts deactivated members due to inverted flag"
+      },
+      {
+        "path": "src/billing/seats.ts",
+        "line": 10,
+        "end_line": 10,
+        "category": "logic_error",
+        "severity": "high",
+        "title": "Inverted flag makes billableSeats count deactivated members, overcharging customers"
+      },
+      {
+        "path": "src/members/repo.ts",
+        "line": 14,
+        "end_line": 14,
+        "category": "api_contract",
+        "severity": "low",
+        "title": "Public API `listMembers` signature changed"
+      }
+    ],
+    "ho-ts-idor-wrong-scope-001": [
+      {
+        "path": "src/routes/invoices.ts",
+        "line": 31,
+        "end_line": 34,
+        "category": "auth_z",
+        "severity": "high",
+        "title": "IDOR: invoice not scoped to the authorized workspace"
+      }
+    ]
+  }
+}
