@@ -287,7 +287,7 @@ pub fn needs_catch_up(cfg: &mantis_core::ReviewConfig, pr: &mantis_integrations:
     }
     match reviewed_heads {
         None => true,
-        Some(heads) if heads.is_empty() => true,
+        Some([]) => true,
         Some(heads) => cfg.trigger_on_updates && !heads.iter().any(|h| h == &pr.head_sha),
     }
 }
