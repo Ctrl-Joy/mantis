@@ -203,10 +203,10 @@ async fn orchestrate(
     sink: Arc<DbSink>,
     cancel: CancellationToken,
 ) -> Result<(ReviewOutcome, Vec<String>)> {
-    use super::{sink::RecordingExecutor, PgSearchBackend};
+    use super::sink::RecordingExecutor;
     use mantis_core::{RepoId, TestExecutor};
     let base_files = state.db.load_parsed_files(p.repo.id).await?;
-    let search: Arc<dyn mantis_intel::SearchBackend> = Arc::new(PgSearchBackend(mantis_db::PgSearch::new(state.db.clone())));
+    let search: Arc<dyn mantis_intel::SearchBackend> = Arc::new(crate::search::HybridSearchBackend(state.search.clone()));
     let (git, base, head, changes, repo_id) =
         (p.git.clone(), p.base.clone(), p.review.head_sha.clone(), p.request.changes.clone(), RepoId(p.repo.id));
     let ctx = tokio::task::spawn_blocking(move || -> Result<_> {

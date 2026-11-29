@@ -15,3 +15,6 @@
 pub mod ai_providers;
 
 pub use ai_providers::*;
+pub mod embeddings;
+
+pub use embeddings::{EmbedKind, Embedder, GeminiEmbedder, HashingEmbedder, EMBEDDING_DIMS};

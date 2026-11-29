@@ -238,3 +238,57 @@ mod tests {
         assert_eq!(s.chunk_count(repo), 2);
     }
 }
+
+/// Reciprocal-rank-fusion constant (Cormack et al.; 60 is the usual choice).
+const RRF_K: f32 = 60.0;
+
+/// Merge ranked hit lists from different retrievers (BM25, Postgres FTS,
+/// symbol trigram, vector similarity...) with weighted reciprocal rank fusion:
+/// `score = Σ weight / (RRF_K + rank)`. Rank-based, so the retrievers' raw
+/// score scales never need to be comparable. Hits are keyed by
+/// `(path, start_line)`; the first snippet / symbol seen for a key is kept.
+pub fn fuse_rankings(lists: Vec<(f32, Vec<SearchHit>)>, limit: usize) -> Vec<SearchHit> {
+    let mut merged: HashMap<(String, u32), SearchHit> = HashMap::new();
+    for (weight, hits) in lists {
+        for (rank, h) in hits.into_iter().enumerate() {
+            let contribution = weight / (RRF_K + rank as f32 + 1.0);
+            let key = (h.location.path.clone(), h.location.lines.start);
+            let entry = merged.entry(key).or_insert_with(|| SearchHit { score: 0.0, ..h.clone() });
+            entry.score += contribution;
+            if entry.symbol_id.is_none() {
+                entry.symbol_id = h.symbol_id;
+            }
+        }
+    }
+    let mut out: Vec<SearchHit> = merged.into_values().collect();
+    out.sort_by(|a, b| {
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.location.path.cmp(&b.location.path))
+            .then_with(|| a.location.lines.start.cmp(&b.location.lines.start))
+    });
+    out.truncate(limit);
+    out
+}
+
+#[cfg(test)]
+mod fusion_tests {
+    use super::*;
+
+    fn hit(path: &str, line: u32) -> SearchHit {
+        SearchHit { location: CodeLocation { path: path.into(), lines: LineRange::new(line, line + 1) }, snippet: String::new(), score: 1.0, symbol_id: None }
+    }
+
+    #[test]
+    fn agreement_across_retrievers_wins() {
+        let lexical = vec![hit("a.rs", 1), hit("b.rs", 1), hit("c.rs", 1)];
+        let semantic = vec![hit("b.rs", 1), hit("c.rs", 1)];
+        let fused = fuse_rankings(vec![(1.0, lexical), (1.0, semantic)], 10);
+        assert_eq!(fused.len(), 3);
+        // b and c appear in both lists and beat a; b has the better combined rank.
+        assert_eq!(fused[0].location.path, "b.rs");
+        assert_eq!(fused[2].location.path, "a.rs");
+        assert_eq!(fuse_rankings(vec![(1.0, vec![hit("x", 1), hit("y", 1)])], 1).len(), 1);
+    }
+}

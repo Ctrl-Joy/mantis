@@ -171,9 +171,7 @@ pub async fn sync_installation(state: &AppState, integration_id: Uuid) -> Result
 pub async fn schedule_reaction_polls(state: &AppState) {
     let Ok(repos) = state.db.repos_by_provider("github").await else { return };
     for r in repos {
-        let _ = state
-            .db
-            .enqueue(&NewJob::new(jobs::POLL_REACTIONS, json!({"repo_id": r.id})).dedupe(format!("reactions:{}", r.id)).priority(-5))
+        let _ = jobs::enqueue(state, &NewJob::new(jobs::POLL_REACTIONS, json!({"repo_id": r.id})).dedupe(format!("reactions:{}", r.id)).priority(-5))
             .await;
     }
 }

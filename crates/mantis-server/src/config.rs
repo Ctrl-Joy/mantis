@@ -63,6 +63,22 @@ pub struct SandboxSettings {
     pub pull_missing: bool,
 }
 
+/// Embeddings for semantic code search (`MANTIS_EMBEDDINGS`).
+#[derive(Debug, Clone)]
+pub struct EmbeddingSettings {
+    /// `hashing` (default; local, deterministic, free), `gemini`, or `off`.
+    pub provider: String,
+    /// Provider model (Gemini default: `gemini-embedding-001`).
+    pub model: Option<String>,
+    pub base_url: Option<String>,
+}
+
+impl Default for EmbeddingSettings {
+    fn default() -> Self {
+        Self { provider: "hashing".into(), model: None, base_url: None }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct AppConfig {
     pub database_url: Secret,
@@ -82,6 +98,7 @@ pub struct AppConfig {
     pub anthropic_api_key: Secret,
     pub gemini_api_key: Secret,
     pub ai_routing: Option<PathBuf>,
+    pub embeddings: EmbeddingSettings,
     pub worker_concurrency: usize,
     pub job_poll_ms: u64,
     pub stale_lock_secs: u64,
@@ -179,6 +196,11 @@ impl AppConfig {
             anthropic_api_key: Secret::new(var("ANTHROPIC_API_KEY").unwrap_or_default()),
             gemini_api_key: Secret::new(var("GEMINI_API_KEY").unwrap_or_default()),
             ai_routing: var("MANTIS_AI_ROUTING").map(PathBuf::from),
+            embeddings: EmbeddingSettings {
+                provider: var("MANTIS_EMBEDDINGS").unwrap_or_else(|| "hashing".into()).to_ascii_lowercase(),
+                model: var("MANTIS_EMBEDDING_MODEL"),
+                base_url: var("MANTIS_EMBEDDING_BASE_URL"),
+            },
             worker_concurrency: parse_or::<usize>("MANTIS_WORKER_CONCURRENCY", 2)?.clamp(1, 64),
             job_poll_ms: parse_or("MANTIS_JOB_POLL_MS", 1000)?,
             stale_lock_secs: parse_or("MANTIS_JOB_STALE_SECS", 900)?,
@@ -229,6 +251,7 @@ impl AppConfig {
             anthropic_api_key: Secret::default(),
             gemini_api_key: Secret::default(),
             ai_routing: None,
+            embeddings: EmbeddingSettings::default(),
             worker_concurrency: 1,
             job_poll_ms: 200,
             stale_lock_secs: 900,
@@ -281,6 +304,7 @@ impl AppConfig {
                 "timeout_secs": self.sandbox.timeout_secs,
             },
             "local_repo_roots": self.local_repo_roots,
+            "embeddings": {"provider": self.embeddings.provider, "model": self.embeddings.model},
         })
     }
 }

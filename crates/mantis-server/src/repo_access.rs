@@ -72,6 +72,14 @@ pub async fn sync_repo(state: &AppState, repo: &RepoRow) -> Result<GitRepo> {
     match repo.provider.as_str() {
         "local" => open_repo(state, repo),
         "github" => {
+            // One fetch per clone at a time, across worker processes (git's own
+            // ref/pack lock files make concurrent fetches into one repo fail).
+            let lease = std::time::Duration::from_secs(30 * 60);
+            let _lock = state
+                .cache
+                .lock(&format!("repo-sync:{}", repo.id), lease, lease)
+                .await
+                .ok_or_else(|| MantisError::Timeout(format!("waiting for another sync of repository {}", repo.id)))?;
             let token = github_token(state, repo).await?;
             let auth = token.map(|token| GitAuth { token });
             GitRepo::clone_or_fetch(&repo.clone_url, &clone_dir(state, repo.id), auth.as_ref()).await
