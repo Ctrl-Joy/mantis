@@ -28,7 +28,10 @@ fn git(dir: &Path, args: &[&str]) -> Result<()> {
         .env("GIT_COMMITTER_EMAIL", "bench@mantis.invalid")
         .env("GIT_AUTHOR_DATE", "2026-01-01T00:00:00Z")
         .env("GIT_COMMITTER_DATE", "2026-01-01T00:00:00Z")
+        // Ignore every system and user git config so the generated repos are identical everywhere.
         .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("XDG_CONFIG_HOME", dir.join(".git").join("xdg-config"))
         .env("HOME", dir)
         .output()
         .context("running git")?;
@@ -61,7 +64,8 @@ pub fn materialize(case: &Case, root: &Path) -> Result<PathBuf> {
     git(&dir, &["init", "-q", "-b", BASE_BRANCH])?;
     write(&dir, "README.md", &format!("# {name}\n\nA small {} project.\n", case.language))?;
     for f in &case.files {
-        if let Some(base) = f.base.as_deref().filter(|b| !b.is_empty()) {
+        // An omitted `base` means a new file; an empty string is an existing empty file.
+        if let Some(base) = f.base.as_deref() {
             write(&dir, &f.path, base)?;
         }
     }

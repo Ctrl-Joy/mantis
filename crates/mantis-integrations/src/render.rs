@@ -827,7 +827,7 @@ let u = find_user(id).ok_or(Error::NotFound)?;
         assert!(s.contains("📦 **Large pull request.**"));
         assert!(s.contains("Suggested split (2 PRs, merge in this order)"));
         assert!(s.contains("builds on #1"));
-        assert!(s.contains("gt split --by-file \"src/billing/**\""), "{s}");
+        assert!(s.contains("gt split --by-file 'src/billing/**'"), "{s}");
         assert!(s.contains("<summary>Minor notes (1)</summary>"));
         assert!(s.contains("[Fix all in Cursor](https://cursor.com/link/prompt?text=all)"));
         assert!(s.contains("🧠 2 comments hidden based on your team's 👍/👎 feedback"));

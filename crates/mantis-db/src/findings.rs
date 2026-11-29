@@ -444,7 +444,7 @@ impl Db {
         for (category, title, path, up, down, reason) in rows {
             let Ok(category) = parse_enum::<FindingCategory>(&category) else { continue };
             let ex = mantis_core::FeedbackExample { category, title, path, reason };
-            if down > up && t.rejected.len() < 100 {
+            if down > up && t.rejected.len() < 100 && SUPPRESSIBLE_CATEGORIES.contains(&ex.category) {
                 t.rejected.push(ex);
             } else if up > down && t.endorsed.len() < 100 {
                 t.endorsed.push(ex);

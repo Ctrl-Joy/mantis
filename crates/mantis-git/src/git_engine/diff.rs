@@ -46,15 +46,19 @@ fn deltas(repo: &gix::Repository, base: &str, head: &str) -> Result<(ObjectId, O
             Change::Deletion { entry_mode, id, location, .. } if is_file(entry_mode) => {
                 Delta { change: FileChangeKind::Deleted, path: path(location.as_ref()), old_path: None, old_id: Some(id), new_id: None }
             }
-            Change::Modification { previous_entry_mode, previous_id, entry_mode, id, location }
-                if is_file(previous_entry_mode) && is_file(entry_mode) =>
-            {
-                Delta {
-                    change: FileChangeKind::Modified,
-                    path: path(location.as_ref()),
-                    old_path: None,
-                    old_id: Some(previous_id),
-                    new_id: Some(id),
+            Change::Modification { previous_entry_mode, previous_id, entry_mode, id, location } => {
+                let path = path(location.as_ref());
+                match (is_file(previous_entry_mode), is_file(entry_mode)) {
+                    (true, true) => {
+                        Delta { change: FileChangeKind::Modified, path, old_path: None, old_id: Some(previous_id), new_id: Some(id) }
+                    }
+                    // A file replaced a submodule (or the reverse) at the same path:
+                    // keep the file side, as `git diff` does.
+                    (false, true) => Delta { change: FileChangeKind::Added, path, old_path: None, old_id: None, new_id: Some(id) },
+                    (true, false) => {
+                        Delta { change: FileChangeKind::Deleted, path, old_path: None, old_id: Some(previous_id), new_id: None }
+                    }
+                    (false, false) => continue,
                 }
             }
             Change::Rewrite { source_location, source_entry_mode, source_id, entry_mode, id, copy, location, .. }
@@ -91,6 +95,17 @@ fn blob(repo: &gix::Repository, id: Option<ObjectId>) -> Result<Vec<u8>> {
     match id {
         Some(id) => Ok(repo.find_object(id).map_err(git_err)?.detach().data),
         None => Ok(Vec::new()),
+    }
+}
+
+/// Blobs above this size get a metadata-only entry (no line hunks); git uses
+/// the same default for `core.bigFileThreshold`.
+const MAX_DIFF_BLOB_BYTES: u64 = 512 * 1024 * 1024;
+
+fn blob_size(repo: &gix::Repository, id: Option<ObjectId>) -> Result<u64> {
+    match id {
+        Some(id) => Ok(repo.find_header(id).map_err(git_err)?.size()),
+        None => Ok(0),
     }
 }
 
@@ -215,12 +230,14 @@ pub(super) fn diff(git: &GitRepo, base: &str, head: &str) -> Result<ChangeSet> {
     let (b, h, deltas) = deltas(&repo, base, head)?;
     let mut files = Vec::with_capacity(deltas.len());
     for d in deltas {
-        let (old, new) = (blob(&repo, d.old_id)?, blob(&repo, d.new_id)?);
+        let too_big = blob_size(&repo, d.old_id)?.max(blob_size(&repo, d.new_id)?) > MAX_DIFF_BLOB_BYTES;
+        let (old, new) = if too_big { (Vec::new(), Vec::new()) } else { (blob(&repo, d.old_id)?, blob(&repo, d.new_id)?) };
         let mut fd = FileDiff {
             path: d.path,
             old_path: d.old_path,
             change: d.change,
-            is_binary: is_binary(&old) || is_binary(&new),
+            // Oversized blobs are reported like binary files: listed, without hunks.
+            is_binary: too_big || is_binary(&old) || is_binary(&new),
             additions: 0,
             deletions: 0,
             hunks: Vec::new(),

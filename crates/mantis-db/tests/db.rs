@@ -306,12 +306,11 @@ async fn findings_lifecycle_learning_and_filters() {
     let sup = db.suppressed_categories(repo.id).await.unwrap();
     assert_eq!(sup, vec![FindingCategory::Style], "security categories are never suppressed");
 
-    // Vote-derived tuning: a2 (null_reference) is net-downvoted with a reason.
+    // Vote-derived tuning: a2 (null_reference) is net-downvoted, but logic-family
+    // categories are protected, so it never becomes a "do not raise" example.
     db.add_feedback(a2.id.0, None, Some("carol"), "reply", Some("we check this upstream")).await.unwrap();
     let t = db.feedback_tuning(repo.id).await.unwrap();
-    let ex = t.rejected.iter().find(|e| e.title == a2.title).expect("rejected example");
-    assert_eq!(ex.category, FindingCategory::NullReference);
-    assert_eq!(ex.reason.as_deref(), Some("we check this upstream"));
+    assert!(t.rejected.iter().all(|e| e.title != a2.title), "protected category kept out of rejected examples");
     assert!(t.endorsed.is_empty());
 
     let upd = db.update_finding_status(a2.id.0, FindingStatus::Dismissed).await.unwrap();
@@ -343,6 +342,14 @@ async fn findings_lifecycle_learning_and_filters() {
     let ts = db.analytics_timeseries(Scope { org_id: org, repo_id: Some(repo.id), days: 7 }, "findings").await.unwrap();
     assert_eq!(ts.len(), 7);
     assert_eq!(ts.last().unwrap().value, 2.0);
+
+    // A net-downvoted style finding does become a rejected example, with its reason.
+    db.add_feedback(b.id.0, Some(u.id), None, "downvote", None).await.unwrap();
+    db.add_feedback(b.id.0, None, Some("carol"), "reply", Some("we don't enforce naming")).await.unwrap();
+    let t = db.feedback_tuning(repo.id).await.unwrap();
+    let ex = t.rejected.iter().find(|e| e.title == b.title).expect("rejected style example");
+    assert_eq!(ex.category, FindingCategory::Style);
+    assert_eq!(ex.reason.as_deref(), Some("we don't enforce naming"));
     for by in ["category", "source", "status"] {
         db.findings_breakdown(Scope { org_id: org, repo_id: None, days: 30 }, by).await.unwrap();
     }

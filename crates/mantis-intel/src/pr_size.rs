@@ -16,30 +16,60 @@ const MIN_PART_LINES: u32 = 40;
 /// Never suggest more than this many parts.
 const MAX_PARTS: usize = 6;
 
-/// Glob patterns for paths marked `linguist-generated` in a `.gitattributes` file.
-pub fn linguist_generated_patterns(gitattributes: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    for line in gitattributes.lines() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
+/// `linguist-generated` rules of a `.gitattributes` file, evaluated like git:
+/// for each path the last line that mentions the attribute decides. Lines that
+/// unset it (`-linguist-generated`, `!linguist-generated`,
+/// `linguist-generated=false`) override earlier lines that set it.
+pub struct LinguistGenerated {
+    rules: Vec<(crate::PathMatcher, bool)>,
+}
+
+impl LinguistGenerated {
+    pub fn parse(gitattributes: &str) -> Self {
+        let mut rules = Vec::new();
+        for line in gitattributes.lines() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let mut parts = line.split_whitespace();
+            let Some(pattern) = parts.next() else { continue };
+            // Negative patterns are not allowed in .gitattributes.
+            if pattern.starts_with('!') {
+                continue;
+            }
+            let state = parts.fold(None, |state, a| match a {
+                "linguist-generated" | "linguist-generated=true" => Some(true),
+                "-linguist-generated" | "!linguist-generated" | "linguist-generated=false" => Some(false),
+                _ => state,
+            });
+            let Some(state) = state else { continue };
+            rules.push((crate::PathMatcher::new(&[glob_of(pattern)]), state));
         }
-        let mut parts = line.split_whitespace();
-        let Some(pattern) = parts.next() else { continue };
-        let generated = parts.any(|a| a == "linguist-generated" || a == "linguist-generated=true");
-        if !generated || pattern.starts_with('!') {
-            continue;
-        }
-        let mut p = pattern.trim_start_matches('/').to_string();
-        if !pattern.contains('/') || pattern.ends_with('/') && pattern.matches('/').count() == 1 {
-            p = format!("**/{}", p);
-        }
-        if p.ends_with('/') {
-            p.push_str("**");
-        }
-        out.push(p);
+        Self { rules }
     }
-    out
+
+    /// Whether `path` is marked generated after all rules are applied.
+    pub fn is_generated(&self, path: &str) -> bool {
+        self.rules.iter().rev().find(|(m, _)| m.is_match(path)).is_some_and(|(_, state)| *state)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.rules.is_empty()
+    }
+}
+
+/// gitattributes pattern → glob: no slash (or only a trailing one) matches at
+/// any depth; a trailing slash matches everything below.
+fn glob_of(pattern: &str) -> String {
+    let mut p = pattern.trim_start_matches('/').to_string();
+    if !pattern.contains('/') || pattern.ends_with('/') && pattern.matches('/').count() == 1 {
+        p = format!("**/{p}");
+    }
+    if p.ends_with('/') {
+        p.push_str("**");
+    }
+    p
 }
 
 fn module_of(path: &str) -> String {
@@ -238,7 +268,7 @@ mod tests {
         assert!(r.split[0].files.contains(&"test/discount.test.js".to_string()), "test travels with billing");
         assert!(r.split[0].title.contains("with its tests"));
         assert_eq!(r.split[1].depends_on, vec![0]);
-        assert!(PrSizeReport::gt_command(&r.split[1]).starts_with("gt split --by-file \"src/api/**\""));
+        assert!(PrSizeReport::gt_command(&r.split[1]).starts_with("gt split --by-file 'src/api/**'"));
         let total: u32 = r.split.iter().map(|p| p.lines).sum();
         assert_eq!(total, r.lines);
     }
@@ -246,6 +276,25 @@ mod tests {
     #[test]
     fn gitattributes_generated_patterns() {
         let ga = "# comment\n*.pb.go linguist-generated=true\napi/gen/ linguist-generated\n/docs/** linguist-documentation\nweb/schema.ts linguist-generated -diff\n";
-        assert_eq!(linguist_generated_patterns(ga), vec!["**/*.pb.go", "api/gen/**", "web/schema.ts"]);
+        let g = LinguistGenerated::parse(ga);
+        for p in ["x/y.pb.go", "api/gen/a.rs", "web/schema.ts"] {
+            assert!(g.is_generated(p), "{p}");
+        }
+        for p in ["docs/a.md", "web/other.ts", "src/main.rs"] {
+            assert!(!g.is_generated(p), "{p}");
+        }
+    }
+
+    #[test]
+    fn later_gitattributes_lines_unset_generated() {
+        let g = LinguistGenerated::parse(
+            "vendor/** linguist-generated=true\nvendor/critical.rs -linguist-generated\nvendor/b.rs linguist-generated=false\nvendor/c.rs !linguist-generated\n",
+        );
+        assert!(g.is_generated("vendor/lib.rs"));
+        for p in ["vendor/critical.rs", "vendor/b.rs", "vendor/c.rs"] {
+            assert!(!g.is_generated(p), "{p}");
+        }
+        // And a later line can set it again.
+        assert!(LinguistGenerated::parse("a.rs -linguist-generated\na.rs linguist-generated\n").is_generated("a.rs"));
     }
 }
