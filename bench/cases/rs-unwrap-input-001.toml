@@ -1,0 +1,62 @@
+id = "rs-unwrap-input-001"
+language = "rust"
+kind = "bug"
+title = "Paginate the audit log endpoint"
+description = "GET /audit returned every event. It now accepts optional `page` and `per_page` query parameters (defaults 1 and 50, per_page capped at 200)."
+
+[[files]]
+path = "src/routes/audit.rs"
+base = '''
+use std::sync::Arc;
+
+use axum::{extract::State, Json};
+
+use crate::{audit::AuditEvent, AppState};
+
+/// GET /audit
+pub async fn list_events(State(state): State<Arc<AppState>>) -> Json<Vec<AuditEvent>> {
+    let events = state.audit.recent().await;
+    Json(events)
+}
+'''
+head = '''
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use axum::{
+    extract::{Query, State},
+    Json,
+};
+
+use crate::{audit::AuditEvent, AppState};
+
+const DEFAULT_PER_PAGE: usize = 50;
+const MAX_PER_PAGE: usize = 200;
+
+/// GET /audit?page=1&per_page=50
+pub async fn list_events(
+    State(state): State<Arc<AppState>>,
+    Query(params): Query<HashMap<String, String>>,
+) -> Json<Vec<AuditEvent>> {
+    let page: usize = params.get("page").map(|p| p.parse::<usize>().unwrap()).unwrap_or(1).max(1);
+    let per_page: usize = params
+        .get("per_page")
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(DEFAULT_PER_PAGE)
+        .clamp(1, MAX_PER_PAGE);
+    let events = state.audit.recent().await;
+    let page_events = events
+        .into_iter()
+        .skip((page - 1).saturating_mul(per_page))
+        .take(per_page)
+        .collect();
+    Json(page_events)
+}
+'''
+
+[[bugs]]
+path = "src/routes/audit.rs"
+line_contains = "p.parse::<usize>().unwrap()"
+categories = ["error_handling", "edge_case"]
+severity = "medium"
+summary = "The `page` query parameter is parsed with unwrap(), so any non-numeric or negative value (?page=abc, ?page=-1) panics the handler instead of returning 400; per_page, parsed right below with .ok(), shows the non-panicking pattern."

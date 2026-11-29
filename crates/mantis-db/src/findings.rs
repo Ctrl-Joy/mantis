@@ -53,13 +53,7 @@ impl Db {
     /// Insert a review's findings (accepted + rejected, each with its own status) in one
     /// transaction. Earlier open rows of the same PR with a re-reported fingerprint are
     /// marked `superseded_by` the new row. Increments `learning_stats.made` for accepted ones.
-    pub async fn insert_findings(
-        &self,
-        review_id: Uuid,
-        pr_id: Uuid,
-        repo_id: Uuid,
-        findings: &[Finding],
-    ) -> Result<()> {
+    pub async fn insert_findings(&self, review_id: Uuid, pr_id: Uuid, repo_id: Uuid, findings: &[Finding]) -> Result<()> {
         let mut tx = self.pool.begin().await.map_err(db_err)?;
         for f in findings {
             let status = enum_str(&f.status);
@@ -129,23 +123,16 @@ impl Db {
 
     /// Open, non-superseded fingerprints on a PR (input to the next review).
     pub async fn open_fingerprints(&self, pr_id: Uuid) -> Result<Vec<String>> {
-        sqlx::query_scalar(
-            "SELECT DISTINCT fingerprint FROM findings WHERE pr_id=$1 AND status='open' AND superseded_by IS NULL",
-        )
-        .bind(pr_id)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(db_err)
+        sqlx::query_scalar("SELECT DISTINCT fingerprint FROM findings WHERE pr_id=$1 AND status='open' AND superseded_by IS NULL")
+            .bind(pr_id)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(db_err)
     }
 
     /// Mark earlier open findings of the PR whose fingerprint is absent from `present`
     /// as resolved by `review_id`; counts them as "addressed" for learning. Returns count.
-    pub async fn resolve_missing_fingerprints(
-        &self,
-        pr_id: Uuid,
-        review_id: Uuid,
-        present: &[String],
-    ) -> Result<u64> {
+    pub async fn resolve_missing_fingerprints(&self, pr_id: Uuid, review_id: Uuid, present: &[String]) -> Result<u64> {
         let mut tx = self.pool.begin().await.map_err(db_err)?;
         let rows: Vec<(Uuid, String)> = sqlx::query_as(
             "UPDATE findings SET status='resolved', resolved_at=now(), resolved_by_review=$2
@@ -164,6 +151,21 @@ impl Db {
         }
         tx.commit().await.map_err(db_err)?;
         Ok(rows.len() as u64)
+    }
+
+    /// SCM comment ids posted for findings that `review_id` resolved (the
+    /// comment may sit on an earlier row of the same fingerprint).
+    pub async fn resolved_comment_ids(&self, pr_id: Uuid, review_id: Uuid) -> Result<Vec<String>> {
+        sqlx::query_scalar(
+            "SELECT DISTINCT o.posted_comment_id FROM findings o
+             WHERE o.pr_id = $1 AND o.posted_comment_id IS NOT NULL
+               AND o.fingerprint IN (SELECT fingerprint FROM findings WHERE pr_id = $1 AND resolved_by_review = $2)",
+        )
+        .bind(pr_id)
+        .bind(review_id)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db_err)
     }
 
     /// Explicitly resolve by fingerprint (e.g. reviewer marked it fixed).
@@ -366,13 +368,11 @@ impl Db {
     }
 
     pub async fn list_feedback(&self, finding_id: Uuid) -> Result<Vec<FeedbackRow>> {
-        sqlx::query_as::<_, FeedbackRow>(
-            "SELECT * FROM finding_feedback WHERE finding_id=$1 ORDER BY created_at",
-        )
-        .bind(finding_id)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(db_err)
+        sqlx::query_as::<_, FeedbackRow>("SELECT * FROM finding_feedback WHERE finding_id=$1 ORDER BY created_at")
+            .bind(finding_id)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(db_err)
     }
 
     // ───── learning ─────
@@ -391,25 +391,132 @@ impl Db {
     }
 
     pub async fn learning_stats(&self, repo_id: Uuid) -> Result<Vec<LearningStatsRow>> {
-        sqlx::query_as::<_, LearningStatsRow>(
-            "SELECT * FROM learning_stats WHERE repo_id=$1 ORDER BY made DESC",
-        )
-        .bind(repo_id)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(db_err)
+        sqlx::query_as::<_, LearningStatsRow>("SELECT * FROM learning_stats WHERE repo_id=$1 ORDER BY made DESC")
+            .bind(repo_id)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(db_err)
     }
 
-    /// Categories to suppress: made ≥ 5, addressed/made < 0.1, downvotes > upvotes,
-    /// and only categories in [`SUPPRESSIBLE_CATEGORIES`] (never logic/security).
+    /// Categories to suppress (Greptile-style learning), only among
+    /// [`SUPPRESSIBLE_CATEGORIES`] (never logic/security):
+    /// * ignored: made ≥ 3 with < 20% addressed and no net positive votes, or
+    /// * explicitly rejected: ≥ 2 downvotes outnumbering upvotes.
+    ///
+    /// Critical findings bypass this in the validator.
     pub async fn suppressed_categories(&self, repo_id: Uuid) -> Result<Vec<FindingCategory>> {
         let stats = self.learning_stats(repo_id).await?;
         Ok(stats
             .into_iter()
-            .filter(|s| s.made >= 5 && (s.addressed as f64) / (s.made as f64) < 0.1 && s.downvotes > s.upvotes)
+            .filter(|s| {
+                let ignored = s.made >= 3 && (s.addressed as f64) / (s.made as f64) < 0.2 && s.downvotes >= s.upvotes;
+                let rejected = s.downvotes >= 2 && s.downvotes > s.upvotes;
+                ignored || rejected
+            })
             .filter_map(|s| parse_enum::<FindingCategory>(&s.category).ok())
             .filter(|c| SUPPRESSIBLE_CATEGORIES.contains(c))
             .collect())
+    }
+}
+
+/// What [`Db::reset_learning`] clears.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LearningResetScope {
+    /// 👍/👎 votes, replies and dismiss/addressed marks on the repository's findings,
+    /// and the per-category counters that drive suppression. Feedback tuning and
+    /// muted categories are derived from these, so they reset too.
+    Feedback,
+    /// Rules added with `@mantis remember` (origin `learned`). Rules written in the
+    /// UI or instruction files are never touched.
+    Rules,
+    /// Both.
+    All,
+}
+
+impl LearningResetScope {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "feedback" => Some(Self::Feedback),
+            "rules" => Some(Self::Rules),
+            "all" => Some(Self::All),
+            _ => None,
+        }
+    }
+}
+
+/// Rows removed by a learning reset.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct LearningReset {
+    pub feedback: u64,
+    pub stats: u64,
+    pub rules: u64,
+}
+
+impl Db {
+    /// Forget what MANTIS learned for one repository, in one transaction. Findings
+    /// themselves (and their open/resolved status) are kept.
+    pub async fn reset_learning(&self, repo_id: Uuid, scope: LearningResetScope) -> Result<LearningReset> {
+        let mut out = LearningReset::default();
+        let mut tx = self.pool.begin().await.map_err(db_err)?;
+        if matches!(scope, LearningResetScope::Feedback | LearningResetScope::All) {
+            out.feedback = sqlx::query("DELETE FROM finding_feedback fb USING findings f WHERE fb.finding_id = f.id AND f.repo_id = $1")
+                .bind(repo_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(db_err)?
+                .rows_affected();
+            out.stats = sqlx::query("DELETE FROM learning_stats WHERE repo_id = $1")
+                .bind(repo_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(db_err)?
+                .rows_affected();
+        }
+        if matches!(scope, LearningResetScope::Rules | LearningResetScope::All) {
+            out.rules = sqlx::query("DELETE FROM rules WHERE repo_id = $1 AND origin = 'learned'")
+                .bind(repo_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(db_err)?
+                .rows_affected();
+        }
+        tx.commit().await.map_err(db_err)?;
+        Ok(out)
+    }
+}
+
+impl Db {
+    /// What votes on this repository's past findings teach the next review:
+    /// net-downvoted (or dismissed) findings become "rejected" examples,
+    /// net-upvoted ones "endorsed". The latest reason given (vote comment or
+    /// a reply) is attached. Most recent first, capped.
+    pub async fn feedback_tuning(&self, repo_id: Uuid) -> Result<mantis_core::FeedbackTuning> {
+        let rows: Vec<(String, String, String, i64, i64, Option<String>)> = sqlx::query_as(
+            "SELECT f.category, f.title, f.path,
+                    count(*) FILTER (WHERE fb.kind = 'upvote') AS up,
+                    count(*) FILTER (WHERE fb.kind IN ('downvote', 'dismissed')) AS down,
+                    (array_agg(fb.comment ORDER BY fb.created_at DESC) FILTER (WHERE fb.comment IS NOT NULL AND fb.comment <> ''))[1] AS reason
+             FROM findings f JOIN finding_feedback fb ON fb.finding_id = f.id
+             WHERE f.repo_id = $1
+             GROUP BY f.id
+             ORDER BY max(fb.created_at) DESC
+             LIMIT 400",
+        )
+        .bind(repo_id)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db_err)?;
+        let mut t = mantis_core::FeedbackTuning::default();
+        for (category, title, path, up, down, reason) in rows {
+            let Ok(category) = parse_enum::<FindingCategory>(&category) else { continue };
+            let ex = mantis_core::FeedbackExample { category, title, path, reason };
+            if down > up && t.rejected.len() < 100 && SUPPRESSIBLE_CATEGORIES.contains(&ex.category) {
+                t.rejected.push(ex);
+            } else if up > down && t.endorsed.len() < 100 {
+                t.endorsed.push(ex);
+            }
+        }
+        Ok(t)
     }
 }
 

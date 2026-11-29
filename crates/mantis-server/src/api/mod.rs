@@ -1,15 +1,16 @@
 //! HTTP API (architecture §7), all under `/api`.
 
 mod code;
-mod dto;
 mod core;
+mod dto;
 mod reviews;
+mod scm_webhooks;
 mod sse;
 mod webhooks;
 
 use crate::{auth, auth::Auth, error::ApiResult, state::AppState};
 use axum::{
-    routing::{get, patch, post},
+    routing::{delete, get, patch, post},
     Router,
 };
 use mantis_db::{PullRequestRow, RepoRow, ReviewRow};
@@ -32,6 +33,7 @@ pub fn router() -> Router<AppState> {
         .route("/repos", get(code::list_repos).post(code::create_repo))
         .route("/repos/{id}", get(code::get_repo).delete(code::delete_repo))
         .route("/repos/{id}/settings", patch(code::patch_repo_settings))
+        .route("/repos/{id}/learning", delete(code::reset_learning))
         .route("/repos/{id}/index", post(code::start_index))
         .route("/repos/{id}/index-runs", get(code::index_runs))
         .route("/repos/{id}/index/stream", get(sse::index_stream))
@@ -61,6 +63,7 @@ pub fn router() -> Router<AppState> {
         .route("/findings", get(reviews::list_findings))
         .route("/findings/{id}", patch(reviews::patch_finding))
         .route("/findings/{id}/feedback", post(reviews::finding_feedback))
+        .route("/findings/{id}/fix", get(reviews::finding_fix))
         .route("/rules", get(reviews::list_rules).post(reviews::create_rule))
         .route("/rules/{id}", patch(reviews::patch_rule).delete(reviews::delete_rule))
         // analytics
@@ -73,6 +76,8 @@ pub fn router() -> Router<AppState> {
         .route("/jobs", get(core::list_jobs))
         .route("/events", get(sse::org_events))
         .route("/webhooks/github", post(webhooks::github))
+        .route("/webhooks/gitlab", post(scm_webhooks::gitlab))
+        .route("/webhooks/bitbucket", post(scm_webhooks::bitbucket))
 }
 
 // ───── access helpers (every resource is checked against the caller's org) ─────
@@ -93,10 +98,7 @@ pub(crate) async fn pr_for(state: &AppState, auth: &Auth, id: Uuid) -> ApiResult
 
 pub(crate) async fn review_for(state: &AppState, auth: &Auth, id: Uuid) -> ApiResult<(ReviewRow, RepoRow)> {
     let r = state.db.get_review(id).await?;
-    let repo = state
-        .db
-        .get_org_repo(auth.org_id(), r.repo_id)
-        .await
-        .map_err(|_| crate::error::ApiError::not_found(format!("review {id}")))?;
+    let repo =
+        state.db.get_org_repo(auth.org_id(), r.repo_id).await.map_err(|_| crate::error::ApiError::not_found(format!("review {id}")))?;
     Ok((r, repo))
 }

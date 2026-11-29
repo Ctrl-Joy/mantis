@@ -97,14 +97,26 @@ async fn anthropic_complete_request_and_response_shape() {
 
 #[tokio::test]
 async fn anthropic_error_classification() {
-    let (base, _) = serve("/v1/messages", 529, "application/json", json!({"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}).to_string()).await;
+    let (base, _) = serve(
+        "/v1/messages",
+        529,
+        "application/json",
+        json!({"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}).to_string(),
+    )
+    .await;
     let e = AnthropicProvider::with_client("k", Some(base), client()).complete(&judge_req()).await.unwrap_err();
     assert!(e.is_retryable(), "{e}");
 
     let (base, _) = serve("/v1/messages", 429, "application/json", "{}".into()).await;
     assert!(AnthropicProvider::with_client("k", Some(base), client()).complete(&judge_req()).await.unwrap_err().is_retryable());
 
-    let (base, _) = serve("/v1/messages", 400, "application/json", json!({"type":"error","error":{"type":"invalid_request_error","message":"bad"}}).to_string()).await;
+    let (base, _) = serve(
+        "/v1/messages",
+        400,
+        "application/json",
+        json!({"type":"error","error":{"type":"invalid_request_error","message":"bad"}}).to_string(),
+    )
+    .await;
     assert!(!AnthropicProvider::with_client("k", Some(base), client()).complete(&judge_req()).await.unwrap_err().is_retryable());
 
     let refusal = json!({"model":"m","content":[],"stop_reason":"refusal","usage":{"input_tokens":1,"output_tokens":0}}).to_string();
@@ -136,7 +148,8 @@ async fn anthropic_streaming_parse() {
     assert_eq!(cap.inner.lock().unwrap()[0].2["stream"], true);
 
     // mid-stream overloaded error surfaces as a retryable error item
-    let sse = "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n\n".to_string();
+    let sse =
+        "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n\n".to_string();
     let (base, _) = serve("/v1/messages", 200, "text/event-stream", sse).await;
     let mut s = AnthropicProvider::with_client("k", Some(base), client()).stream(&judge_req()).await.unwrap();
     let first = s.next().await.unwrap();
@@ -188,11 +201,19 @@ async fn gemini_complete_request_and_response_shape() {
 
 #[tokio::test]
 async fn gemini_errors_and_blocking() {
-    let (base, _) = serve("/v1beta/models/{m}", 503, "application/json", json!({"error":{"code":503,"status":"UNAVAILABLE","message":"overloaded"}}).to_string()).await;
+    let (base, _) = serve(
+        "/v1beta/models/{m}",
+        503,
+        "application/json",
+        json!({"error":{"code":503,"status":"UNAVAILABLE","message":"overloaded"}}).to_string(),
+    )
+    .await;
     assert!(GeminiProvider::with_client("k", Some(base), client()).complete(&gemini_req()).await.unwrap_err().is_retryable());
-    let (base, _) = serve("/v1beta/models/{m}", 403, "application/json", json!({"error":{"code":403,"status":"PERMISSION_DENIED"}}).to_string()).await;
+    let (base, _) =
+        serve("/v1beta/models/{m}", 403, "application/json", json!({"error":{"code":403,"status":"PERMISSION_DENIED"}}).to_string()).await;
     assert!(!GeminiProvider::with_client("k", Some(base), client()).complete(&gemini_req()).await.unwrap_err().is_retryable());
-    let (base, _) = serve("/v1beta/models/{m}", 200, "application/json", json!({"promptFeedback":{"blockReason":"SAFETY"}}).to_string()).await;
+    let (base, _) =
+        serve("/v1beta/models/{m}", 200, "application/json", json!({"promptFeedback":{"blockReason":"SAFETY"}}).to_string()).await;
     assert!(GeminiProvider::with_client("k", Some(base), client()).complete(&gemini_req()).await.is_err());
 }
 
@@ -216,16 +237,31 @@ async fn gemini_streaming_parse() {
 #[tokio::test]
 async fn router_with_real_adapter_falls_back_from_http_errors() {
     // anthropic answers 529 every time → router retries then falls back to gemini.
-    let (abase, acap) = serve("/v1/messages", 529, "application/json", json!({"type":"error","error":{"type":"overloaded_error","message":"x"}}).to_string()).await;
+    let (abase, acap) = serve(
+        "/v1/messages",
+        529,
+        "application/json",
+        json!({"type":"error","error":{"type":"overloaded_error","message":"x"}}).to_string(),
+    )
+    .await;
     let gbody = json!({"candidates":[{"content":{"parts":[{"text":"{\"summary\":\"from gemini\",\"file_summaries\":[]}"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":5,"candidatesTokenCount":5}}).to_string();
     let (gbase, _) = serve("/v1beta/models/{m}", 200, "application/json", gbody).await;
     let router = ProviderRouter::builder()
-        .provider("anthropic", Arc::new(AnthropicProvider::with_client("k", Some(abase), client())), "claude-opus-5-5", ProviderLimits::default())
+        .provider(
+            "anthropic",
+            Arc::new(AnthropicProvider::with_client("k", Some(abase), client())),
+            "claude-opus-5-5",
+            ProviderLimits::default(),
+        )
         .provider("gemini", Arc::new(GeminiProvider::with_client("k", Some(gbase), client())), "gemini-2.5-pro", ProviderLimits::default())
         .role("summary", vec![RoleTarget::new("anthropic", "claude-opus-5-5"), RoleTarget::new("gemini", "gemini-2.5-pro")])
         .defaults(RoutingDefaults { max_retries: 1, backoff_base_ms: 1, backoff_max_ms: 2, ..Default::default() })
         .build();
-    let r = router.client("summary").complete(CompletionRequest::new("review.summary", "s", "u").with_schema(schemas::summary_schema())).await.unwrap();
+    let r = router
+        .client("summary")
+        .complete(CompletionRequest::new("review.summary", "s", "u").with_schema(schemas::summary_schema()))
+        .await
+        .unwrap();
     assert_eq!(r.provider, "gemini");
     assert_eq!(r.json.unwrap()["summary"], "from gemini");
     assert_eq!(acap.inner.lock().unwrap().len(), 2);

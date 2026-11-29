@@ -1,0 +1,138 @@
+id = "ho-ts-flag-inverted-001"
+language = "typescript"
+kind = "bug"
+title = "Filter deactivated members in SQL; exclude guests from billable seats"
+description = "`listMembers` filtered deactivated members in memory after loading the whole org. The filter now runs in SQL, and the flag is expressed as `includeDeactivated` (deactivated members are left out by default), which reads better at call sites such as the admin member list. Guests are free under the new pricing, so `billableSeats` no longer counts them."
+
+[[files]]
+path = "src/members/repo.ts"
+base = '''
+import { db } from "../db";
+
+export interface Member {
+  id: string;
+  orgId: string;
+  email: string;
+  role: "owner" | "admin" | "member" | "guest";
+  deactivatedAt: Date | null;
+}
+
+const COLUMNS = 'id, org_id AS "orgId", email, role, deactivated_at AS "deactivatedAt"';
+
+export async function listMembers(orgId: string, activeOnly: boolean): Promise<Member[]> {
+  const rows = await db.query<Member>(
+    `SELECT ${COLUMNS} FROM members WHERE org_id = $1 ORDER BY email`,
+    [orgId],
+  );
+  return activeOnly ? rows.filter((m) => m.deactivatedAt === null) : rows;
+}
+'''
+head = '''
+import { db } from "../db";
+
+export interface Member {
+  id: string;
+  orgId: string;
+  email: string;
+  role: "owner" | "admin" | "member" | "guest";
+  deactivatedAt: Date | null;
+}
+
+const COLUMNS = 'id, org_id AS "orgId", email, role, deactivated_at AS "deactivatedAt"';
+
+/** Members of an org, ordered by email. Deactivated members are left out unless `includeDeactivated` is set. */
+export async function listMembers(orgId: string, includeDeactivated: boolean): Promise<Member[]> {
+  const filter = includeDeactivated ? "" : " AND deactivated_at IS NULL";
+  return db.query<Member>(
+    `SELECT ${COLUMNS} FROM members WHERE org_id = $1${filter} ORDER BY email`,
+    [orgId],
+  );
+}
+'''
+
+[[files]]
+path = "src/routes/members.ts"
+base = '''
+import { Router } from "express";
+import { listMembers } from "../members/repo";
+import { requireOrgAdmin } from "../middleware/auth";
+
+export const membersRouter = Router();
+
+membersRouter.get("/orgs/:orgId/members", requireOrgAdmin, async (req, res, next) => {
+  try {
+    const activeOnly = req.query.all !== "1";
+    const members = await listMembers(req.params.orgId, activeOnly);
+    res.json(members.map(({ id, email, role, deactivatedAt }) => ({ id, email, role, deactivatedAt })));
+  } catch (err) {
+    next(err);
+  }
+});
+'''
+head = '''
+import { Router } from "express";
+import { listMembers } from "../members/repo";
+import { requireOrgAdmin } from "../middleware/auth";
+
+export const membersRouter = Router();
+
+membersRouter.get("/orgs/:orgId/members", requireOrgAdmin, async (req, res, next) => {
+  try {
+    const includeDeactivated = req.query.all === "1";
+    const members = await listMembers(req.params.orgId, includeDeactivated);
+    res.json(members.map(({ id, email, role, deactivatedAt }) => ({ id, email, role, deactivatedAt })));
+  } catch (err) {
+    next(err);
+  }
+});
+'''
+
+[[files]]
+path = "src/billing/seats.ts"
+base = '''
+import { listMembers } from "../members/repo";
+import { PLANS } from "./plans";
+
+export interface Org {
+  id: string;
+  plan: keyof typeof PLANS;
+}
+
+export async function billableSeats(org: Org): Promise<number> {
+  const members = await listMembers(org.id, true);
+  return members.length;
+}
+
+export async function monthlyChargeCents(org: Org): Promise<number> {
+  const seats = await billableSeats(org);
+  const plan = PLANS[org.plan];
+  return Math.max(seats, plan.minimumSeats) * plan.pricePerSeatCents;
+}
+'''
+head = '''
+import { listMembers } from "../members/repo";
+import { PLANS } from "./plans";
+
+export interface Org {
+  id: string;
+  plan: keyof typeof PLANS;
+}
+
+export async function billableSeats(org: Org): Promise<number> {
+  const billable = (await listMembers(org.id, true)).filter((m) => m.role !== "guest");
+  return billable.length;
+}
+
+export async function monthlyChargeCents(org: Org): Promise<number> {
+  const seats = await billableSeats(org);
+  const plan = PLANS[org.plan];
+  return Math.max(seats, plan.minimumSeats) * plan.pricePerSeatCents;
+}
+'''
+
+[[bugs]]
+path = "src/billing/seats.ts"
+line_contains = "const billable = (await listMembers(org.id, true)).filter((m) => m.role !== \"guest\");"
+categories = ["api_contract", "logic_error", "regression"]
+severity = "high"
+summary = "The second argument of `listMembers` changed meaning from `activeOnly` to `includeDeactivated`, but `billableSeats` still passes `true`, so deactivated members are now counted as billable seats and customers are overcharged."

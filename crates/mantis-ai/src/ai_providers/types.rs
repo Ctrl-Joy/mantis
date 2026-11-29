@@ -114,6 +114,9 @@ pub struct StreamChunk {
     pub done: bool,
 }
 
+/// A model vendor adapter. `MockLlmProvider` (mockall) is generated for tests
+/// (and for other crates with the `mocks` feature).
+#[cfg_attr(any(test, feature = "mocks"), mockall::automock)]
 #[async_trait]
 pub trait LlmProvider: Send + Sync {
     /// "mock", "anthropic", "gemini", or a custom id.
@@ -132,11 +135,7 @@ pub fn provider_error(provider: &str, message: impl Into<String>, retryable: boo
 }
 
 /// Collect a stream into a single response (helper for callers and tests).
-pub async fn collect_stream(
-    mut s: BoxStream<'static, Result<StreamChunk>>,
-    provider: &str,
-    model: &str,
-) -> Result<CompletionResponse> {
+pub async fn collect_stream(mut s: BoxStream<'static, Result<StreamChunk>>, provider: &str, model: &str) -> Result<CompletionResponse> {
     use futures::StreamExt;
     let started = std::time::Instant::now();
     let mut resp = CompletionResponse {

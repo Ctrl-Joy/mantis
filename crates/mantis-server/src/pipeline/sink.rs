@@ -3,9 +3,7 @@
 
 use crate::{events, state::AppState};
 use async_trait::async_trait;
-use mantis_core::{
-    AgentEvent, AgentResult, AgentTask, ProgressEvent, Result, ReviewSink, TestExecution, TestExecutor, TestSpec,
-};
+use mantis_core::{AgentEvent, AgentResult, AgentTask, ProgressEvent, Result, ReviewSink, TestExecution, TestExecutor, TestSpec};
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -63,8 +61,8 @@ impl TestExecutor for RecordingExecutor {
         self.inner.available().await
     }
     async fn run(&self, spec: TestSpec) -> Result<TestExecution> {
-        let generated = (!spec.files.is_empty())
-            .then(|| spec.files.iter().map(|(p, c)| format!("// {p}\n{c}")).collect::<Vec<_>>().join("\n\n"));
+        let generated =
+            (!spec.files.is_empty()).then(|| spec.files.iter().map(|(p, c)| format!("// {p}\n{c}")).collect::<Vec<_>>().join("\n\n"));
         let row = self
             .state
             .db

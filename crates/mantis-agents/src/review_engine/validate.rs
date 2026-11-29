@@ -3,8 +3,7 @@
 
 use crate::util::snippet_matches;
 use mantis_core::{
-    AgentKind, CodeContext, Evidence, FileChangeKind, Finding, FindingCategory as C, ReviewRequest, Severity, Strictness,
-    ValidationCheck,
+    AgentKind, CodeContext, Evidence, FileChangeKind, Finding, FindingCategory as C, ReviewRequest, Severity, Strictness, ValidationCheck,
 };
 use std::collections::HashMap;
 
@@ -12,8 +11,21 @@ use std::collections::HashMap;
 pub fn is_protected(c: C) -> bool {
     matches!(
         c,
-        C::LogicError | C::NullReference | C::Concurrency | C::ErrorHandling | C::EdgeCase | C::StateManagement | C::Regression | C::Injection
-            | C::SecretExposure | C::InsecureConfig | C::VulnerableDependency | C::AuthN | C::AuthZ | C::Database | C::ResourceLeak
+        C::LogicError
+            | C::NullReference
+            | C::Concurrency
+            | C::ErrorHandling
+            | C::EdgeCase
+            | C::StateManagement
+            | C::Regression
+            | C::Injection
+            | C::SecretExposure
+            | C::InsecureConfig
+            | C::VulnerableDependency
+            | C::AuthN
+            | C::AuthZ
+            | C::Database
+            | C::ResourceLeak
     )
 }
 
@@ -41,7 +53,12 @@ impl<'a> Validator<'a> {
     }
 
     fn commentable(&self, path: &str, start: u32, end: u32) -> bool {
-        self.req.changes.files.iter().filter(|d| d.path.trim_start_matches("./") == path).any(|d| (start..=end).any(|l| d.is_commentable(l)))
+        self.req
+            .changes
+            .files
+            .iter()
+            .filter(|d| d.path.trim_start_matches("./") == path)
+            .any(|d| (start..=end).any(|l| d.is_commentable(l)))
     }
 
     fn deleted_in_change(&self, path: &str) -> bool {
@@ -56,7 +73,17 @@ impl<'a> Validator<'a> {
         let content = self.file(&path).await;
         let n_lines = content.as_deref().map(|c| c.lines().count() as u32).unwrap_or(0);
         let exists = content.is_some() && f.location.lines.start >= 1 && f.location.lines.end <= n_lines.max(1) && n_lines > 0;
-        checks.push(check("location_exists", exists, if exists { format!("{path}:{}-{} exists at head", f.location.lines.start, f.location.lines.end) } else if content.is_none() { format!("{path} does not exist at head") } else { format!("lines {}-{} outside file ({n_lines} lines)", f.location.lines.start, f.location.lines.end) }));
+        checks.push(check(
+            "location_exists",
+            exists,
+            if exists {
+                format!("{path}:{}-{} exists at head", f.location.lines.start, f.location.lines.end)
+            } else if content.is_none() {
+                format!("{path} does not exist at head")
+            } else {
+                format!("lines {}-{} outside file ({n_lines} lines)", f.location.lines.start, f.location.lines.end)
+            },
+        ));
 
         // 2. quoted code matches the file
         let mut code_ok = true;
@@ -65,7 +92,9 @@ impl<'a> Validator<'a> {
             .evidence
             .iter()
             .filter_map(|e| match e {
-                Evidence::Code { location, snippet } => Some((location.path.clone(), location.lines.start, location.lines.end, snippet.clone())),
+                Evidence::Code { location, snippet } => {
+                    Some((location.path.clone(), location.lines.start, location.lines.end, snippet.clone()))
+                }
                 _ => None,
             })
             .collect();
@@ -83,12 +112,33 @@ impl<'a> Validator<'a> {
                 details.push(format!("quoted snippet not found at {p}:{s}-{e}: `{shown}`"));
             }
         }
-        checks.push(check("snippet_matches", code_ok, if code_ev.is_empty() { "no code evidence".into() } else if code_ok { format!("{} code quote(s) match the head revision", code_ev.len()) } else { details.join("; ") }));
+        checks.push(check(
+            "snippet_matches",
+            code_ok,
+            if code_ev.is_empty() {
+                "no code evidence".into()
+            } else if code_ok {
+                format!("{} code quote(s) match the head revision", code_ev.len())
+            } else {
+                details.join("; ")
+            },
+        ));
 
         // 3. anchorable in the diff
         let anchored = self.commentable(&path, f.location.lines.start, f.location.lines.end);
-        let related_anchor = f.related.iter().any(|r| self.commentable(&r.path, r.lines.start, r.lines.end) || self.deleted_in_change(&r.path));
-        checks.push(check("anchorable", anchored || related_anchor, if anchored { "location is visible in the diff".to_string() } else if related_anchor { "cross-file finding: a related location is in the diff".into() } else { "neither the location nor a related location is part of the diff".into() }));
+        let related_anchor =
+            f.related.iter().any(|r| self.commentable(&r.path, r.lines.start, r.lines.end) || self.deleted_in_change(&r.path));
+        checks.push(check(
+            "anchorable",
+            anchored || related_anchor,
+            if anchored {
+                "location is visible in the diff".to_string()
+            } else if related_anchor {
+                "cross-file finding: a related location is in the diff".into()
+            } else {
+                "neither the location nor a related location is part of the diff".into()
+            },
+        ));
 
         // 4. evidence strength
         let strong = f.evidence.iter().any(|e| !matches!(e, Evidence::Reasoning { .. }));
@@ -97,30 +147,70 @@ impl<'a> Validator<'a> {
             f.severity = Severity::Medium;
             checks.push(check("evidence_strength", true, format!("downgraded {was:?} → Medium: only model reasoning supports it")));
         } else {
-            checks.push(check("evidence_strength", true, if strong { "has non-reasoning evidence" } else { "reasoning-only evidence (below High)" }));
+            checks.push(check(
+                "evidence_strength",
+                true,
+                if strong { "has non-reasoning evidence" } else { "reasoning-only evidence (below High)" },
+            ));
         }
 
-        // 5. confidence / severity thresholds per strictness
-        let min_conf = match cfg.strictness {
+        // 5. confidence / severity thresholds per strictness (👍'd kinds of comment get a lower bar)
+        let base_conf = match cfg.strictness {
             Strictness::Low => cfg.min_confidence.max(0.7),
             _ => cfg.min_confidence,
         };
+        let endorsed = self.req.tuning.endorsed_match(f.category, &f.title).is_some();
+        let min_conf = if endorsed { (base_conf - mantis_core::feedback::ENDORSED_CONFIDENCE_BONUS).max(0.0) } else { base_conf };
         let c = f.confidence.value();
         checks.push(check("min_confidence", c + 1e-6 >= min_conf, format!("confidence {c:.2} vs minimum {min_conf:.2}")));
         let min_sev = match cfg.strictness {
             Strictness::High => Severity::Info,
             Strictness::Medium => cfg.min_severity,
-            Strictness::Low => if cfg.min_severity.rank() > Severity::Medium.rank() { cfg.min_severity } else { Severity::Medium },
+            Strictness::Low => {
+                if cfg.min_severity.rank() > Severity::Medium.rank() {
+                    cfg.min_severity
+                } else {
+                    Severity::Medium
+                }
+            }
         };
-        checks.push(check("min_severity", f.severity.rank() >= min_sev.rank(), format!("{:?} vs minimum {min_sev:?} (strictness {:?})", f.severity, cfg.strictness)));
+        checks.push(check(
+            "min_severity",
+            f.severity.rank() >= min_sev.rank(),
+            format!("{:?} vs minimum {min_sev:?} (strictness {:?})", f.severity, cfg.strictness),
+        ));
 
-        // 6. learned suppression (never for logic/security)
-        let suppressed = self.req.suppressed_categories.contains(&f.category) && !is_protected(f.category);
-        checks.push(check("suppressed_category", !suppressed, if suppressed { format!("{:?} is suppressed for this repository", f.category) } else { "not suppressed".to_string() }));
+        // 6. learned suppression (never for logic/security; critical findings always surface)
+        let critical = f.severity == Severity::Critical;
+        let suppressed = self.req.suppressed_categories.contains(&f.category) && !is_protected(f.category) && !critical;
+        checks.push(check(
+            "suppressed_category",
+            !suppressed,
+            if suppressed { format!("{:?} is suppressed for this repository", f.category) } else { "not suppressed".to_string() },
+        ));
+        // 6b. similar to a comment the team downvoted ("stop making these comments")
+        let rejected = if is_protected(f.category) || critical { None } else { self.req.tuning.rejected_match(f.category, &f.title) };
+        checks.push(check(
+            "feedback_memory",
+            rejected.is_none(),
+            match rejected {
+                Some(e) => format!(
+                    "similar to a comment your team downvoted: \"{}\"{}",
+                    e.title,
+                    e.reason.as_deref().map(|r| format!(" ({r})")).unwrap_or_default()
+                ),
+                None if endorsed => "similar to a comment your team upvoted (confidence bar lowered)".into(),
+                None => "no similar downvoted comment".into(),
+            },
+        ));
 
         // 7. enabled agents
         let enabled = f.agents.iter().any(|a: &AgentKind| cfg.enabled_agents.contains(a));
-        checks.push(check("enabled_agents", enabled, if enabled { "reported by an enabled agent".to_string() } else { "all reporting agents are disabled".to_string() }));
+        checks.push(check(
+            "enabled_agents",
+            enabled,
+            if enabled { "reported by an enabled agent".to_string() } else { "all reporting agents are disabled".to_string() },
+        ));
 
         let passed = checks.iter().all(|c| c.passed);
         f.validation = Some(mantis_core::ValidationReport { passed, checks });

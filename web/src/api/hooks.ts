@@ -9,6 +9,7 @@ import type {
   ConnectRepoRequest,
   FeedbackKind,
   FileContent,
+  FindingFix,
   FindingListItem,
   FindingRecord,
   FindingStatus,
@@ -18,12 +19,15 @@ import type {
   IntegrationsResponse,
   Job,
   KnowledgeDoc,
+  LearningResetResult,
+  LearningResetScope,
   LocalPullRequest,
   Me,
   Member,
   Org,
   PullRequest,
   Repository,
+  RepositoryDetail,
   Review,
   ReviewConfig,
   Role,
@@ -60,6 +64,7 @@ export const qk = {
   taskEvents: (rid: string, tid: string) => ["review", rid, "tasks", tid] as const,
   testRuns: (rid: string) => ["review", rid, "test-runs"] as const,
   findings: (f: object) => ["findings", f] as const,
+  findingFix: (id: string) => ["findings", id, "fix"] as const,
   rules: (repo?: string) => ["rules", repo ?? ""] as const,
   analytics: (f: object) => ["analytics", f] as const,
   timeseries: (m: string, f: object) => ["analytics", "ts", m, f] as const,
@@ -127,7 +132,7 @@ export function useRemoveMember() {
 // ───── repos ─────
 export const useRepos = () => useQuery({ queryKey: qk.repos, queryFn: () => api.list<Repository>("/repos") });
 export const useRepo = (id: string) =>
-  useQuery({ queryKey: qk.repo(id), queryFn: () => api.get<Repository>(`/repos/${enc(id)}`), enabled: !!id });
+  useQuery({ queryKey: qk.repo(id), queryFn: () => api.get<RepositoryDetail>(`/repos/${enc(id)}`), enabled: !!id });
 
 export function useConnectRepo() {
   const inv = useInvalidate();
@@ -141,6 +146,14 @@ export function useDeleteRepo() {
   return useMutation({
     mutationFn: (id: string) => api.del<unknown>(`/repos/${enc(id)}`),
     onSuccess: () => inv(qk.repos),
+  });
+}
+export function useResetLearning() {
+  const inv = useInvalidate();
+  return useMutation({
+    mutationFn: ({ id, scope }: { id: string; scope: LearningResetScope }) =>
+      api.del<LearningResetResult>(`/repos/${enc(id)}/learning?scope=${scope}`),
+    onSuccess: (_r, v) => inv(qk.repo(v.id), qk.rules(v.id), qk.rules()),
   });
 }
 export function useReindex() {
@@ -316,6 +329,15 @@ export interface FindingFilters {
 }
 export const useFindings = (f: FindingFilters, enabled = true) =>
   useQuery({ queryKey: qk.findings(f), queryFn: () => api.list<FindingListItem>("/findings", { ...f }), enabled });
+
+/** Fix hand-off for one finding; fetched lazily (pass `enabled` when the Fix menu opens). */
+export const useFindingFix = (id: string, enabled: boolean) =>
+  useQuery({
+    queryKey: qk.findingFix(id),
+    queryFn: () => api.get<FindingFix>(`/findings/${enc(id)}/fix`),
+    enabled: !!id && enabled,
+    staleTime: 5 * 60_000,
+  });
 
 export function useUpdateFinding(reviewId?: string) {
   const inv = useInvalidate();

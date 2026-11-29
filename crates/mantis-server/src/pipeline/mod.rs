@@ -24,12 +24,8 @@ impl mantis_intel::SearchBackend for PgSearchBackend {
 
 /// Resolve a branch name in a work-tree or bare clone.
 pub fn resolve_branch(git: &GitRepo, branch: &str) -> Result<String> {
-    let candidates = [
-        branch.to_string(),
-        format!("refs/heads/{branch}"),
-        format!("refs/remotes/origin/{branch}"),
-        format!("origin/{branch}"),
-    ];
+    let candidates =
+        [branch.to_string(), format!("refs/heads/{branch}"), format!("refs/remotes/origin/{branch}"), format!("origin/{branch}")];
     let mut last = None;
     for c in candidates {
         match git.resolve(&c) {

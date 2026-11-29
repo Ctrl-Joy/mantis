@@ -1,0 +1,65 @@
+id = "ts-and-or-001"
+language = "typescript"
+kind = "bug"
+title = "Validate cart quantities on the server"
+description = "Quantity limits were only enforced in the browser. Adds `validateQuantity` and applies it in the add-to-cart and update-line endpoints."
+
+[[files]]
+path = "src/cart/validation.ts"
+head = '''
+export const MIN_QUANTITY = 1;
+export const MAX_QUANTITY = 99;
+
+/**
+ * Return an error message for an invalid line quantity, or null when valid.
+ */
+export function validateQuantity(qty: unknown): string | null {
+  if (typeof qty !== "number" || !Number.isInteger(qty)) {
+    return "Quantity must be a whole number";
+  }
+  if (qty < MIN_QUANTITY && qty > MAX_QUANTITY) {
+    return `Quantity must be between ${MIN_QUANTITY} and ${MAX_QUANTITY}`;
+  }
+  return null;
+}
+'''
+
+[[files]]
+path = "src/cart/routes.ts"
+head = '''
+import { Router } from "express";
+import { carts } from "../db/carts";
+import { validateQuantity } from "./validation";
+
+export const router = Router();
+
+router.post("/cart/lines", async (req, res, next) => {
+  try {
+    const { productId, quantity } = req.body ?? {};
+    const error = validateQuantity(quantity);
+    if (error) return res.status(400).json({ error });
+    const cart = await carts.addLine(req.session.cartId, String(productId), quantity);
+    return res.status(201).json(cart);
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.patch("/cart/lines/:lineId", async (req, res, next) => {
+  try {
+    const error = validateQuantity(req.body?.quantity);
+    if (error) return res.status(400).json({ error });
+    const cart = await carts.setQuantity(req.session.cartId, req.params.lineId, req.body.quantity);
+    return res.json(cart);
+  } catch (err) {
+    return next(err);
+  }
+});
+'''
+
+[[bugs]]
+path = "src/cart/validation.ts"
+line_contains = "qty < MIN_QUANTITY && qty > MAX_QUANTITY"
+categories = ["logic_error", "edge_case"]
+severity = "medium"
+summary = "The range check uses && where || is needed; a number can never be both below 1 and above 99, so the condition is always false and zero, negative and huge quantities pass validation."

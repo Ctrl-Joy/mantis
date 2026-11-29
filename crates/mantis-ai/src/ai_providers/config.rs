@@ -20,10 +20,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 /// Model roles agents request clients for.
-pub const ROLES: [&str; 10] = [
-    "logic", "security", "performance", "architecture", "testing", "regression", "quality", "validator", "summary",
-    "knowledge",
-];
+pub const ROLES: [&str; 10] =
+    ["logic", "security", "performance", "architecture", "testing", "regression", "quality", "validator", "summary", "knowledge"];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -103,8 +101,7 @@ impl AiRoutingConfig {
     }
 
     pub fn load(path: &std::path::Path) -> Result<Self> {
-        let s = std::fs::read_to_string(path)
-            .map_err(|e| MantisError::Invalid(format!("cannot read {}: {e}", path.display())))?;
+        let s = std::fs::read_to_string(path).map_err(|e| MantisError::Invalid(format!("cannot read {}: {e}", path.display())))?;
         Self::from_toml_str(&s)
     }
 

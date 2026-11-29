@@ -1,49 +1,19 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
+import { bindThemeToDocument, selectResolved, useThemeStore, type ThemePref } from "@/stores/theme";
 
-export type ThemePref = "light" | "dark" | "system";
-interface ThemeCtx {
-  pref: ThemePref;
-  resolved: "light" | "dark";
-  setPref: (p: ThemePref) => void;
-  cycle: () => void;
+export type { ThemePref };
+
+/** Theme state lives in the Zustand store (src/stores/theme.ts); this hook keeps the old shape. */
+export function useTheme(): { pref: ThemePref; resolved: "light" | "dark"; setPref: (p: ThemePref) => void; cycle: () => void } {
+  const pref = useThemeStore((s) => s.pref);
+  const resolved = useThemeStore(selectResolved);
+  const setPref = useThemeStore((s) => s.setPref);
+  const cycle = useThemeStore((s) => s.cycle);
+  return { pref, resolved, setPref, cycle };
 }
-const Ctx = createContext<ThemeCtx>({ pref: "system", resolved: "light", setPref: () => {}, cycle: () => {} });
 
-const KEY = "mantis.theme";
-const media = () => (typeof window !== "undefined" ? window.matchMedia?.("(prefers-color-scheme: dark)") : undefined);
-
+/** Applies the theme to <html> and follows OS changes while mounted. Holds no state itself. */
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [pref, setPrefState] = useState<ThemePref>(() => {
-    try {
-      const v = localStorage.getItem(KEY);
-      return v === "light" || v === "dark" ? v : "system";
-    } catch {
-      return "system";
-    }
-  });
-  const [systemDark, setSystemDark] = useState(() => !!media()?.matches);
-  useEffect(() => {
-    const m = media();
-    if (!m) return;
-    const fn = (e: MediaQueryListEvent) => setSystemDark(e.matches);
-    m.addEventListener("change", fn);
-    return () => m.removeEventListener("change", fn);
-  }, []);
-  const resolved = pref === "system" ? (systemDark ? "dark" : "light") : pref;
-  useEffect(() => {
-    document.documentElement.classList.toggle("dark", resolved === "dark");
-  }, [resolved]);
-  const setPref = useCallback((p: ThemePref) => {
-    setPrefState(p);
-    try {
-      localStorage.setItem(KEY, p);
-    } catch {
-      /* ignore */
-    }
-  }, []);
-  const cycle = useCallback(() => setPref(pref === "system" ? (resolved === "dark" ? "light" : "dark") : pref === "dark" ? "light" : "system"), [pref, resolved, setPref]);
-  const value = useMemo(() => ({ pref, resolved, setPref, cycle }), [pref, resolved, setPref, cycle]);
-  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+  useEffect(() => bindThemeToDocument(), []);
+  return <>{children}</>;
 }
-
-export const useTheme = () => useContext(Ctx);

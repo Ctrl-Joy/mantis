@@ -51,20 +51,12 @@ pub struct FileDiff {
 impl FileDiff {
     /// Head-side line numbers that were added or modified.
     pub fn added_lines(&self) -> Vec<u32> {
-        self.hunks
-            .iter()
-            .flat_map(|h| h.lines.iter())
-            .filter(|l| l.kind == DiffLineKind::Added)
-            .filter_map(|l| l.new_line)
-            .collect()
+        self.hunks.iter().flat_map(|h| h.lines.iter()).filter(|l| l.kind == DiffLineKind::Added).filter_map(|l| l.new_line).collect()
     }
     /// True if the head-side `line` is visible in the diff (added or context),
     /// i.e. a review comment can be anchored to it.
     pub fn is_commentable(&self, line: u32) -> bool {
-        self.hunks
-            .iter()
-            .flat_map(|h| h.lines.iter())
-            .any(|l| l.new_line == Some(line) && l.kind != DiffLineKind::Removed)
+        self.hunks.iter().flat_map(|h| h.lines.iter()).any(|l| l.new_line == Some(line) && l.kind != DiffLineKind::Removed)
     }
 }
 

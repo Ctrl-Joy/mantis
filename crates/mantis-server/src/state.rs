@@ -1,6 +1,6 @@
 //! Shared application state.
 
-use crate::{config::AppConfig, crypto::Crypto, events::EventBus};
+use crate::{cache::Cache, config::AppConfig, crypto::Crypto, events::EventBus, search::HybridSearch};
 use anyhow::Result;
 use mantis_core::TestExecutor;
 use mantis_db::Db;
@@ -21,6 +21,10 @@ pub struct Inner {
     pub github_app: Option<Arc<GitHubApp>>,
     pub oauth: Option<GitHubOAuth>,
     pub sandbox: Option<Arc<DockerExecutor>>,
+    /// Redis cache + cross-process locks (no-op without Redis).
+    pub cache: Cache,
+    /// Hybrid code search (Tantivy + Postgres FTS + pgvector).
+    pub search: Arc<HybridSearch>,
     docker_cache: Mutex<Option<(Instant, bool)>>,
 }
 
@@ -50,6 +54,7 @@ impl AppState {
             client_id: cfg.github.client_id.clone(),
             client_secret: Some(cfg.github.client_secret.expose().to_string()).filter(|s| !s.is_empty()),
             timeout_secs: 30,
+            retry: Default::default(),
         };
         let github_app = if cfg.github_app_configured() {
             match GitHubApp::new(gh_cfg.clone()) {
@@ -73,7 +78,9 @@ impl AppState {
                 ..Default::default()
             }))
         });
-        Ok(Self(Arc::new(Inner { cfg, db, events, crypto, github_app, oauth, sandbox, docker_cache: Mutex::new(None) })))
+        let cache = Cache::new(cfg.redis_url.as_deref()).await;
+        let search = Arc::new(HybridSearch::new(db.clone(), crate::search::embedder(&cfg), cache.clone(), cfg.data_dir.join("search")));
+        Ok(Self(Arc::new(Inner { cfg, db, events, crypto, github_app, oauth, sandbox, cache, search, docker_cache: Mutex::new(None) })))
     }
 
     /// Docker availability, cached for 30 s (health checks are frequent).

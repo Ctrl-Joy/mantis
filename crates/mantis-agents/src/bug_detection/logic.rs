@@ -3,13 +3,13 @@
 //! on fallible results, swallowed errors, missing `await`, off-by-one loops,
 //! inverted error checks and dereference inside a null guard.
 
-use std::ops::Deref;
 use super::{Candidate, FileView};
 use crate::util::mask_strings;
 use mantis_core::{FindingCategory as C, Language, LineRange, Severity as S};
 use once_cell::sync::Lazy;
 use regex::Regex;
 use std::collections::HashSet;
+use std::ops::Deref;
 
 macro_rules! re {
     ($name:ident, $pat:expr) => {
@@ -17,7 +17,10 @@ macro_rules! re {
     };
 }
 
-re!(SELF_CMP, r"(?:^|[^\w.$])([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\s*(===|==|<=|>=|<|>)\s*([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)(?:$|[^\w.$(\[])");
+re!(
+    SELF_CMP,
+    r"(?:^|[^\w.$])([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\s*(===|==|<=|>=|<|>)\s*([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)(?:$|[^\w.$(\[])"
+);
 re!(CONST_COND, r"\b(if|elif|else if)\s*\(?\s*(true|false|True|False)\s*\)?\s*(\{|:|then|$)");
 re!(OR_TRUE, r"(\|\||\bor\b)\s*(true|True)\b|(&&|\band\b)\s*(false|False)\b");
 re!(EQ_NONE, r"(==|!=)\s*None\b");
@@ -25,7 +28,10 @@ re!(IS_LITERAL, r#"\bis\s+(not\s+)?("|'|\d|\[|\{|\(\s*\))"#);
 re!(NAN_CMP, r#"(===?|!==?)\s*NaN\b|\bNaN\s*(===?|!==?)|==\s*float\(\s*['"]nan['"]\s*\)"#);
 re!(ASSIGN_IN_COND, r"\b(if|while)\s*\(\s*[A-Za-z_$][\w$.]*(\[[^\]]*\])?\s*=[^=>]");
 re!(RUST_UNWRAP, r"\.(unwrap\(\)|expect\()");
-re!(RUST_FALLIBLE, r"(\.parse(::<[^>]+>)?\(|File::open|File::create|read_to_string|from_str|env::var\(|serde_json::from_|fs::read|fs::write|TcpStream::connect|\.send\(|\.recv\(|\.get\(|reqwest::|Url::parse|\.json\(\))");
+re!(
+    RUST_FALLIBLE,
+    r"(\.parse(::<[^>]+>)?\(|File::open|File::create|read_to_string|from_str|env::var\(|serde_json::from_|fs::read|fs::write|TcpStream::connect|\.send\(|\.recv\(|\.get\(|reqwest::|Url::parse|\.json\(\))"
+);
 re!(TS_NON_NULL, r"\.(find|get|querySelector|getElementById|match|exec|pop|shift|at)\([^()]*\)!(\.|;|\)|\s|$)");
 re!(PY_MATCH_DEREF, r"\bre\.(match|search|fullmatch)\(.*\)\.(group|groups|groupdict|span|start|end)\(");
 re!(PY_GET_DEREF, r"(?P<recv>[\w.]*)\.get\([^(),]*\)\.[A-Za-z_]\w*");
@@ -34,7 +40,10 @@ re!(JS_CATCH_OPEN, r"\bcatch\s*(\([^)]*\))?\s*\{\s*$");
 re!(JS_PROMISE_CATCH, r"\.catch\(\s*(\(\s*\w*\s*\)|\w+)\s*=>\s*\{\s*\}\s*\)");
 re!(PY_EXCEPT_PASS, r"^\s*except\b[^:]*:\s*(pass|\.\.\.)\s*(#.*)?$");
 re!(PY_EXCEPT_OPEN, r"^\s*except\b[^:]*:\s*(#.*)?$");
-re!(RUST_LET_UNDERSCORE, r"^\s*let\s+_\s*=\s*.*\b(write|write_all|send|remove_file|remove_dir_all|flush|execute|commit|insert|delete|save|sync_all|set_permissions|rename|copy)\w*\s*\(");
+re!(
+    RUST_LET_UNDERSCORE,
+    r"^\s*let\s+_\s*=\s*.*\b(write|write_all|send|remove_file|remove_dir_all|flush|execute|commit|insert|delete|save|sync_all|set_permissions|rename|copy)\w*\s*\("
+);
 re!(GO_DISCARD_ERR, r"^\s*(\w+)\s*,\s*_\s*:?=\s*([\w.]+)\(");
 re!(GO_ERR_EQ_NIL, r"^\s*if\s+err\s*==\s*nil\s*\{\s*$");
 re!(GO_RETURN_ERR, r"^\s*return\b.*\berr\b");
@@ -80,13 +89,30 @@ pub fn constant_condition(v: &FileView) -> Vec<Candidate> {
         let m = mask_strings(line);
         if let Some(c) = CONST_COND.captures(&m) {
             let lit = c[2].to_ascii_lowercase();
-            out.push(v.candidate("constant_condition", "logic/constant-condition", C::LogicError, S::Medium, 0.7, one(n),
+            out.push(v.candidate(
+                "constant_condition",
+                "logic/constant-condition",
+                C::LogicError,
+                S::Medium,
+                0.7,
+                one(n),
                 format!("Condition is the constant `{}`", &c[2]),
-                format!("This branch condition is always {lit}, so the {} branch is dead code. Leftover debugging toggle?", if lit == "true" { "else" } else { "guarded" })));
+                format!(
+                    "This branch condition is always {lit}, so the {} branch is dead code. Leftover debugging toggle?",
+                    if lit == "true" { "else" } else { "guarded" }
+                ),
+            ));
         } else if OR_TRUE.is_match(&m) && (m.contains("if") || m.contains("while") || m.contains("return")) {
-            out.push(v.candidate("constant_condition", "logic/constant-condition", C::LogicError, S::Medium, 0.7, one(n),
+            out.push(v.candidate(
+                "constant_condition",
+                "logic/constant-condition",
+                C::LogicError,
+                S::Medium,
+                0.7,
+                one(n),
                 "Boolean expression short-circuits to a constant",
-                "`|| true` / `&& false` makes the whole expression constant, so the other operands never matter."));
+                "`|| true` / `&& false` makes the whole expression constant, so the other operands never matter.",
+            ));
         }
     }
     out
@@ -136,11 +162,22 @@ pub fn contradictory_range(v: &FileView) -> Vec<Candidate> {
             } else {
                 continue;
             };
-            out.push(v.candidate("contradictory_range", "logic/contradictory-range", C::LogicError, S::High, 0.9, one(n),
+            out.push(v.candidate(
+                "contradictory_range",
+                "logic/contradictory-range",
+                C::LogicError,
+                S::High,
+                0.9,
+                one(n),
                 format!("Condition on `{var}` is always {always}"),
-                format!("`{}` is always {always}: {why}. The `{}` was probably meant to be `{}`, so the guarded branch {}.",
-                    c[0].trim(), &c[4], if and { "||" } else { "&&" },
-                    if always == "false" { "never runs and the check it performs is silently disabled" } else { "always runs" })));
+                format!(
+                    "`{}` is always {always}: {why}. The `{}` was probably meant to be `{}`, so the guarded branch {}.",
+                    c[0].trim(),
+                    &c[4],
+                    if and { "||" } else { "&&" },
+                    if always == "false" { "never runs and the check it performs is silently disabled" } else { "always runs" }
+                ),
+            ));
         }
     }
     out
@@ -165,9 +202,16 @@ pub fn none_and_identity(v: &FileView) -> Vec<Candidate> {
             }
         }
         if NAN_CMP.is_match(&m) {
-            out.push(v.candidate("nan_comparison", "logic/nan-compare", C::LogicError, S::Medium, 0.9, one(n),
+            out.push(v.candidate(
+                "nan_comparison",
+                "logic/nan-compare",
+                C::LogicError,
+                S::Medium,
+                0.9,
+                one(n),
                 "Comparison with NaN is always false",
-                "NaN is not equal to anything, including itself. Use `Number.isNaN(x)` / `math.isnan(x)`."));
+                "NaN is not equal to anything, including itself. Use `Number.isNaN(x)` / `math.isnan(x)`.",
+            ));
         }
     }
     out
@@ -206,7 +250,11 @@ pub fn unchecked_results(v: &FileView) -> Vec<Candidate> {
                         .map(|s| s.signature.clone().unwrap_or_else(|| v.line(s.location.lines.start).to_string()))
                         .is_some_and(|sig| sig.contains("Result<") || sig.contains("-> Result") || sig.contains("io::Result"));
                     let (sev, conf, extra) = if returns_result {
-                        (S::Medium, 0.7, " The enclosing function already returns `Result`, so `?` propagates the error instead of panicking.")
+                        (
+                            S::Medium,
+                            0.7,
+                            " The enclosing function already returns `Result`, so `?` propagates the error instead of panicking.",
+                        )
                     } else {
                         (S::Low, 0.55, "")
                     };
@@ -231,7 +279,10 @@ pub fn unchecked_results(v: &FileView) -> Vec<Candidate> {
                     out.push(v.candidate("unchecked_match", "logic/unchecked-re-match", C::NullReference, S::Medium, 0.75, one(n),
                         "`re.match/search(...)` result used without a None check",
                         "`re.match`/`re.search` return None when the pattern does not match; calling `.group()` on it raises AttributeError."));
-                } else if PY_GET_DEREF.captures(&m).is_some_and(|c| { let r = c["recv"].to_ascii_lowercase(); !(r.contains("request") || r.contains("session") || r.contains("client") || r.contains("http") || r.ends_with("api")) }) {
+                } else if PY_GET_DEREF.captures(&m).is_some_and(|c| {
+                    let r = c["recv"].to_ascii_lowercase();
+                    !(r.contains("request") || r.contains("session") || r.contains("client") || r.contains("http") || r.ends_with("api"))
+                }) {
                     out.push(v.candidate("unchecked_get", "logic/unchecked-get", C::NullReference, S::Medium, 0.6, one(n),
                         "Attribute access on `.get(...)` result that may be None",
                         "`.get()` returns None for a missing key unless a default is given; the chained attribute access raises AttributeError."));
@@ -263,10 +314,12 @@ pub fn swallowed_errors(v: &FileView) -> Vec<Candidate> {
                 }
             }
             Language::Python => {
-                let open_then_pass = PY_EXCEPT_OPEN.is_match(&m) && next_code_line(n).is_some_and(|(_, l)| matches!(l.trim(), "pass" | "..."));
+                let open_then_pass =
+                    PY_EXCEPT_OPEN.is_match(&m) && next_code_line(n).is_some_and(|(_, l)| matches!(l.trim(), "pass" | "..."));
                 if PY_EXCEPT_PASS.is_match(&m) || open_then_pass {
                     let end = if open_then_pass { next_code_line(n).map(|(k, _)| k).unwrap_or(n) } else { n };
-                    let bare = m.trim_start().starts_with("except:") || m.contains("except Exception") || m.contains("except BaseException");
+                    let bare =
+                        m.trim_start().starts_with("except:") || m.contains("except Exception") || m.contains("except BaseException");
                     out.push(v.candidate("swallowed_error", "logic/except-pass", C::ErrorHandling, if bare { S::Medium } else { S::Low }, if bare { 0.85 } else { 0.65 }, LineRange::new(n, end),
                         "Exception is caught and silently ignored",
                         if bare { "A broad `except` with `pass` hides every error (including bugs such as NameError/KeyError) and leaves the operation half-done without a trace." } else { "The exception is swallowed with `pass`; at minimum log it so failures are observable." }));
@@ -274,21 +327,45 @@ pub fn swallowed_errors(v: &FileView) -> Vec<Candidate> {
             }
             Language::Rust => {
                 if RUST_LET_UNDERSCORE.is_match(&m) {
-                    out.push(v.candidate("swallowed_error", "logic/let-underscore-result", C::ErrorHandling, S::Low, 0.55, one(n),
+                    out.push(v.candidate(
+                        "swallowed_error",
+                        "logic/let-underscore-result",
+                        C::ErrorHandling,
+                        S::Low,
+                        0.55,
+                        one(n),
                         "Result of a fallible write/send is discarded",
-                        "`let _ =` drops the `Result`, so an I/O or channel error goes unnoticed. Handle or at least log it."));
+                        "`let _ =` drops the `Result`, so an I/O or channel error goes unnoticed. Handle or at least log it.",
+                    ));
                 }
             }
             Language::Go => {
                 if let Some(c) = GO_DISCARD_ERR.captures(&m) {
-                    out.push(v.candidate("swallowed_error", "logic/go-discarded-error", C::ErrorHandling, S::Medium, 0.65, one(n),
+                    out.push(v.candidate(
+                        "swallowed_error",
+                        "logic/go-discarded-error",
+                        C::ErrorHandling,
+                        S::Medium,
+                        0.65,
+                        one(n),
                         format!("Error returned by `{}` is discarded", &c[2]),
-                        format!("The error result of `{}` is assigned to `_`, so `{}` may hold a zero value when the call fails.", &c[2], &c[1])));
+                        format!(
+                            "The error result of `{}` is assigned to `_`, so `{}` may hold a zero value when the call fails.",
+                            &c[2], &c[1]
+                        ),
+                    ));
                 }
                 if GO_ERR_NE_NIL_OPEN.is_match(&m) && next_code_line(n).is_some_and(|(_, l)| l.trim() == "}") {
-                    out.push(v.candidate("swallowed_error", "logic/go-empty-err-branch", C::ErrorHandling, S::Medium, 0.8, LineRange::new(n, n + 1),
+                    out.push(v.candidate(
+                        "swallowed_error",
+                        "logic/go-empty-err-branch",
+                        C::ErrorHandling,
+                        S::Medium,
+                        0.8,
+                        LineRange::new(n, n + 1),
                         "`if err != nil` branch is empty",
-                        "The error is checked but nothing is done, so execution continues as if the call succeeded."));
+                        "The error is checked but nothing is done, so execution continues as if the call succeeded.",
+                    ));
                 }
             }
             _ => {}
@@ -331,9 +408,16 @@ pub fn off_by_one(v: &FileView) -> Vec<Candidate> {
             _ => v.is_c_like() && OFF_BY_ONE_C.is_match(&m),
         };
         if hit {
-            out.push(v.candidate("off_by_one", "logic/off-by-one", C::EdgeCase, S::Medium, 0.75, one(n),
+            out.push(v.candidate(
+                "off_by_one",
+                "logic/off-by-one",
+                C::EdgeCase,
+                S::Medium,
+                0.75,
+                one(n),
                 "Loop bound includes the collection length (off-by-one)",
-                "Indices run from 0 to len-1; iterating while `i <= len` reads one element past the end (out-of-bounds/undefined/panic)."));
+                "Indices run from 0 to len-1; iterating while `i <= len` reads one element past the end (out-of-bounds/undefined/panic).",
+            ));
         }
     }
     out
@@ -345,7 +429,9 @@ pub fn deref_in_null_guard(v: &FileView) -> Vec<Candidate> {
     for n in 1..=v.len() {
         let line = v.line(n);
         let var = match v.lang {
-            Language::JavaScript | Language::TypeScript | Language::Tsx => JS_NULL_GUARD.captures(line).and_then(|c| c.get(2).or(c.get(3)).map(|m| m.as_str().to_string())),
+            Language::JavaScript | Language::TypeScript | Language::Tsx => {
+                JS_NULL_GUARD.captures(line).and_then(|c| c.get(2).or(c.get(3)).map(|m| m.as_str().to_string()))
+            }
             Language::Python => PY_NULL_GUARD.captures(line).and_then(|c| c.get(2).or(c.get(3)).map(|m| m.as_str().to_string())),
             Language::Java => JAVA_NULL_GUARD.captures(line).map(|c| c[1].to_string()),
             Language::Go => GO_NIL_GUARD.captures(line).map(|c| c[1].to_string()),
@@ -390,11 +476,29 @@ pub fn missing_await(v: &FileView, async_names: &HashSet<String>) -> Vec<Candida
                 continue;
             }
             let before = m[..pos].trim_end();
-            let before_tok = before.trim_end_matches('.').trim_end_matches(|c: char| c.is_alphanumeric() || c == '_' || c == '$').trim_end_matches('.');
+            let before_tok =
+                before.trim_end_matches('.').trim_end_matches(|c: char| c.is_alphanumeric() || c == '_' || c == '$').trim_end_matches('.');
             let prefix = m[..pos].to_string();
-            let handled = ["await", "return", "yield", "function", "def ", "async def", "void ", "create_task(", "gather(", "ensure_future(", "asyncio.run(", "run_until_complete(", "Promise.all", "Promise.race", "Promise.allSettled", "=>"]
-                .iter()
-                .any(|k| prefix.contains(k))
+            let handled = [
+                "await",
+                "return",
+                "yield",
+                "function",
+                "def ",
+                "async def",
+                "void ",
+                "create_task(",
+                "gather(",
+                "ensure_future(",
+                "asyncio.run(",
+                "run_until_complete(",
+                "Promise.all",
+                "Promise.race",
+                "Promise.allSettled",
+                "=>",
+            ]
+            .iter()
+            .any(|k| prefix.contains(k))
                 || after.contains(".then(")
                 || after.contains(".catch(")
                 || before_tok.ends_with("await");
@@ -402,8 +506,19 @@ pub fn missing_await(v: &FileView, async_names: &HashSet<String>) -> Vec<Candida
                 continue;
             }
             // `const p = load()` followed by `await p` / Promise.all([p]) is fine.
-            if let Some(var) = { static R: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?:const|let|var)?\s*([A-Za-z_$][\w$]*)\s*=\s*$").unwrap()); R.deref() }.captures(before).map(|c| c[1].to_string()) {
-                let later = (n + 1..=v.len().min(n + 15)).map(|k| v.line(k)).any(|l| l.contains(&format!("await {var}")) || l.contains("Promise.all") || l.contains("gather(") || l.contains(&format!("{var}.then")));
+            if let Some(var) = {
+                static R: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?:const|let|var)?\s*([A-Za-z_$][\w$]*)\s*=\s*$").unwrap());
+                R.deref()
+            }
+            .captures(before)
+            .map(|c| c[1].to_string())
+            {
+                let later = (n + 1..=v.len().min(n + 15)).map(|k| v.line(k)).any(|l| {
+                    l.contains(&format!("await {var}"))
+                        || l.contains("Promise.all")
+                        || l.contains("gather(")
+                        || l.contains(&format!("{var}.then"))
+                });
                 if later {
                     continue;
                 }
@@ -413,10 +528,21 @@ pub fn missing_await(v: &FileView, async_names: &HashSet<String>) -> Vec<Candida
                 continue;
             }
             let (sev, conf) = if in_async { (S::Medium, 0.7) } else { (S::Low, 0.55) };
-            let what = if v.lang == Language::Python { "coroutine is created but never awaited, so its body never runs" } else { "the returned Promise is not awaited: errors become unhandled rejections and the next statements run before it completes" };
-            out.push(v.candidate("missing_await", "logic/missing-await", C::LogicError, sev, conf, one(n),
+            let what = if v.lang == Language::Python {
+                "coroutine is created but never awaited, so its body never runs"
+            } else {
+                "the returned Promise is not awaited: errors become unhandled rejections and the next statements run before it completes"
+            };
+            out.push(v.candidate(
+                "missing_await",
+                "logic/missing-await",
+                C::LogicError,
+                sev,
+                conf,
+                one(n),
                 format!("Async function `{name}` is called without `await`"),
-                format!("`{name}` is declared async; here the {what}.")));
+                format!("`{name}` is declared async; here the {what}."),
+            ));
             break;
         }
     }
@@ -446,7 +572,14 @@ mod range_tests {
 
     fn run(src: &str) -> Vec<Candidate> {
         let added: BTreeSet<u32> = (1..=src.lines().count() as u32).collect();
-        let v = FileView { path: "a.js", lang: Language::JavaScript, lines: src.lines().collect(), added: &added, symbols: &[], is_test: false };
+        let v = FileView {
+            path: "a.js",
+            lang: Language::JavaScript,
+            lines: src.lines().collect(),
+            added: &added,
+            symbols: &[],
+            is_test: false,
+        };
         contradictory_range(&v)
     }
 

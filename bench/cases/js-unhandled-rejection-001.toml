@@ -1,0 +1,92 @@
+id = "js-unhandled-rejection-001"
+language = "javascript"
+kind = "bug"
+title = "Send a welcome email after signup"
+description = "New accounts now receive a welcome email. The email is sent in the background so a slow SMTP server doesn't delay the signup response."
+
+[[files]]
+path = "server/mailer.js"
+head = '''
+'use strict';
+
+const nodemailer = require('nodemailer');
+
+const transport = nodemailer.createTransport({
+  host: process.env.SMTP_HOST,
+  port: Number(process.env.SMTP_PORT || 587),
+  auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASSWORD },
+});
+
+async function sendWelcomeEmail(user) {
+  await transport.sendMail({
+    from: 'Acme <hello@acme.test>',
+    to: user.email,
+    subject: 'Welcome to Acme',
+    text: `Hi ${user.name}, thanks for signing up!`,
+  });
+}
+
+module.exports = { sendWelcomeEmail };
+'''
+
+[[files]]
+path = "server/routes/signup.js"
+base = '''
+'use strict';
+
+const express = require('express');
+const bcrypt = require('bcrypt');
+const users = require('../db/users');
+
+const router = express.Router();
+
+router.post('/signup', async (req, res, next) => {
+  try {
+    const { email, name, password } = req.body || {};
+    if (!email || !name || !password || password.length < 10) {
+      return res.status(400).json({ error: 'invalid signup data' });
+    }
+    const passwordHash = await bcrypt.hash(password, 12);
+    const user = await users.create({ email: email.toLowerCase(), name, passwordHash });
+    return res.status(201).json({ id: user.id });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+module.exports = router;
+'''
+head = '''
+'use strict';
+
+const express = require('express');
+const bcrypt = require('bcrypt');
+const users = require('../db/users');
+const { sendWelcomeEmail } = require('../mailer');
+
+const router = express.Router();
+
+router.post('/signup', async (req, res, next) => {
+  try {
+    const { email, name, password } = req.body || {};
+    if (!email || !name || !password || password.length < 10) {
+      return res.status(400).json({ error: 'invalid signup data' });
+    }
+    const passwordHash = await bcrypt.hash(password, 12);
+    const user = await users.create({ email: email.toLowerCase(), name, passwordHash });
+    sendWelcomeEmail(user);
+    return res.status(201).json({ id: user.id });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+module.exports = router;
+'''
+
+[[bugs]]
+path = "server/routes/signup.js"
+line_contains = "sendWelcomeEmail(user);"
+categories = ["error_handling"]
+severity = "high"
+summary = "The welcome-email promise is fire-and-forget with no .catch(); any SMTP failure becomes an unhandled promise rejection, which terminates the Node.js process by default (Node 15+), and the surrounding try/catch cannot catch it."

@@ -46,10 +46,7 @@ impl Budget {
         }
         let used = self.used();
         if used + estimate > self.limit {
-            return Err(MantisError::Invalid(format!(
-                "{BUDGET_PREFIX}: used {used} + estimated {estimate} > limit {}",
-                self.limit
-            )));
+            return Err(MantisError::Invalid(format!("{BUDGET_PREFIX}: used {used} + estimated {estimate} > limit {}", self.limit)));
         }
         Ok(())
     }

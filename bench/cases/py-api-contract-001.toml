@@ -1,0 +1,121 @@
+id = "py-api-contract-001"
+language = "python"
+kind = "bug"
+title = "Make format_price currency-aware"
+description = "Prepares for EUR and GBP storefronts. `format_price` now takes a Decimal amount and a currency code, and its callers in the cart and invoice views pass the cart's currency."
+
+[[files]]
+path = "shop/money.py"
+base = '''
+"""Money formatting helpers."""
+
+
+def format_price(cents: int) -> str:
+    """Format an integer amount of US cents, e.g. 1999 -> "$19.99"."""
+    return f"${cents / 100:,.2f}"
+
+
+def parse_cents(text: str) -> int:
+    """Parse a user-entered price such as "19.99" or "$1,250" into cents."""
+    cleaned = text.strip().lstrip("$").replace(",", "")
+    whole, _, frac = cleaned.partition(".")
+    if not whole.isdigit() or (frac and not (frac.isdigit() and len(frac) <= 2)):
+        raise ValueError(f"invalid price: {text!r}")
+    return int(whole) * 100 + int(frac.ljust(2, "0") or 0)
+'''
+head = '''
+"""Money formatting helpers."""
+from decimal import ROUND_HALF_UP, Decimal
+
+SYMBOLS = {"USD": "$", "EUR": "€", "GBP": "£"}
+
+
+def format_price(amount: Decimal, currency: str = "USD") -> str:
+    """Format a decimal amount in major units, e.g. Decimal("19.99") -> "$19.99"."""
+    try:
+        symbol = SYMBOLS[currency]
+    except KeyError:
+        raise ValueError(f"unsupported currency {currency!r}") from None
+    quantized = Decimal(amount).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return f"{symbol}{quantized:,}"
+
+
+def parse_cents(text: str) -> int:
+    """Parse a user-entered price such as "19.99" or "$1,250" into cents."""
+    cleaned = text.strip().lstrip("$").replace(",", "")
+    whole, _, frac = cleaned.partition(".")
+    if not whole.isdigit() or (frac and not (frac.isdigit() and len(frac) <= 2)):
+        raise ValueError(f"invalid price: {text!r}")
+    return int(whole) * 100 + int(frac.ljust(2, "0") or 0)
+'''
+
+[[files]]
+path = "shop/invoice_view.py"
+base = '''
+"""Rendering of invoice line items."""
+from shop.money import format_price
+
+
+def invoice_lines(invoice) -> list[dict]:
+    """Return display rows for every line on the invoice."""
+    return [
+        {"description": line.description, "amount": format_price(line.cents)}
+        for line in invoice.lines
+    ]
+'''
+head = '''
+"""Rendering of invoice line items."""
+from decimal import Decimal
+
+from shop.money import format_price
+
+
+def invoice_lines(invoice) -> list[dict]:
+    """Return display rows for every line on the invoice."""
+    return [
+        {
+            "description": line.description,
+            "amount": format_price(Decimal(line.cents) / 100, invoice.currency),
+        }
+        for line in invoice.lines
+    ]
+'''
+
+[[files]]
+path = "shop/cart_view.py"
+base = '''
+"""Rendering of the shopping cart summary."""
+from shop.money import format_price
+
+
+def cart_summary(cart) -> dict:
+    """Return the data the cart template needs."""
+    items = []
+    for item in cart.items:
+        label = format_price(item.price_cents)
+        items.append({"name": item.name, "qty": item.qty, "price": label})
+    return {"items": items, "total": format_price(cart.total_cents)}
+'''
+head = '''
+"""Rendering of the shopping cart summary."""
+from decimal import Decimal
+
+from shop.money import format_price
+
+
+def cart_summary(cart) -> dict:
+    """Return the data the cart template needs."""
+    items = []
+    for item in cart.items:
+        label = format_price(item.price_cents, cart.currency)
+        items.append({"name": item.name, "qty": item.qty, "price": label})
+    total = format_price(Decimal(cart.total_cents) / 100, cart.currency)
+    return {"items": items, "total": total}
+'''
+
+[[bugs]]
+path = "shop/cart_view.py"
+line_contains = "label = format_price(item.price_cents, cart.currency)"
+categories = ["api_contract", "regression", "logic_error"]
+severity = "medium"
+summary = "Cross-file: money.py changes format_price to take an amount in major units, but cart_view still passes integer cents for each item price, so a $19.99 item renders as $1,999.00 (the cart total and invoice_view were converted correctly)."

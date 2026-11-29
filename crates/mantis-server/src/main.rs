@@ -58,8 +58,8 @@ async fn main() -> anyhow::Result<()> {
             sd.cancel();
         });
     }
-    let worker = matches!(cmd, Cmd::Worker | Cmd::AllInOne)
-        .then(|| tokio::spawn(mantis_server::workers::run(state.clone(), shutdown.clone())));
+    let worker =
+        matches!(cmd, Cmd::Worker | Cmd::AllInOne).then(|| tokio::spawn(mantis_server::workers::run(state.clone(), shutdown.clone())));
     if matches!(cmd, Cmd::Serve | Cmd::AllInOne) {
         let listener = tokio::net::TcpListener::bind(state.cfg.bind).await.with_context(|| format!("binding {}", state.cfg.bind))?;
         tracing::info!(addr = %state.cfg.bind, mode = ?cmd, review_engine = cfg!(feature = "review-pipeline"), "MANTIS listening");

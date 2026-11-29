@@ -10,10 +10,7 @@ use uuid::Uuid;
 
 pub async fn rebuild(state: &AppState, repo_id: Uuid) -> Result<usize> {
     let repo = state.db.get_repo(repo_id).await?;
-    let sha = repo
-        .last_indexed_sha
-        .clone()
-        .ok_or_else(|| MantisError::Invalid("repository is not indexed yet".into()))?;
+    let sha = repo.last_indexed_sha.clone().ok_or_else(|| MantisError::Invalid("repository is not indexed yet".into()))?;
     let git = repo_access::open_repo(state, &repo)?;
     let files = state.db.load_parsed_files(repo_id).await?;
     let s = sha.clone();

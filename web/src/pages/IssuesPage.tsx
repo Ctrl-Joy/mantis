@@ -6,6 +6,7 @@ import { FINDING_CATEGORIES, SEVERITIES } from "@/api/types";
 import { PathLine, ProviderChip, SeverityBadge, SourceChip, StatusPill, TimeAgo } from "@/components/domain";
 import { EmptyState, ErrorState, Input, Page, PageHeader, Panel, Select, SkeletonRows } from "@/components/ui";
 import { categoryLabel, sortFindings, SEVERITY_LABEL, SOURCE_LABEL } from "@/lib/severity";
+import { FixMenu } from "@/components/FixMenu";
 
 const KEYS = ["repo", "severity", "category", "source", "status", "q"] as const;
 
@@ -89,6 +90,7 @@ export function IssuesPage() {
                   <th className="w-44">Source</th>
                   <th className="w-24">Status</th>
                   <th className="w-20 text-right">When</th>
+                  <th className="w-16"><span className="sr-only">Fix</span></th>
                 </tr>
               </thead>
               <tbody>
@@ -114,6 +116,7 @@ export function IssuesPage() {
                       </td>
                       <td><StatusPill status={f.status} /></td>
                       <td className="text-right text-xs"><TimeAgo iso={f.created_at} /></td>
+                      <td className="text-right">{f.status !== "rejected" && <FixMenu findingId={f.id} compact />}</td>
                     </tr>
                   );
                 })}

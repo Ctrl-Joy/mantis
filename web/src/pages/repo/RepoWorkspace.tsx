@@ -13,6 +13,7 @@ import { GraphTab } from "./GraphTab";
 import { SearchTab } from "./SearchTab";
 import { RepoPullsTab } from "./RepoPullsTab";
 import { RepoSettingsTab } from "./RepoSettingsTab";
+import { RepoLearningTab } from "./RepoLearningTab";
 import { LocalReviewDialog } from "./LocalReviewDialog";
 
 const TABS = [
@@ -23,6 +24,7 @@ const TABS = [
   ["search", "Search"],
   ["knowledge", "Knowledge"],
   ["pulls", "Pull requests"],
+  ["learning", "Learning"],
   ["settings", "Settings"],
 ] as const;
 
@@ -83,6 +85,7 @@ export default function RepoWorkspace() {
             <Route path="search" element={<SearchTab repo={r} />} />
             <Route path="knowledge" element={<Page><KnowledgeBrowser repoId={r.id} /></Page>} />
             <Route path="pulls" element={<RepoPullsTab repo={r} onLocalReview={() => setLocalOpen(true)} />} />
+            <Route path="learning" element={<RepoLearningTab key={r.id} repo={r} />} />
             <Route path="settings" element={<RepoSettingsTab repo={r} />} />
             <Route path="*" element={<Navigate to="overview" replace />} />
           </Routes>

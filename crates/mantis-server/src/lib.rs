@@ -3,6 +3,7 @@
 pub mod ai;
 pub mod api;
 pub mod auth;
+pub mod cache;
 pub mod config;
 pub mod crypto;
 pub mod error;
@@ -11,7 +12,9 @@ pub mod jobs;
 pub mod pipeline;
 pub mod repo_access;
 pub mod review_config;
+pub mod search;
 pub mod state;
+pub mod validation;
 pub mod workers;
 
 use axum::{http::HeaderName, Router};
@@ -46,9 +49,7 @@ pub fn app(state: AppState) -> Router {
     if index.exists() {
         router = router.fallback_service(ServeDir::new(&cfg.web_dist).fallback(ServeFile::new(index)));
     } else {
-        router = router.fallback(|| async {
-            error::ApiError::not_found("no such route (frontend not built: run `pnpm build` in web/)")
-        });
+        router = router.fallback(|| async { error::ApiError::not_found("no such route (frontend not built: run `pnpm build` in web/)") });
     }
     router
         .layer(cors)
@@ -59,8 +60,7 @@ pub fn app(state: AppState) -> Router {
 }
 
 pub fn init_tracing(format: config::LogFormat) {
-    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| "info,tower_http=info,sqlx=warn".into());
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,tower_http=info,sqlx=warn".into());
     let b = tracing_subscriber::fmt().with_env_filter(filter);
     let _ = match format {
         config::LogFormat::Json => b.json().try_init(),

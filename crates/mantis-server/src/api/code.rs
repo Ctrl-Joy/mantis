@@ -1,7 +1,10 @@
-use super::{dto::{self, to_value, with}, repo_for};
+use super::{
+    dto::{self, to_value, with},
+    repo_for,
+};
 use crate::{
     auth::{Auth, Role},
-    error::{ApiError, ApiResult, JsonBody, OptJson, Q},
+    error::{ApiError, ApiResult, JsonBody, OptJson, RawJson, Q},
     jobs, pipeline, repo_access, review_config,
     state::AppState,
 };
@@ -10,25 +13,39 @@ use axum::{
     http::StatusCode,
     Json,
 };
-use mantis_db::{knowledge::NewKnowledgeDoc, pulls::UpsertPullRequest, repos::NewRepo, PgSearch, RepoRow};
+use mantis_core::MantisError;
+use mantis_db::{knowledge::NewKnowledgeDoc, pulls::UpsertPullRequest, repos::NewRepo, RepoRow};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
+use validator::Validate;
 
 pub async fn list_repos(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<Value>> {
     Ok(Json(to_value(&state.db.list_repos(auth.org_id()).await?)))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Validate)]
 pub struct CreateRepo {
+    #[validate(custom(function = "crate::validation::provider"))]
     provider: String,
+    #[validate(length(min = 1, max = 4096))]
     path: Option<String>,
+    /// GitHub owner, GitLab namespace (subgroups allowed) or Bitbucket workspace.
+    #[validate(length(min = 1, max = 255), custom(function = "crate::validation::scm_owner"))]
     owner: Option<String>,
+    #[validate(length(min = 1, max = 100))]
     name: Option<String>,
+    /// GitLab / Bitbucket access token; stored encrypted, never returned or logged.
+    #[validate(length(min = 1, max = 1024), custom(function = "crate::validation::access_token"))]
+    token: Option<String>,
 }
 
-pub async fn create_repo(State(state): State<AppState>, auth: Auth, JsonBody(b): JsonBody<CreateRepo>) -> ApiResult<(StatusCode, Json<Value>)> {
+pub async fn create_repo(
+    State(state): State<AppState>,
+    auth: Auth,
+    JsonBody(b): JsonBody<CreateRepo>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
     auth.require(Role::Member)?;
     let repo = match b.provider.as_str() {
         "local" => {
@@ -36,15 +53,17 @@ pub async fn create_repo(State(state): State<AppState>, auth: Auth, JsonBody(b):
             let canon = repo_access::validate_local_path(&state.cfg.local_repo_roots, path)?;
             let git = mantis_git::GitRepo::open(&canon)?;
             let default_branch = git.default_branch().unwrap_or_else(|_| "main".into());
-            let name = b.name.clone().unwrap_or_else(|| {
-                canon.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "repo".into())
-            });
+            let name = b
+                .name
+                .clone()
+                .unwrap_or_else(|| canon.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "repo".into()));
             let clone_url = canon.to_string_lossy().into_owned();
             if state.db.list_repos(auth.org_id()).await?.iter().any(|r| r.provider == "local" && r.clone_url == clone_url) {
                 return Err(ApiError::conflict(format!("{clone_url} is already connected")));
             }
             // owner = parent directory name keeps (provider, owner, name) unique for distinct paths.
-            let owner = canon.parent().and_then(|p| p.file_name()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "local".into());
+            let owner =
+                canon.parent().and_then(|p| p.file_name()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "local".into());
             state
                 .db
                 .create_repo(&NewRepo {
@@ -65,20 +84,78 @@ pub async fn create_repo(State(state): State<AppState>, auth: Auth, JsonBody(b):
                 (Some(o), Some(n)) => (o, n),
                 _ => return Err(ApiError::invalid("`owner` and `name` are required for provider github")),
             };
-            let r = state.db.find_repo("github", owner, name).await?.filter(|r| r.org_id == auth.org_id()).ok_or_else(|| {
-                ApiError::invalid(format!("{owner}/{name} is not accessible: install the MANTIS GitHub App on it first"))
-            })?;
+            let r =
+                state.db.find_repo("github", owner, name).await?.filter(|r| r.org_id == auth.org_id()).ok_or_else(|| {
+                    ApiError::invalid(format!("{owner}/{name} is not accessible: install the MANTIS GitHub App on it first"))
+                })?;
             if r.status == "disabled" {
                 state.db.set_repo_status(r.id, "pending").await?;
             }
             r
         }
-        "gitlab" | "bitbucket" => return Err(ApiError(mantis_core::MantisError::Integration(format!("{} is not yet supported", b.provider)))),
+        "gitlab" | "bitbucket" => connect_token_repo(&state, &auth, &b).await?,
         other => return Err(ApiError::invalid(format!("unknown provider '{other}'"))),
     };
     let (job, _) = jobs::enqueue_index(&state, repo.id, None).await?;
     state.db.audit(Some(auth.org_id()), Some(auth.user.id), "repo.connect", Some(&repo.full_name()), None).await?;
     Ok((StatusCode::CREATED, Json(with(to_value(&repo), json!({"index_job": job.id})))))
+}
+
+/// Connect a GitLab / Bitbucket repository with an access token: check the token
+/// can read it (and learn its canonical path, default branch and visibility),
+/// store the token encrypted on a per-repository integration, upsert the repo.
+async fn connect_token_repo(state: &AppState, auth: &Auth, b: &CreateRepo) -> ApiResult<RepoRow> {
+    let provider = b.provider.as_str();
+    let (Some(owner), Some(name), Some(token)) = (b.owner.as_deref(), b.name.as_deref(), b.token.as_deref()) else {
+        return Err(ApiError::invalid(format!("`owner`, `name` and `token` are required for provider {provider}")));
+    };
+    crate::validation::scm_name(name).map_err(|e| ApiError::invalid(format!("field `name` {}", e.message.unwrap_or_default())))?;
+    if provider == "bitbucket" && owner.contains('/') {
+        return Err(ApiError::invalid("field `owner` must be a Bitbucket workspace (no '/')"));
+    }
+    let rref = mantis_integrations::RepoRef::new(owner, name);
+    let info = match provider {
+        "gitlab" => mantis_integrations::GitLabProvider::new(&state.cfg.gitlab.url, token)?.get_repository(&rref).await,
+        _ => mantis_integrations::BitbucketProvider::new(&state.cfg.bitbucket.api_url, token)?.get_repository(&rref).await,
+    }
+    .map_err(|e| match e {
+        MantisError::Unauthorized(_) | MantisError::Forbidden(_) | MantisError::NotFound(_) => {
+            ApiError::invalid(format!("{owner}/{name} is not accessible with this token ({e})"))
+        }
+        other => ApiError(other),
+    })?;
+    // Canonical path from the provider, so webhook payloads match the stored row.
+    let (owner, name) =
+        if info.owner.is_empty() || info.name.is_empty() { (owner.to_string(), name.to_string()) } else { (info.owner, info.name) };
+    if let Some(r) = state.db.find_repo(provider, &owner, &name).await? {
+        if r.org_id != auth.org_id() {
+            return Err(ApiError::conflict(format!("{owner}/{name} is connected by another organization")));
+        }
+    }
+    let ext = format!("{owner}/{name}");
+    let base = if provider == "gitlab" { &state.cfg.gitlab.url } else { &state.cfg.bitbucket.api_url };
+    // Only this organization's own row is updated (checked in the same statement).
+    let Some(integration) =
+        state.db.upsert_own_integration(auth.org_id(), provider, &ext, Some(&owner), "active", &json!({"base_url": base})).await?
+    else {
+        return Err(ApiError::conflict(format!("{ext} is connected by another organization")));
+    };
+    let (ct, nonce) = state.crypto.encrypt(token.as_bytes())?;
+    state.db.put_integration_credential(integration.id, auth.org_id(), &repo_access::token_credential_kind(provider), &ct, &nonce).await?;
+    Ok(state
+        .db
+        .upsert_repo(&NewRepo {
+            org_id: auth.org_id(),
+            integration_id: Some(integration.id),
+            provider: provider.into(),
+            owner,
+            name,
+            clone_url: info.clone_url,
+            default_branch: info.default_branch,
+            external_id: Some(info.external_id),
+            private: info.private,
+        })
+        .await?)
 }
 
 pub async fn get_repo(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
@@ -87,14 +164,25 @@ pub async fn get_repo(State(state): State<AppState>, auth: Auth, Path(id): Path<
     let effective = review_config::effective(&[&auth.org.settings, &repo.settings])?;
     let learning = state.db.learning_stats(id).await?;
     let suppressed = state.db.suppressed_categories(id).await?;
-    Ok(Json(with(to_value(&repo), json!({"latest_index_run": runs.first(), "effective_settings": effective,
-                   "learning": learning, "suppressed_categories": suppressed}))))
+    let tuning = state.db.feedback_tuning(id).await?;
+    Ok(Json(with(
+        to_value(&repo),
+        json!({"latest_index_run": runs.first(), "effective_settings": effective,
+                   "learning": learning, "suppressed_categories": suppressed, "feedback_tuning": tuning}),
+    )))
 }
 
 pub async fn delete_repo(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
     auth.require(Role::Admin)?;
     let repo = repo_for(&state, &auth, id).await?;
+    // Token-connected repos own their integration (and its encrypted token). Delete it
+    // first: if that fails the repository is still there for a retry, and deleting the
+    // integration only clears the repository's reference to it (ON DELETE SET NULL).
+    if let (Some(iid), "gitlab" | "bitbucket") = (repo.integration_id, repo.provider.as_str()) {
+        state.db.delete_integration(iid).await?;
+    }
     state.db.delete_repo(id).await?;
+    state.search.remove(id);
     if repo.provider != "local" {
         let _ = tokio::fs::remove_dir_all(repo_access::clone_dir(&state, id)).await;
     }
@@ -102,7 +190,46 @@ pub async fn delete_repo(State(state): State<AppState>, auth: Auth, Path(id): Pa
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub async fn patch_repo_settings(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>, JsonBody(b): JsonBody<Value>) -> ApiResult<Json<Value>> {
+#[derive(Deserialize, Default, Validate)]
+pub struct ResetLearningQuery {
+    /// `feedback` (default): votes, replies and category counters. `rules`: rules added
+    /// with `@mantis remember`. `all`: both.
+    #[validate(custom(function = "crate::validation::learning_reset_scope"))]
+    scope: Option<String>,
+}
+
+/// Forget what MANTIS learned from this repository's feedback. Admin only.
+pub async fn reset_learning(
+    State(state): State<AppState>,
+    auth: Auth,
+    Path(id): Path<Uuid>,
+    Q(q): Q<ResetLearningQuery>,
+) -> ApiResult<Json<Value>> {
+    auth.require(Role::Admin)?;
+    let repo = repo_for(&state, &auth, id).await?;
+    let scope_name = q.scope.as_deref().unwrap_or("feedback");
+    let scope = mantis_db::findings::LearningResetScope::parse(scope_name)
+        .ok_or_else(|| ApiError::invalid("scope must be 'feedback', 'rules' or 'all'"))?;
+    let removed = state.db.reset_learning(id, scope).await?;
+    state
+        .db
+        .audit(
+            Some(auth.org_id()),
+            Some(auth.user.id),
+            "repo.learning_reset",
+            Some(&repo.full_name()),
+            Some(json!({"scope": scope_name, "removed": removed})),
+        )
+        .await?;
+    Ok(Json(json!({"scope": scope_name, "removed": removed})))
+}
+
+pub async fn patch_repo_settings(
+    State(state): State<AppState>,
+    auth: Auth,
+    Path(id): Path<Uuid>,
+    RawJson(b): RawJson,
+) -> ApiResult<Json<Value>> {
     auth.require(Role::Admin)?;
     let repo = repo_for(&state, &auth, id).await?;
     let merged = review_config::apply_patch(&repo.settings, &b)?;
@@ -112,12 +239,18 @@ pub async fn patch_repo_settings(State(state): State<AppState>, auth: Auth, Path
     Ok(Json(with(to_value(&repo), json!({"effective_settings": effective}))))
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Default, Validate)]
 pub struct IndexBody {
+    #[validate(custom(function = "crate::validation::index_mode"))]
     mode: Option<String>,
 }
 
-pub async fn start_index(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>, OptJson(body): OptJson<IndexBody>) -> ApiResult<(StatusCode, Json<Value>)> {
+pub async fn start_index(
+    State(state): State<AppState>,
+    auth: Auth,
+    Path(id): Path<Uuid>,
+    OptJson(body): OptJson<IndexBody>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
     auth.require(Role::Member)?;
     repo_for(&state, &auth, id).await?;
     let mode = body.and_then(|b| b.mode);
@@ -146,9 +279,11 @@ fn browse_sha(git: &mantis_git::GitRepo, repo: &RepoRow, r#ref: Option<&str>) ->
     Ok(pipeline::resolve_branch(git, &repo.default_branch)?)
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Validate)]
 pub struct RefQuery {
+    #[validate(length(min = 1, max = 255))]
     r#ref: Option<String>,
+    #[validate(length(max = 4096))]
     path: Option<String>,
 }
 
@@ -195,10 +330,13 @@ pub async fn file(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid
     })))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Validate)]
 pub struct SymbolsQuery {
+    #[validate(length(max = 200))]
     q: Option<String>,
+    #[validate(length(max = 4096))]
     path: Option<String>,
+    #[validate(range(min = 1, max = 2000))]
     limit: Option<i64>,
 }
 
@@ -209,10 +347,13 @@ pub async fn symbols(State(state): State<AppState>, auth: Auth, Path(id): Path<U
     Ok(Json(to_value(&syms)))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Validate)]
 pub struct GraphQuery {
+    #[validate(length(max = 4096))]
     path: Option<String>,
+    #[validate(length(max = 1024))]
     symbol: Option<String>,
+    #[validate(range(min = 1, max = 10))]
     depth: Option<u32>,
 }
 
@@ -246,7 +387,10 @@ pub async fn graph(State(state): State<AppState>, auth: Auth, Path(id): Path<Uui
                     next.push(k.clone());
                 }
             }
-            if seen.contains(&e.from_key) && seen.contains(&e.to_key) && edge_set.insert((e.from_key.clone(), e.to_key.clone(), e.kind.clone())) {
+            if seen.contains(&e.from_key)
+                && seen.contains(&e.to_key)
+                && edge_set.insert((e.from_key.clone(), e.to_key.clone(), e.kind.clone()))
+            {
                 edges.push(e);
             }
         }
@@ -257,27 +401,40 @@ pub async fn graph(State(state): State<AppState>, auth: Auth, Path(id): Path<Uui
     let known: HashSet<&str> = syms.iter().map(|s| s.symbol_key.as_str()).collect();
     let mut nodes: Vec<Value> = syms
         .iter()
-        .map(|s| json!({"id": s.symbol_key, "name": s.name, "kind": s.kind, "path": s.path, "line": s.start_line,
-                        "qualified_name": s.qualified_name, "signature": s.signature}))
+        .map(|s| {
+            json!({"id": s.symbol_key, "name": s.name, "kind": s.kind, "path": s.path, "line": s.start_line,
+                        "qualified_name": s.qualified_name, "signature": s.signature})
+        })
         .collect();
-    nodes.extend(keys.iter().filter(|k| !known.contains(k.as_str())).map(|k| {
-        json!({"id": k, "name": k.rsplit('/').next().unwrap_or(k), "kind": "file", "path": k, "line": null})
-    }));
+    nodes.extend(
+        keys.iter()
+            .filter(|k| !known.contains(k.as_str()))
+            .map(|k| json!({"id": k, "name": k.rsplit('/').next().unwrap_or(k), "kind": "file", "path": k, "line": null})),
+    );
     let edges: Vec<mantis_core::Edge> = edges.into_iter().filter_map(|e| e.into_edge().ok()).collect();
     let truncated = nodes.len() >= GRAPH_NODE_CAP;
     Ok(Json(json!({"root": root, "nodes": nodes, "edges": edges, "truncated": truncated})))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Validate)]
 pub struct SearchQuery {
+    #[validate(length(min = 1, max = 500))]
     q: String,
+    #[validate(range(min = 1, max = 200))]
     limit: Option<usize>,
 }
 
 pub async fn search(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>, Q(q): Q<SearchQuery>) -> ApiResult<Json<Value>> {
     let repo = repo_for(&state, &auth, id).await?;
-    let hits = PgSearch::new(state.db.clone()).search_chunks(repo.repo_id(), &q.q, q.limit.unwrap_or(30)).await?;
-    Ok(Json(to_value(&hits)))
+    let limit = q.limit.unwrap_or(30).clamp(1, 200);
+    // Results are cached per index revision: a re-index changes the key.
+    let key = format!("search:{}:{}:{limit}:{}", repo.id, repo.last_indexed_sha.as_deref().unwrap_or("none"), crate::cache::digest(&q.q));
+    if let Some(hit) = state.cache.get_json::<Value>(&key).await {
+        return Ok(Json(hit));
+    }
+    let hits = to_value(&state.search.search(repo.repo_id(), &q.q, limit).await?);
+    state.cache.set_json(&key, &hits, std::time::Duration::from_secs(600)).await;
+    Ok(Json(hits))
 }
 
 pub async fn branches(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
@@ -291,15 +448,24 @@ pub async fn branches(State(state): State<AppState>, auth: Auth, Path(id): Path<
     Ok(Json(Value::Array(list)))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Validate)]
 pub struct LocalPull {
+    #[validate(length(min = 1, max = 255))]
     base: String,
+    #[validate(length(min = 1, max = 255))]
     head: String,
+    #[validate(length(max = 500))]
     title: Option<String>,
+    #[validate(length(max = 65536))]
     body: Option<String>,
 }
 
-pub async fn create_local_pull(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>, JsonBody(b): JsonBody<LocalPull>) -> ApiResult<(StatusCode, Json<Value>)> {
+pub async fn create_local_pull(
+    State(state): State<AppState>,
+    auth: Auth,
+    Path(id): Path<Uuid>,
+    JsonBody(b): JsonBody<LocalPull>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
     auth.require(Role::Member)?;
     let repo = repo_for(&state, &auth, id).await?;
     if repo.provider != "local" {
@@ -346,14 +512,22 @@ pub async fn get_knowledge(State(state): State<AppState>, auth: Auth, Path((id, 
     Ok(Json(to_value(&state.db.get_knowledge(id, &slug).await?)))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Validate)]
 pub struct PutDoc {
+    #[validate(length(min = 1, max = 300))]
     title: Option<String>,
+    #[validate(length(max = 1_000_000))]
     content: String,
+    #[validate(length(min = 1, max = 32))]
     kind: Option<String>,
 }
 
-pub async fn put_knowledge(State(state): State<AppState>, auth: Auth, Path((id, slug)): Path<(Uuid, String)>, JsonBody(b): JsonBody<PutDoc>) -> ApiResult<Json<Value>> {
+pub async fn put_knowledge(
+    State(state): State<AppState>,
+    auth: Auth,
+    Path((id, slug)): Path<(Uuid, String)>,
+    JsonBody(b): JsonBody<PutDoc>,
+) -> ApiResult<Json<Value>> {
     auth.require(Role::Member)?;
     repo_for(&state, &auth, id).await?;
     let existing = state.db.get_knowledge(id, &slug).await.ok();
@@ -361,7 +535,12 @@ pub async fn put_knowledge(State(state): State<AppState>, auth: Auth, Path((id, 
     let title = b.title.or_else(|| existing.as_ref().map(|d| d.title.clone())).unwrap_or_else(|| slug.clone());
     let doc = state
         .db
-        .upsert_knowledge(id, &NewKnowledgeDoc { slug, kind, title, content: b.content, generated_by: "user".into(), source_sha: None }, Some(auth.user.id), true)
+        .upsert_knowledge(
+            id,
+            &NewKnowledgeDoc { slug, kind, title, content: b.content, generated_by: "user".into(), source_sha: None },
+            Some(auth.user.id),
+            true,
+        )
         .await?;
     Ok(Json(to_value(&doc)))
 }

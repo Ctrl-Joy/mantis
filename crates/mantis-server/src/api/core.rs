@@ -1,7 +1,7 @@
 use crate::{
     ai,
     auth::{Auth, Role},
-    error::{ApiError, ApiResult, JsonBody, Q},
+    error::{ApiError, ApiResult, JsonBody, RawJson, Q},
     review_config,
     state::AppState,
 };
@@ -14,6 +14,7 @@ use mantis_db::orgs::UpsertUser;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
+use validator::Validate;
 
 pub async fn health(State(state): State<AppState>) -> Json<Value> {
     let db = state.db.ping().await;
@@ -37,8 +38,9 @@ pub async fn get_org(auth: Auth) -> Json<Value> {
     Json(v)
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Validate)]
 pub struct OrgPatch {
+    #[validate(length(min = 1, max = 100))]
     name: Option<String>,
     settings: Option<Value>,
 }
@@ -63,9 +65,11 @@ pub async fn list_members(State(state): State<AppState>, auth: Auth) -> ApiResul
     Ok(Json(serde_json::to_value(state.db.list_members(auth.org_id()).await?).unwrap_or_default()))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Validate)]
 pub struct AddMember {
+    #[validate(length(min = 1, max = 64))]
     login: String,
+    #[validate(custom(function = "crate::validation::role"))]
     role: Option<String>,
 }
 
@@ -81,7 +85,11 @@ fn check_grant(auth: &Auth, role: Role) -> ApiResult<()> {
     Ok(())
 }
 
-pub async fn add_member(State(state): State<AppState>, auth: Auth, JsonBody(b): JsonBody<AddMember>) -> ApiResult<(StatusCode, Json<Value>)> {
+pub async fn add_member(
+    State(state): State<AppState>,
+    auth: Auth,
+    JsonBody(b): JsonBody<AddMember>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
     auth.require(Role::Admin)?;
     let role = parse_role(b.role.as_deref().unwrap_or("member"))?;
     check_grant(&auth, role)?;
@@ -98,8 +106,9 @@ pub async fn add_member(State(state): State<AppState>, auth: Auth, JsonBody(b): 
     Ok((StatusCode::CREATED, Json(member_json(&state, auth.org_id(), user.id).await?)))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Validate)]
 pub struct RolePatch {
+    #[validate(custom(function = "crate::validation::role"))]
     role: String,
 }
 
@@ -167,9 +176,33 @@ pub async fn integrations(State(state): State<AppState>, auth: Auth) -> ApiResul
         "webhook_url": format!("{}/api/webhooks/github", state.cfg.public_url),
         "webhook_secret_configured": !state.cfg.github.webhook_secret.is_empty(),
         "local": {"supported": true, "allowed_roots": state.cfg.local_repo_roots},
-        "gitlab": {"supported": false},
-        "bitbucket": {"supported": false},
+        "gitlab": {
+            "supported": true,
+            "url": state.cfg.gitlab.url,
+            "webhook_url": format!("{}/api/webhooks/gitlab", state.cfg.public_url),
+            "webhook_secret_configured": !state.cfg.gitlab.webhook_secret.is_empty(),
+            "connections": token_connections(&state, auth.org_id(), "gitlab").await?,
+        },
+        "bitbucket": {
+            "supported": true,
+            "api_url": state.cfg.bitbucket.api_url,
+            "webhook_url": format!("{}/api/webhooks/bitbucket", state.cfg.public_url),
+            "webhook_secret_configured": !state.cfg.bitbucket.webhook_secret.is_empty(),
+            "connections": token_connections(&state, auth.org_id(), "bitbucket").await?,
+        },
     })))
+}
+
+/// Token-connected repositories of a provider (never the token itself).
+async fn token_connections(state: &AppState, org_id: uuid::Uuid, provider: &str) -> ApiResult<Vec<Value>> {
+    let mut out = Vec::new();
+    for i in state.db.list_integrations(org_id).await?.into_iter().filter(|i| i.provider == provider) {
+        let has_token = state.db.get_integration_credential(i.id).await?.is_some();
+        out.push(
+            json!({"id": i.id, "repository": i.external_id, "status": i.status, "token_configured": has_token, "created_at": i.created_at}),
+        );
+    }
+    Ok(out)
 }
 
 /// Effective org-level review settings (camelCase `ReviewConfig`).
@@ -178,7 +211,7 @@ pub async fn get_settings(auth: Auth) -> ApiResult<Json<Value>> {
 }
 
 /// Body: `Partial<ReviewConfig>` (camelCase); `null` resets a key to the default.
-pub async fn patch_settings(State(state): State<AppState>, auth: Auth, JsonBody(b): JsonBody<Value>) -> ApiResult<Json<Value>> {
+pub async fn patch_settings(State(state): State<AppState>, auth: Auth, RawJson(b): RawJson) -> ApiResult<Json<Value>> {
     auth.require(Role::Admin)?;
     // Values equal to the default are stored too (explicit org override); unknown keys are rejected.
     let merged = review_config::apply_patch(&auth.org.settings, &b)?;
@@ -191,9 +224,11 @@ pub async fn settings_ai(State(state): State<AppState>, _auth: Auth) -> Json<Val
     Json(ai::status_json(&state))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Validate)]
 pub struct JobsQuery {
+    #[validate(length(max = 32))]
     status: Option<String>,
+    #[validate(range(min = 1, max = 1000))]
     limit: Option<i64>,
 }
 

@@ -55,9 +55,14 @@ pub async fn run(state: &AppState, repo_id: Uuid, mode: Option<&str>, cancel: &C
     match result {
         Ok(counts) => {
             state.db.finish_index_run(run.id, &counts, None).await?;
-            progress(state, org, repo_id, ProgressEvent::Completed {
-                summary: format!("Indexed {} files, {} symbols, {} edges", counts.files_total, counts.symbols, counts.edges),
-            })
+            progress(
+                state,
+                org,
+                repo_id,
+                ProgressEvent::Completed {
+                    summary: format!("Indexed {} files, {} symbols, {} edges", counts.files_total, counts.symbols, counts.edges),
+                },
+            )
             .await;
             Ok(IndexResult { sha, mode: mode_s.into(), counts, skipped_unchanged: false })
         }
@@ -110,10 +115,15 @@ async fn index_inner(
         ..Default::default()
     };
     state.db.update_index_run_progress(run_id, &counts).await?;
-    progress(state, org, repo_id, ProgressEvent::Stage {
-        stage: "parse".into(),
-        message: format!("Parsing {} files ({} unchanged, {} removed)", plan.to_parse.len(), plan.unchanged.len(), plan.removed.len()),
-    })
+    progress(
+        state,
+        org,
+        repo_id,
+        ProgressEvent::Stage {
+            stage: "parse".into(),
+            message: format!("Parsing {} files ({} unchanged, {} removed)", plan.to_parse.len(), plan.unchanged.len(), plan.removed.len()),
+        },
+    )
     .await;
 
     // Parse in a blocking task; a ticker publishes progress meanwhile.
@@ -206,6 +216,11 @@ async fn index_inner(
     let mut chunk_paths: Vec<String> = fresh.iter().cloned().collect();
     chunk_paths.extend(plan.removed.iter().cloned());
     state.db.replace_chunks(repo_id, &chunk_paths, &chunks).await?;
+    // Derived full-text index (Tantivy). Postgres already holds the chunks, so a
+    // failure here only degrades search until the next run or an on-demand rebuild.
+    if let Err(e) = state.search.sync_paths(repo_id, &chunk_paths, &chunks, full).await {
+        tracing::warn!(%repo_id, error = %e, "search index update failed");
+    }
 
     progress(state, org, repo_id, ProgressEvent::Stage { stage: "graph".into(), message: "Building code graph".into() }).await;
     let (symbols, edges, all, gstats) = tokio::task::spawn_blocking(move || {
@@ -226,6 +241,9 @@ async fn index_inner(
     for f in &all {
         *langs.entry(f.language.as_str()).or_default() += 1;
     }
+    progress(state, org, repo_id, ProgressEvent::Stage { stage: "embed".into(), message: "Embedding code for semantic search".into() })
+        .await;
+    let embeddings = state.search.embed_pending(repo_id).await;
     let chunks_total = state.db.count_chunks(repo_id).await?;
     let stats = json!({
         "files": all.len(),
@@ -237,6 +255,7 @@ async fn index_inner(
         "lines": all.iter().map(|f| f.line_count as u64).sum::<u64>(),
         "skipped": plan.skipped.len(),
         "graph": gstats,
+        "embeddings": embeddings,
     });
     state.db.mark_repo_indexed(repo_id, sha, &stats).await?;
     Ok(counts)

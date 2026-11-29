@@ -66,6 +66,28 @@
   color-scheme: dark;
 }
 
+/* shadcn/ui variable names, defined in terms of the MANTIS tokens above so both
+   themes follow automatically. Values are "r g b" channels like the rest. */
+:root,
+.dark {
+  --background: var(--bg);
+  --foreground: var(--fg);
+  --card: var(--panel);
+  --card-foreground: var(--fg);
+  --popover: var(--panel);
+  --popover-foreground: var(--fg);
+  --primary: var(--accent);
+  --primary-foreground: var(--accent-fg);
+  --secondary: var(--subtle);
+  --secondary-foreground: var(--fg);
+  --muted-foreground: var(--fg-muted);
+  --destructive: var(--sev-critical);
+  --destructive-foreground: 255 255 255;
+  --input: var(--border);
+  --ring: var(--accent);
+  --radius: 6px;
+}
+
 html,
 body,
 #root {

@@ -54,6 +54,24 @@ pub struct GitHubSettings {
     pub web_base: String,
 }
 
+/// GitLab (gitlab.com or self-managed). Tokens are per repository (stored encrypted).
+#[derive(Debug, Clone)]
+pub struct GitLabSettings {
+    /// Instance root, default `https://gitlab.com`.
+    pub url: String,
+    /// Compared with `X-Gitlab-Token`; GitLab webhooks are rejected while unset.
+    pub webhook_secret: Secret,
+}
+
+/// Bitbucket Cloud. Tokens are per repository (stored encrypted).
+#[derive(Debug, Clone)]
+pub struct BitbucketSettings {
+    /// REST base, default `https://api.bitbucket.org/2.0`.
+    pub api_url: String,
+    /// HMAC key for `X-Hub-Signature`; when unset, deliveries are accepted unsigned.
+    pub webhook_secret: Secret,
+}
+
 #[derive(Debug, Clone)]
 pub struct SandboxSettings {
     pub enabled: bool,
@@ -61,6 +79,22 @@ pub struct SandboxSettings {
     pub cpus: f32,
     pub timeout_secs: u64,
     pub pull_missing: bool,
+}
+
+/// Embeddings for semantic code search (`MANTIS_EMBEDDINGS`).
+#[derive(Debug, Clone)]
+pub struct EmbeddingSettings {
+    /// `hashing` (default; local, deterministic, free), `gemini`, or `off`.
+    pub provider: String,
+    /// Provider model (Gemini default: `gemini-embedding-001`).
+    pub model: Option<String>,
+    pub base_url: Option<String>,
+}
+
+impl Default for EmbeddingSettings {
+    fn default() -> Self {
+        Self { provider: "hashing".into(), model: None, base_url: None }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -78,10 +112,13 @@ pub struct AppConfig {
     pub cookie_secure: bool,
     pub session_ttl_hours: i64,
     pub github: GitHubSettings,
+    pub gitlab: GitLabSettings,
+    pub bitbucket: BitbucketSettings,
     pub bot_handle: String,
     pub anthropic_api_key: Secret,
     pub gemini_api_key: Secret,
     pub ai_routing: Option<PathBuf>,
+    pub embeddings: EmbeddingSettings,
     pub worker_concurrency: usize,
     pub job_poll_ms: u64,
     pub stale_lock_secs: u64,
@@ -152,11 +189,15 @@ impl AppConfig {
             _ => LogFormat::Pretty,
         };
         let cfg = Self {
-            database_url: Secret::new(
-                var("DATABASE_URL").unwrap_or_else(|| "postgres://postgres@localhost:5432/mantis".into()),
-            ),
+            database_url: Secret::new(var("DATABASE_URL").unwrap_or_else(|| "postgres://postgres@localhost:5432/mantis".into())),
             redis_url: var("REDIS_URL"),
-            bind: parse_or("MANTIS_BIND", "127.0.0.1:8080".parse().expect("valid default"))?,
+            // PaaS hosts (Render, Railway, Koyeb, ...) pass the port to listen on in `PORT`.
+            bind: match var("PORT") {
+                Some(p) => {
+                    format!("0.0.0.0:{}", p.parse::<u16>().map_err(|e| anyhow::anyhow!("PORT={p}: {e}"))?).parse().expect("valid addr")
+                }
+                None => parse_or("MANTIS_BIND", "127.0.0.1:8080".parse().expect("valid default"))?,
+            },
             cookie_secure: bool_or("MANTIS_COOKIE_SECURE", public_url.starts_with("https://"))?,
             public_url: public_url.trim_end_matches('/').to_string(),
             web_origin: var("MANTIS_WEB_ORIGIN").unwrap_or_else(|| "http://localhost:5173".into()).trim_end_matches('/').to_string(),
@@ -175,10 +216,26 @@ impl AppConfig {
                 api_base: var("GITHUB_API_URL").unwrap_or_else(|| "https://api.github.com".into()),
                 web_base: var("GITHUB_WEB_URL").unwrap_or_else(|| "https://github.com".into()),
             },
+            gitlab: GitLabSettings {
+                url: var("GITLAB_URL").unwrap_or_else(|| "https://gitlab.com".into()).trim_end_matches('/').to_string(),
+                webhook_secret: Secret::new(var("GITLAB_WEBHOOK_SECRET").unwrap_or_default()),
+            },
+            bitbucket: BitbucketSettings {
+                api_url: var("BITBUCKET_API_URL")
+                    .unwrap_or_else(|| "https://api.bitbucket.org/2.0".into())
+                    .trim_end_matches('/')
+                    .to_string(),
+                webhook_secret: Secret::new(var("BITBUCKET_WEBHOOK_SECRET").unwrap_or_default()),
+            },
             bot_handle: var("MANTIS_BOT_HANDLE").unwrap_or_else(|| "mantis".into()),
             anthropic_api_key: Secret::new(var("ANTHROPIC_API_KEY").unwrap_or_default()),
             gemini_api_key: Secret::new(var("GEMINI_API_KEY").unwrap_or_default()),
             ai_routing: var("MANTIS_AI_ROUTING").map(PathBuf::from),
+            embeddings: EmbeddingSettings {
+                provider: var("MANTIS_EMBEDDINGS").unwrap_or_else(|| "hashing".into()).to_ascii_lowercase(),
+                model: var("MANTIS_EMBEDDING_MODEL"),
+                base_url: var("MANTIS_EMBEDDING_BASE_URL"),
+            },
             worker_concurrency: parse_or::<usize>("MANTIS_WORKER_CONCURRENCY", 2)?.clamp(1, 64),
             job_poll_ms: parse_or("MANTIS_JOB_POLL_MS", 1000)?,
             stale_lock_secs: parse_or("MANTIS_JOB_STALE_SECS", 900)?,
@@ -225,10 +282,13 @@ impl AppConfig {
                 api_base: "http://127.0.0.1:9".into(),
                 web_base: "http://127.0.0.1:9".into(),
             },
+            gitlab: GitLabSettings { url: "http://127.0.0.1:9".into(), webhook_secret: Secret::new("test-gitlab-token") },
+            bitbucket: BitbucketSettings { api_url: "http://127.0.0.1:9/2.0".into(), webhook_secret: Secret::new("test-bitbucket-secret") },
             bot_handle: "mantis".into(),
             anthropic_api_key: Secret::default(),
             gemini_api_key: Secret::default(),
             ai_routing: None,
+            embeddings: EmbeddingSettings::default(),
             worker_concurrency: 1,
             job_poll_ms: 200,
             stale_lock_secs: 900,
@@ -254,9 +314,9 @@ impl AppConfig {
 
     pub fn load_github_key(&self) -> Result<Option<String>> {
         match &self.github.private_key_path {
-            Some(p) => Ok(Some(
-                std::fs::read_to_string(p).with_context(|| format!("reading GITHUB_APP_PRIVATE_KEY_PATH {}", p.display()))?,
-            )),
+            Some(p) => {
+                Ok(Some(std::fs::read_to_string(p).with_context(|| format!("reading GITHUB_APP_PRIVATE_KEY_PATH {}", p.display()))?))
+            }
             None => Ok(None),
         }
     }
@@ -272,6 +332,10 @@ impl AppConfig {
             "github_app_slug": self.github.app_slug,
             "github_oauth_configured": self.github.client_id.is_some() && !self.github.client_secret.is_empty(),
             "github_webhook_secret_configured": !self.github.webhook_secret.is_empty(),
+            "gitlab_url": self.gitlab.url,
+            "gitlab_webhook_secret_configured": !self.gitlab.webhook_secret.is_empty(),
+            "bitbucket_api_url": self.bitbucket.api_url,
+            "bitbucket_webhook_secret_configured": !self.bitbucket.webhook_secret.is_empty(),
             "bot_handle": self.bot_handle,
             "worker_concurrency": self.worker_concurrency,
             "sandbox": {
@@ -281,6 +345,7 @@ impl AppConfig {
                 "timeout_secs": self.sandbox.timeout_secs,
             },
             "local_repo_roots": self.local_repo_roots,
+            "embeddings": {"provider": self.embeddings.provider, "model": self.embeddings.model},
         })
     }
 }
@@ -297,5 +362,8 @@ mod tests {
         assert!(!dbg.contains("pw@"), "{dbg}");
         assert!(!dbg.contains("test-secret-key"));
         assert!(!cfg.public_view().to_string().contains("test-webhook-secret"));
+        assert!(!dbg.contains("test-gitlab-token") && !dbg.contains("test-bitbucket-secret"), "{dbg}");
+        let view = cfg.public_view().to_string();
+        assert!(!view.contains("test-gitlab-token") && !view.contains("test-bitbucket-secret"));
     }
 }

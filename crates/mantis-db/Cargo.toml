@@ -12,6 +12,17 @@ uuid.workspace = true
 chrono.workspace = true
 tracing.workspace = true
 thiserror.workspace = true
+pgvector = { version = "0.4", features = ["sqlx"] }
+# `testing` feature: throwaway pgvector Postgres for integration tests.
+testcontainers-modules = { version = "0.15.0", features = ["postgres"], optional = true }
+dtor = { version = "1.0.7", optional = true }
+tokio = { workspace = true, optional = true }
 
 [dev-dependencies]
 tokio.workspace = true
+mantis-db = { path = ".", features = ["testing"] }
+
+[features]
+# `mantis_db::testing::database_url()`: MANTIS_TEST_DATABASE_URL if set,
+# otherwise a pgvector Postgres container started with Testcontainers.
+testing = ["dep:testcontainers-modules", "dep:dtor", "dep:tokio"]

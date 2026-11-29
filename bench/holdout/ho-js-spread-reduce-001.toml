@@ -1,0 +1,89 @@
+id = "ho-js-spread-reduce-001"
+language = "javascript"
+kind = "bug"
+title = "Add bulk price lookup endpoint"
+description = "The storefront's cart page needs prices for many SKUs at once. `POST /prices/lookup` takes up to 500 SKUs and returns the current price for each known SKU, read from the in-memory catalogue (about 20k products, refreshed by the catalogue sync job)."
+
+[[files]]
+path = "server/catalog.js"
+base = '''
+let products = [];
+let loadedAt = null;
+
+/** Replace the in-memory catalogue (called by the catalogue sync job). */
+function replaceAll(next) {
+  products = next;
+  loadedAt = new Date();
+}
+
+/** Every product currently in the catalogue. */
+function all() {
+  return products;
+}
+
+function lastLoadedAt() {
+  return loadedAt;
+}
+
+module.exports = { replaceAll, all, lastLoadedAt };
+'''
+head = '''
+let products = [];
+let loadedAt = null;
+
+/** Replace the in-memory catalogue (called by the catalogue sync job). */
+function replaceAll(next) {
+  products = next;
+  loadedAt = new Date();
+}
+
+/** Every product currently in the catalogue. */
+function all() {
+  return products;
+}
+
+function lastLoadedAt() {
+  return loadedAt;
+}
+
+module.exports = { replaceAll, all, lastLoadedAt };
+'''
+
+[[files]]
+path = "server/routes/prices.js"
+head = '''
+const express = require("express");
+const catalog = require("../catalog");
+
+const router = express.Router();
+const MAX_SKUS = 500;
+
+function indexBySku(products) {
+  return products.reduce((acc, p) => ({ ...acc, [p.sku]: p }), {});
+}
+
+router.post("/prices/lookup", (req, res) => {
+  const { skus } = req.body || {};
+  if (!Array.isArray(skus) || skus.length === 0 || skus.length > MAX_SKUS) {
+    return res.status(400).json({ error: `send between 1 and ${MAX_SKUS} skus` });
+  }
+  const bySku = indexBySku(catalog.all());
+  const prices = Object.create(null);
+  for (const sku of skus) {
+    const product = typeof sku === "string" && Object.hasOwn(bySku, sku) ? bySku[sku] : undefined;
+    if (product) {
+      prices[sku] = { priceCents: product.priceCents, currency: product.currency };
+    }
+  }
+  res.json({ prices, asOf: catalog.lastLoadedAt() });
+});
+
+module.exports = router;
+'''
+
+[[bugs]]
+path = "server/routes/prices.js"
+line_contains = "products.reduce((acc, p) => ({ ...acc, [p.sku]: p }), {})"
+categories = ["performance"]
+severity = "medium"
+summary = "Spreading the accumulator copies every key on each step, so building the index is O(n^2) in catalogue size (about 200 million property copies for 20k products) and it runs on every request, blocking the event loop."

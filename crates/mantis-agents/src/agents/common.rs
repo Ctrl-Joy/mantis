@@ -7,22 +7,34 @@ use crate::orchestrator::analysis::FileChange;
 use crate::orchestrator::workspace::ReviewWorkspace;
 use mantis_ai::{is_budget_exceeded, schemas, CompletionRequest, CompletionResponse};
 use mantis_core::{
-    AgentKind, AgentStep, CodeLocation, DiffLineKind, Evidence, Finding, FindingCategory, FindingSource, FindingStatus,
-    LineRange, MantisError, Result, Severity, SuggestedFix, SymbolKind, TaskScope, ValidationCheck, ValidationReport,
+    AgentKind, AgentStep, CodeLocation, DiffLineKind, Evidence, Finding, FindingCategory, FindingSource, FindingStatus, LineRange,
+    MantisError, Result, Severity, SuggestedFix, SymbolKind, TaskScope, ValidationCheck, ValidationReport,
 };
 use serde_json::{json, Value};
 
 const MAX_CONTEXT_CHARS: usize = 48_000;
 
 /// File-group task specs: changed files passing `filter`, chunked by `max_files_per_task`.
-pub fn file_group_specs(ws: &ReviewWorkspace, agent: AgentKind, objective: &str, priority: u8, filter: impl Fn(&FileChange) -> bool) -> Vec<TaskSpec> {
-    let files: Vec<String> = ws.analysis.files.iter().filter(|f| f.head.is_some() && !f.added_lines.is_empty() && filter(f)).map(|f| f.path.clone()).collect();
+pub fn file_group_specs(
+    ws: &ReviewWorkspace,
+    agent: AgentKind,
+    objective: &str,
+    priority: u8,
+    filter: impl Fn(&FileChange) -> bool,
+) -> Vec<TaskSpec> {
+    let files: Vec<String> =
+        ws.analysis.files.iter().filter(|f| f.head.is_some() && !f.added_lines.is_empty() && filter(f)).map(|f| f.path.clone()).collect();
     let per = ws.config.max_files_per_task.max(1);
     files
         .chunks(per)
         .enumerate()
         .map(|(i, chunk)| {
-            TaskSpec::new(format!("{}:files:{i}", agent.as_str()), TaskScope::Files { paths: chunk.to_vec() }, format!("{objective} ({})", chunk.join(", ")), priority)
+            TaskSpec::new(
+                format!("{}:files:{i}", agent.as_str()),
+                TaskScope::Files { paths: chunk.to_vec() },
+                format!("{objective} ({})", chunk.join(", ")),
+                priority,
+            )
         })
         .collect()
 }
@@ -43,7 +55,12 @@ pub fn scope_files<'a>(ws: &'a ReviewWorkspace, scope: &TaskScope) -> Vec<&'a Fi
 }
 
 /// Run sync analyzers over files, emit an Analyze step per analyzer, return findings.
-pub async fn run_static(input: &AgentInput, files: &[&FileChange], analyzers: &[(&'static str, Analyzer)], skip: impl Fn(&FileChange) -> bool) -> Vec<Finding> {
+pub async fn run_static(
+    input: &AgentInput,
+    files: &[&FileChange],
+    analyzers: &[(&'static str, Analyzer)],
+    skip: impl Fn(&FileChange) -> bool,
+) -> Vec<Finding> {
     let mut per_analyzer: Vec<(&'static str, Vec<Candidate>)> = analyzers.iter().map(|(n, _)| (*n, vec![])).collect();
     for fc in files.iter().filter(|f| f.head.is_some() && !skip(f)) {
         let view = FileView::from_change(fc);
@@ -107,7 +124,12 @@ pub async fn scoped_context(input: &AgentInput, files: &[&FileChange]) -> String
 fn change_header(ws: &ReviewWorkspace) -> String {
     let r = &ws.request;
     let desc: String = r.description.chars().take(1500).collect();
-    format!("PR title: {}\nAuthor: {}\nDescription:\n{}\n", r.title, r.author, desc)
+    let mut s = format!("PR title: {}\nAuthor: {}\nDescription:\n{}\n", r.title, r.author, desc);
+    if let Some(hint) = r.tuning.prompt_hint() {
+        s.push('\n');
+        s.push_str(&hint);
+    }
+    s
 }
 
 async fn record_call(input: &AgentInput, resp: &CompletionResponse) {
@@ -223,7 +245,11 @@ pub async fn judge(input: &AgentInput, role: &str, responsibility: &str, candida
                 f.status = FindingStatus::Rejected;
                 f.validation = Some(ValidationReport {
                     passed: false,
-                    checks: vec![ValidationCheck { name: "model_judge".into(), passed: false, detail: format!("rejected by {provider}: {rationale}") }],
+                    checks: vec![ValidationCheck {
+                        name: "model_judge".into(),
+                        passed: false,
+                        detail: format!("rejected by {provider}: {rationale}"),
+                    }],
                 });
             }
             verdict => {
@@ -255,9 +281,18 @@ pub async fn judge(input: &AgentInput, role: &str, responsibility: &str, candida
 
 /// Open-ended discovery over the scoped context. Every returned finding must
 /// cite a path in scope, lines and an exact quote (validated later).
-pub async fn investigate(input: &AgentInput, role: &str, responsibility: &str, files: &[&FileChange], context: &str, existing: &[Finding], extra: &str) -> Result<Vec<Finding>> {
+pub async fn investigate(
+    input: &AgentInput,
+    role: &str,
+    responsibility: &str,
+    files: &[&FileChange],
+    context: &str,
+    existing: &[Finding],
+    extra: &str,
+) -> Result<Vec<Finding>> {
     let ws = &input.ws;
-    let notes: Vec<String> = ws.blackboard.entries().into_iter().take(20).map(|e| format!("- [{}] {}", e.agent.as_str(), e.note.text)).collect();
+    let notes: Vec<String> =
+        ws.blackboard.entries().into_iter().take(20).map(|e| format!("- [{}] {}", e.agent.as_str(), e.note.text)).collect();
     let system = format!(
         "You are the {role} investigator of MANTIS, an AI code-review system. Responsibility: {responsibility}\n\
          Find real defects in the CHANGED code that the already-reported list does not cover. Precision matters more than recall: \
@@ -291,7 +326,9 @@ pub async fn investigate(input: &AgentInput, role: &str, responsibility: &str, f
     for item in resp.json.as_ref().and_then(|v| v["findings"].as_array()).cloned().unwrap_or_default() {
         let path = item["path"].as_str().unwrap_or("").trim_start_matches("./").to_string();
         let quote = item["quote"].as_str().unwrap_or("").to_string();
-        let (Some(cat), Some(sev)) = (item["category"].as_str().and_then(parse_category), item["severity"].as_str().and_then(parse_severity)) else {
+        let (Some(cat), Some(sev)) =
+            (item["category"].as_str().and_then(parse_category), item["severity"].as_str().and_then(parse_severity))
+        else {
             dropped += 1;
             continue;
         };

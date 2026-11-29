@@ -1,5 +1,8 @@
-//! Postgres-backed lexical code search: FTS over `code_chunks.tsv` ranked with
-//! `ts_rank`, blended with trigram similarity on symbol names.
+//! Postgres-backed code search:
+//! * lexical — FTS over `code_chunks.tsv` ranked with `ts_rank`, blended with
+//!   trigram similarity on symbol names ([`PgSearch::search_chunks`]);
+//! * semantic — pgvector cosine nearest neighbours over `code_chunks.embedding`
+//!   ([`PgSearch::semantic_chunks`]).
 //!
 //! `mantis-intel` defines the `SearchBackend` trait; the server adapts
 //! `PgSearch::search_chunks` to it (kept inherent here to avoid a dependency
@@ -143,6 +146,50 @@ impl PgSearch {
         });
         hits.truncate(limit as usize);
         Ok(hits)
+    }
+}
+
+impl PgSearch {
+    /// Nearest chunks to `query` (an embedding from `model`) by cosine
+    /// similarity, keeping only hits with similarity ≥ `min_similarity`.
+    pub async fn semantic_chunks(
+        &self,
+        repo: RepoId,
+        query: &[f32],
+        model: &str,
+        min_similarity: f32,
+        limit: usize,
+    ) -> Result<Vec<SearchHit>> {
+        let limit = limit.clamp(1, 200) as i64;
+        let mut tx = self.db.pool.begin().await.map_err(db_err)?;
+        // Keep scanning the HNSW graph until enough rows pass the repo filter (pgvector ≥ 0.8).
+        sqlx::query("SET LOCAL hnsw.iterative_scan = strict_order").execute(&mut *tx).await.map_err(db_err)?;
+        let rows = sqlx::query_as::<_, Hit>(
+            "SELECT path, start_line, end_line, symbol_key, content,
+                    (1 - (embedding <=> $2))::real AS score
+             FROM code_chunks
+             WHERE repo_id = $1 AND embedding_model = $3 AND embedding IS NOT NULL
+             ORDER BY embedding <=> $2
+             LIMIT $4",
+        )
+        .bind(repo.0)
+        .bind(pgvector::Vector::from(query.to_vec()))
+        .bind(model)
+        .bind(limit)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(db_err)?;
+        tx.commit().await.map_err(db_err)?;
+        Ok(rows
+            .into_iter()
+            .filter(|h| h.score >= min_similarity)
+            .map(|h| SearchHit {
+                location: CodeLocation { path: h.path, lines: LineRange::new(h.start_line.max(1) as u32, h.end_line.max(1) as u32) },
+                snippet: truncate(&h.content, 1200),
+                score: h.score,
+                symbol_id: h.symbol_key,
+            })
+            .collect())
     }
 }
 

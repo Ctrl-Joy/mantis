@@ -1,0 +1,81 @@
+id = "ho-go-ignored-copy-error-001"
+language = "go"
+kind = "bug"
+title = "Accept attachment uploads"
+description = "Adds `PUT /attachments`: the body is streamed to a temp file in the attachments directory while its SHA-256 is computed, capped at 25 MiB, and a record with the size and checksum is stored and returned as JSON."
+
+[[files]]
+path = "internal/attachments/upload.go"
+head = '''
+package attachments
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"net/http"
+	"os"
+)
+
+const maxUploadBytes = 25 << 20
+
+type Record struct {
+	ID     string `json:"id"`
+	Path   string `json:"-"`
+	Size   int64  `json:"size"`
+	SHA256 string `json:"sha256"`
+}
+
+type Store interface {
+	Insert(ctx context.Context, rec Record) error
+}
+
+type Handler struct {
+	Dir   string
+	Store Store
+}
+
+func newID() string {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
+	f, err := os.CreateTemp(h.Dir, "att-*")
+	if err != nil {
+		http.Error(w, "storage unavailable", http.StatusInternalServerError)
+		return
+	}
+	defer f.Close()
+
+	hasher := sha256.New()
+	body := http.MaxBytesReader(w, r.Body, maxUploadBytes)
+	written, _ := io.Copy(io.MultiWriter(f, hasher), body)
+
+	rec := Record{
+		ID:     newID(),
+		Path:   f.Name(),
+		Size:   written,
+		SHA256: hex.EncodeToString(hasher.Sum(nil)),
+	}
+	if err := h.Store.Insert(r.Context(), rec); err != nil {
+		os.Remove(f.Name())
+		http.Error(w, "could not save attachment", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(rec)
+}
+'''
+
+[[bugs]]
+path = "internal/attachments/upload.go"
+line_contains = "written, _ := io.Copy(io.MultiWriter(f, hasher), body)"
+categories = ["error_handling", "edge_case"]
+severity = "high"
+summary = "The error from `io.Copy` is discarded, so an upload that exceeds the 25 MiB cap, a client disconnect or a full disk still stores a truncated file and its record and returns 201 as if the attachment were complete."

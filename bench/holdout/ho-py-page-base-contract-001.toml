@@ -1,0 +1,165 @@
+id = "ho-py-page-base-contract-001"
+language = "python"
+kind = "bug"
+title = "Zero-based page numbers in the paging helper; category filter on product list"
+description = "The mobile client and the new search service both count pages from zero, so `paginate` now takes a zero-based page index and the public products API follows suit (`page=0` is the first page; this is noted in the API changelog). The HTML product list also gains a `category` filter and shows 24 products per page to fit the new grid."
+
+[[files]]
+path = "catalog/paging.py"
+base = '''
+from math import ceil
+from typing import Sequence, TypeVar
+
+T = TypeVar("T")
+
+
+class Page:
+    def __init__(self, items, number, per_page, total):
+        self.items = items
+        self.number = number
+        self.per_page = per_page
+        self.total = total
+
+    @property
+    def pages(self) -> int:
+        return max(1, ceil(self.total / self.per_page))
+
+    @property
+    def has_next(self) -> bool:
+        return self.number < self.pages
+
+
+def paginate(items: Sequence[T], page: int, per_page: int) -> Page:
+    """Return one page of ``items``. ``page`` is 1-based."""
+    if page < 1 or per_page < 1:
+        raise ValueError("page and per_page must be positive")
+    start = (page - 1) * per_page
+    return Page(list(items[start:start + per_page]), page, per_page, len(items))
+'''
+head = '''
+from math import ceil
+from typing import Sequence, TypeVar
+
+T = TypeVar("T")
+
+
+class Page:
+    def __init__(self, items, number, per_page, total):
+        self.items = items
+        self.number = number
+        self.per_page = per_page
+        self.total = total
+
+    @property
+    def pages(self) -> int:
+        return max(1, ceil(self.total / self.per_page))
+
+    @property
+    def has_next(self) -> bool:
+        return self.number + 1 < self.pages
+
+
+def paginate(items: Sequence[T], page: int, per_page: int) -> Page:
+    """Return one page of ``items``. ``page`` is a zero-based page index."""
+    if page < 0 or per_page < 1:
+        raise ValueError("page must be >= 0 and per_page must be positive")
+    start = page * per_page
+    return Page(list(items[start:start + per_page]), page, per_page, len(items))
+'''
+
+[[files]]
+path = "catalog/api.py"
+base = '''
+from flask import Blueprint, jsonify, request
+
+from catalog.models import Product
+from catalog.paging import paginate
+
+bp = Blueprint("catalog_api", __name__, url_prefix="/api")
+
+
+@bp.get("/products")
+def products():
+    page = request.args.get("page", 1, type=int)
+    size = min(request.args.get("size", 50, type=int), 200)
+    results = Product.query.filter_by(active=True).order_by(Product.id).all()
+    p = paginate(results, page, size)
+    return jsonify(
+        items=[r.to_dict() for r in p.items],
+        page=p.number,
+        has_next=p.has_next,
+    )
+'''
+head = '''
+from flask import Blueprint, jsonify, request
+
+from catalog.models import Product
+from catalog.paging import paginate
+
+bp = Blueprint("catalog_api", __name__, url_prefix="/api")
+
+
+@bp.get("/products")
+def products():
+    page = request.args.get("page", 0, type=int)
+    size = min(request.args.get("size", 50, type=int), 200)
+    results = Product.query.filter_by(active=True).order_by(Product.id).all()
+    p = paginate(results, page, size)
+    return jsonify(
+        items=[r.to_dict() for r in p.items],
+        page=p.number,
+        has_next=p.has_next,
+    )
+'''
+
+[[files]]
+path = "catalog/views.py"
+base = '''
+from flask import Blueprint, render_template, request
+
+from catalog.models import Product
+from catalog.paging import paginate
+
+bp = Blueprint("catalog", __name__)
+
+
+@bp.get("/products")
+def product_list():
+    page = request.args.get("page", 1, type=int)
+    if page < 1:
+        page = 1
+    products = Product.query.filter_by(active=True).order_by(Product.name).all()
+    rows = paginate(products, page, 20)
+    return render_template("catalog/list.html", page=rows)
+'''
+head = '''
+from flask import Blueprint, render_template, request
+
+from catalog.models import Product
+from catalog.paging import paginate
+
+bp = Blueprint("catalog", __name__)
+
+PER_PAGE = 24
+
+
+@bp.get("/products")
+def product_list():
+    page = request.args.get("page", 1, type=int)
+    if page < 1:
+        page = 1
+    category = request.args.get("category")
+    query = Product.query.filter_by(active=True)
+    if category:
+        query = query.filter_by(category=category)
+    products = query.order_by(Product.name).all()
+    rows = paginate(products, page, PER_PAGE)
+    return render_template("catalog/list.html", page=rows, category=category)
+'''
+
+[[bugs]]
+path = "catalog/views.py"
+line_contains = "rows = paginate(products, page, PER_PAGE)"
+categories = ["api_contract", "logic_error", "regression"]
+severity = "medium"
+summary = "`paginate` now takes a zero-based page index, but the HTML product list still passes a 1-based page (default 1, clamped to >= 1), so the first page of products is never shown and every page is shifted by one."

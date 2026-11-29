@@ -14,9 +14,13 @@ pub const SYNC_INSTALLATION: &str = "sync_installation";
 pub const REBUILD_KNOWLEDGE: &str = "rebuild_knowledge";
 pub const POLL_REACTIONS: &str = "poll_reactions";
 pub const REPLY_COMMAND: &str = "reply_command";
+/// `@mantis fix` / `@mantis fix all`: commit fixes to the PR branch.
+pub const AUTOFIX: &str = "autofix";
+/// Reconcile open PRs with reviews (catches webhooks missed while asleep/down).
+pub const CATCH_UP: &str = "catch_up_reviews";
 
-pub const ALL_KINDS: [&str; 7] =
-    [INDEX_REPO, REVIEW_PR, POST_REVIEW, SYNC_INSTALLATION, REBUILD_KNOWLEDGE, POLL_REACTIONS, REPLY_COMMAND];
+pub const ALL_KINDS: [&str; 8] =
+    [INDEX_REPO, REVIEW_PR, POST_REVIEW, SYNC_INSTALLATION, REBUILD_KNOWLEDGE, POLL_REACTIONS, REPLY_COMMAND, CATCH_UP];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IndexPayload {
@@ -64,16 +68,66 @@ pub struct ReplyPayload {
     pub body: String,
 }
 
+/// `@mantis fix`: which findings to fix and who asked.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AutofixPayload {
+    pub repo_id: Uuid,
+    pub pr_number: i32,
+    /// The finding whose comment the request replied to; `None` = `fix all`.
+    pub finding_id: Option<Uuid>,
+    /// Login of the requester (the commit's co-author).
+    pub requester: String,
+    /// The requester may change the repository (checked when the command arrived).
+    pub requester_can_write: bool,
+}
+
+/// Redis channel workers listen on to pick up new jobs immediately (polling
+/// remains the fallback, so a lost wake-up only costs `MANTIS_JOB_POLL_MS`).
+pub const WAKE_CHANNEL: &str = "mantis:jobs:wake";
+
+/// The webhook delivery a handler is running for. Each job it enqueues is
+/// recorded as that delivery's n-th effect, so a redelivery (after a failure
+/// half-way) skips the jobs already enqueued and only does the rest.
+pub struct DeliveryScope {
+    id: String,
+    next: std::sync::atomic::AtomicU32,
+}
+
+tokio::task_local! {
+    static DELIVERY: DeliveryScope;
+}
+
+/// Run a webhook handler with its delivery id in scope (see [`DeliveryScope`]).
+pub async fn for_delivery<F: std::future::Future>(delivery_id: &str, f: F) -> F::Output {
+    DELIVERY.scope(DeliveryScope { id: delivery_id.to_string(), next: Default::default() }, f).await
+}
+
+/// Inside [`for_delivery`], claim the next delivery step for a non-job effect
+/// (e.g. a rule): returns the delivery id and the effect key `<n>:<kind>`.
+/// Outside a delivery, `None`.
+pub fn delivery_step(kind: &str) -> Option<(String, String)> {
+    DELIVERY.try_with(|d| (d.id.clone(), format!("{}:{kind}", d.next.fetch_add(1, std::sync::atomic::Ordering::SeqCst)))).ok()
+}
+
+/// Persist a job (Postgres is the queue of record) and wake idle workers.
+/// Inside [`for_delivery`], the job is enqueued at most once per delivery step.
+pub async fn enqueue(state: &AppState, job: &NewJob) -> Result<(Job, bool)> {
+    let scoped = DELIVERY.try_with(|d| (d.id.clone(), d.next.fetch_add(1, std::sync::atomic::Ordering::SeqCst))).ok();
+    let out = match scoped {
+        Some((delivery, n)) => state.db.enqueue_for_delivery(&delivery, &format!("{n}:{}", job.kind), job).await?,
+        None => state.db.enqueue(job).await?,
+    };
+    state.events.publish_raw(WAKE_CHANNEL, &serde_json::json!({"kind": out.0.kind, "id": out.0.id})).await;
+    Ok(out)
+}
+
 pub async fn enqueue_index(state: &AppState, repo_id: Uuid, mode: Option<&str>) -> Result<(Job, bool)> {
     let payload = serde_json::to_value(IndexPayload { repo_id, mode: mode.map(str::to_string) }).expect("json");
-    state.db.enqueue(&NewJob::new(INDEX_REPO, payload).dedupe(format!("index:{repo_id}")).priority(5)).await
+    enqueue(state, &NewJob::new(INDEX_REPO, payload).dedupe(format!("index:{repo_id}")).priority(5)).await
 }
 
 pub async fn enqueue_knowledge(state: &AppState, repo_id: Uuid) -> Result<(Job, bool)> {
-    state
-        .db
-        .enqueue(&NewJob::new(REBUILD_KNOWLEDGE, json!({"repo_id": repo_id})).dedupe(format!("knowledge:{repo_id}")))
-        .await
+    enqueue(state, &NewJob::new(REBUILD_KNOWLEDGE, json!({"repo_id": repo_id})).dedupe(format!("knowledge:{repo_id}"))).await
 }
 
 /// Create a queued review for the PR's current head and enqueue it. If a review of
@@ -81,10 +135,8 @@ pub async fn enqueue_knowledge(state: &AppState, repo_id: Uuid) -> Result<(Job, 
 pub async fn enqueue_review(state: &AppState, org_id: Option<Uuid>, pr: &PullRequestRow, trigger: &str) -> Result<(ReviewRow, Job, bool)> {
     let review = state.db.create_review(pr.id, pr.repo_id, &pr.head_sha, &pr.base_sha, trigger).await?;
     let payload = serde_json::to_value(ReviewPayload { review_id: review.id }).expect("json");
-    let (job, inserted) = state
-        .db
-        .enqueue(&NewJob::new(REVIEW_PR, payload).dedupe(format!("review:{}:{}", pr.id, pr.head_sha)).priority(10))
-        .await?;
+    let (job, inserted) =
+        enqueue(state, &NewJob::new(REVIEW_PR, payload).dedupe(format!("review:{}:{}", pr.id, pr.head_sha)).priority(10)).await?;
     if !inserted {
         state.db.delete_review(review.id).await?;
         let existing_id: Uuid = serde_json::from_value(job.payload["review_id"].clone())
@@ -99,30 +151,27 @@ pub async fn enqueue_review(state: &AppState, org_id: Option<Uuid>, pr: &PullReq
 
 pub async fn enqueue_review_by_number(state: &AppState, repo_id: Uuid, pr_number: i32, trigger: &str, force: bool) -> Result<(Job, bool)> {
     let payload = serde_json::to_value(ReviewByNumberPayload { repo_id, pr_number, trigger: trigger.into(), force }).expect("json");
-    state
-        .db
-        .enqueue(&NewJob::new(REVIEW_PR, payload).dedupe(format!("review-num:{repo_id}:{pr_number}")).priority(10))
-        .await
+    enqueue(state, &NewJob::new(REVIEW_PR, payload).dedupe(format!("review-num:{repo_id}:{pr_number}")).priority(10)).await
 }
 
 pub async fn enqueue_post(state: &AppState, review_id: Uuid) -> Result<(Job, bool)> {
-    state
-        .db
-        .enqueue(&NewJob::new(POST_REVIEW, json!({"review_id": review_id})).dedupe(format!("post:{review_id}")).priority(8))
-        .await
+    enqueue(state, &NewJob::new(POST_REVIEW, json!({"review_id": review_id})).dedupe(format!("post:{review_id}")).priority(8)).await
 }
 
 pub async fn enqueue_sync_installation(state: &AppState, integration_id: Uuid) -> Result<(Job, bool)> {
-    state
-        .db
-        .enqueue(
-            &NewJob::new(SYNC_INSTALLATION, json!({"integration_id": integration_id}))
-                .dedupe(format!("sync:{integration_id}"))
-                .priority(6),
-        )
-        .await
+    enqueue(
+        state,
+        &NewJob::new(SYNC_INSTALLATION, json!({"integration_id": integration_id})).dedupe(format!("sync:{integration_id}")).priority(6),
+    )
+    .await
+}
+
+/// One autofix per PR at a time: a second request while one runs gets the running job.
+pub async fn enqueue_autofix(state: &AppState, p: AutofixPayload) -> Result<(Job, bool)> {
+    let key = format!("autofix:{}:{}", p.repo_id, p.pr_number);
+    enqueue(state, &NewJob::new(AUTOFIX, serde_json::to_value(p).expect("json")).dedupe(key).priority(7).max_attempts(1)).await
 }
 
 pub async fn enqueue_reply(state: &AppState, p: ReplyPayload) -> Result<(Job, bool)> {
-    state.db.enqueue(&NewJob::new(REPLY_COMMAND, serde_json::to_value(p).expect("json")).priority(7)).await
+    enqueue(state, &NewJob::new(REPLY_COMMAND, serde_json::to_value(p).expect("json")).priority(7)).await
 }

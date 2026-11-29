@@ -113,9 +113,7 @@ pub fn chunk_file(parsed: &ParsedFile, source: &str) -> Vec<Chunk> {
     }
     let mut symbols: Vec<&Symbol> = parsed.symbols.iter().collect();
     // Outer symbols first at equal start so containment works.
-    symbols.sort_by(|a, b| {
-        a.location.lines.start.cmp(&b.location.lines.start).then(b.location.lines.end.cmp(&a.location.lines.end))
-    });
+    symbols.sort_by(|a, b| a.location.lines.start.cmp(&b.location.lines.start).then(b.location.lines.end.cmp(&a.location.lines.end)));
     let mut cutter = Cutter { path: &parsed.path, lines, out: Vec::new() };
     let n = cutter.lines.len() as u32;
     cutter.range(1, n, &symbols, None);

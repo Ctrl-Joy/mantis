@@ -22,6 +22,14 @@ pub fn verify_signature(secret: &[u8], body: &[u8], header: Option<&str>) -> boo
     mac.verify_slice(&sig).is_ok()
 }
 
+/// Constant-time byte comparison (length mismatch returns early; lengths are not secret).
+pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
 /// Compute the header value for a body (tests, local tooling).
 pub fn sign(secret: &[u8], body: &[u8]) -> String {
     let mut mac = Hmac::<Sha256>::new_from_slice(secret).expect("hmac accepts any key length");
@@ -130,6 +138,18 @@ pub struct Comment {
     #[serde(default)]
     pub body: String,
     pub user: Account,
+    /// GitHub's `author_association` (`OWNER`, `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`...).
+    #[serde(default)]
+    pub author_association: Option<String>,
+}
+
+impl Comment {
+    /// Whether the author belongs to the repository (owner, org member or
+    /// collaborator) rather than being an outside contributor. A valid webhook
+    /// signature authenticates GitHub, not the author's right to change settings.
+    pub fn author_is_maintainer(&self) -> bool {
+        matches!(self.author_association.as_deref(), Some("OWNER" | "MEMBER" | "COLLABORATOR"))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -149,12 +169,22 @@ pub struct ReviewComment {
     #[serde(default)]
     pub body: String,
     pub user: Account,
+    /// GitHub's `author_association`, as on [`Comment`].
+    #[serde(default)]
+    pub author_association: Option<String>,
     #[serde(default)]
     pub in_reply_to_id: Option<i64>,
     #[serde(default)]
     pub path: Option<String>,
     #[serde(default)]
     pub line: Option<u32>,
+}
+
+impl ReviewComment {
+    /// See [`Comment::author_is_maintainer`].
+    pub fn author_is_maintainer(&self) -> bool {
+        matches!(self.author_association.as_deref(), Some("OWNER" | "MEMBER" | "COLLABORATOR"))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -240,9 +270,7 @@ impl WebhookEvent {
     /// Parse by `X-GitHub-Event` name.
     pub fn parse(event: &str, body: &[u8]) -> Result<Self> {
         fn de<T: serde::de::DeserializeOwned>(event: &str, body: &[u8]) -> Result<Box<T>> {
-            serde_json::from_slice(body)
-                .map(Box::new)
-                .map_err(|e| MantisError::Invalid(format!("malformed {event} payload: {e}")))
+            serde_json::from_slice(body).map(Box::new).map_err(|e| MantisError::Invalid(format!("malformed {event} payload: {e}")))
         }
         Ok(match event {
             "ping" => WebhookEvent::Ping,
@@ -285,6 +313,14 @@ pub enum MantisCommand {
     Review,
     ReReview,
     Help,
+    /// `@mantis remember <rule>`: record a team rule for future reviews.
+    Remember(String),
+    /// `@mantis fix` (as a reply on a MANTIS comment: that finding) or
+    /// `@mantis fix all` (every open Medium+ finding of the latest review):
+    /// commit the fix to the pull request's branch.
+    Fix {
+        all: bool,
+    },
     Unknown(String),
 }
 
@@ -309,11 +345,22 @@ pub fn parse_command(body: &str, handle: &str) -> Option<MantisCommand> {
         if lower[line_start..start].trim_start().starts_with('>') {
             continue;
         }
-        let word: String = lower[end..]
-            .trim_start_matches([' ', '\t', ':', ','])
-            .chars()
-            .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
-            .collect();
+        let rest = &body[end..];
+        let trimmed = rest.trim_start_matches([' ', '\t', ':', ',']);
+        let word: String = trimmed.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-').collect::<String>().to_ascii_lowercase();
+        if word == "remember" {
+            let text: String = trimmed[word.len()..].trim_start_matches([' ', '\t', ':', ',']).trim().chars().take(1000).collect();
+            return Some(if text.is_empty() { MantisCommand::Help } else { MantisCommand::Remember(text) });
+        }
+        if word == "fix" || word == "autofix" {
+            let next: String = trimmed[word.len()..]
+                .trim_start_matches([' ', '\t', ':', ','])
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric())
+                .collect::<String>()
+                .to_ascii_lowercase();
+            return Some(MantisCommand::Fix { all: next == "all" });
+        }
         return Some(match word.as_str() {
             "review" => MantisCommand::Review,
             "re-review" | "rereview" | "retry" => MantisCommand::ReReview,
@@ -334,14 +381,35 @@ pub fn help_text(handle: &str) -> String {
          | Command | What it does |\n|---|---|\n\
          | `@{handle} review` | Review the latest commit of this pull request |\n\
          | `@{handle} re-review` | Re-run the review even if this commit was already reviewed |\n\
+         | `@{handle} remember <rule>` | Remember a team rule for future reviews (e.g. `@{handle} remember we don't enforce naming in tests`) |\n\
+         | `@{handle} fix` | Reply this on a MANTIS comment to commit its fix to this branch (GitHub, same-repository branches) |\n\
+         | `@{handle} fix all` | Commit fixes for every open Medium+ finding of the latest review |\n\
          | `@{handle} help` | Show this message |\n\n\
-         React with :+1: / :-1: on MANTIS comments to tune which kinds of comments you get."
+         React with :+1: / :-1: on MANTIS comments to tune which kinds of comments you get; \
+         reply to a comment to say why."
     )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_repository_members_are_maintainers() {
+        let c = |assoc: Option<&str>| -> Comment {
+            let mut v = serde_json::json!({"id": 1, "body": "@mantis remember x", "user": {"login": "u"}});
+            if let Some(a) = assoc {
+                v["author_association"] = a.into();
+            }
+            serde_json::from_value(v).unwrap()
+        };
+        for a in ["OWNER", "MEMBER", "COLLABORATOR"] {
+            assert!(c(Some(a)).author_is_maintainer(), "{a}");
+        }
+        for a in [Some("CONTRIBUTOR"), Some("FIRST_TIME_CONTRIBUTOR"), Some("NONE"), None] {
+            assert!(!c(a).author_is_maintainer(), "{a:?}");
+        }
+    }
 
     #[test]
     fn signature_vectors() {
@@ -362,10 +430,22 @@ mod tests {
     #[test]
     fn commands() {
         assert_eq!(parse_command("@mantis review", "mantis"), Some(MantisCommand::Review));
+        assert_eq!(parse_command("@mantis fix", "mantis"), Some(MantisCommand::Fix { all: false }));
+        assert_eq!(parse_command("please @mantis fix this one", "mantis"), Some(MantisCommand::Fix { all: false }));
+        assert_eq!(parse_command("@mantis fix all", "mantis"), Some(MantisCommand::Fix { all: true }));
+        assert_eq!(parse_command("@Mantis: Fix ALL please", "mantis"), Some(MantisCommand::Fix { all: true }));
+        assert_eq!(parse_command("@mantis autofix", "mantis"), Some(MantisCommand::Fix { all: false }));
+        assert_eq!(parse_command("@mantis fixall", "mantis"), Some(MantisCommand::Unknown("fixall".into())));
+        assert_eq!(parse_command("> @mantis fix all\nthanks", "mantis"), None, "quoted commands are ignored");
         assert_eq!(parse_command("hey @MANTIS: re-review please", "mantis"), Some(MantisCommand::ReReview));
         assert_eq!(parse_command("thanks @mantis", "mantis"), Some(MantisCommand::Help));
         assert_eq!(parse_command("@mantis help", "@mantis"), Some(MantisCommand::Help));
         assert_eq!(parse_command("@mantis deploy", "mantis"), Some(MantisCommand::Unknown("deploy".into())));
+        assert_eq!(
+            parse_command("@mantis remember: We don't enforce naming in tests", "mantis"),
+            Some(MantisCommand::Remember("We don't enforce naming in tests".into()))
+        );
+        assert_eq!(parse_command("@mantis remember", "mantis"), Some(MantisCommand::Help));
         assert_eq!(parse_command("@mantisbot review", "mantis"), None);
         assert_eq!(parse_command("@mantis-bot review", "mantis"), None);
         assert_eq!(parse_command("email me@mantis.dev", "mantis"), None);

@@ -10,13 +10,14 @@ members = [
     "crates/mantis-db",
     "crates/mantis-integrations",
     "crates/mantis-server",
+    "crates/mantis-bench",
 ]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"
-rust-version = "1.80"
+rust-version = "1.95"
 
 [workspace.dependencies]
 mantis-core = { path = "crates/mantis-core" }
@@ -27,6 +28,7 @@ mantis-agents = { path = "crates/mantis-agents" }
 mantis-sandbox = { path = "crates/mantis-sandbox" }
 mantis-db = { path = "crates/mantis-db" }
 mantis-integrations = { path = "crates/mantis-integrations" }
+mantis-server = { path = "crates/mantis-server" }
 
 tokio = { version = "1", features = ["full"] }
 tokio-util = { version = "0.7", features = ["rt"] }

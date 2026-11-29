@@ -1,0 +1,143 @@
+id = "ho-ts-clean-param-rename-001"
+language = "typescript"
+kind = "clean"
+title = "Rename listUsers option limit to pageSize"
+description = "`listUsers` is keyset-paginated, and `limit` kept being read as a cap on the total number of users returned. The option is renamed to `pageSize`; behaviour is unchanged. Both callers are updated. The admin API's `limit` query parameter keeps its name for compatibility."
+
+[[files]]
+path = "src/users/list.ts"
+base = '''
+import { db } from "../db";
+
+export interface User {
+  id: number;
+  email: string;
+  createdAt: Date;
+}
+
+export interface ListUsersOptions {
+  limit?: number;
+  afterId?: number;
+}
+
+const MAX_PAGE_SIZE = 500;
+
+export async function listUsers({ limit = 50, afterId = 0 }: ListUsersOptions = {}): Promise<User[]> {
+  const take = Math.min(Math.max(Math.trunc(limit), 1), MAX_PAGE_SIZE);
+  return db.query<User>(
+    'SELECT id, email, created_at AS "createdAt" FROM users WHERE id > $1 ORDER BY id LIMIT $2',
+    [afterId, take],
+  );
+}
+'''
+head = '''
+import { db } from "../db";
+
+export interface User {
+  id: number;
+  email: string;
+  createdAt: Date;
+}
+
+export interface ListUsersOptions {
+  /** Users per page (1-500). Pages are keyed by `afterId`, the last id of the previous page. */
+  pageSize?: number;
+  afterId?: number;
+}
+
+const MAX_PAGE_SIZE = 500;
+
+export async function listUsers({ pageSize = 50, afterId = 0 }: ListUsersOptions = {}): Promise<User[]> {
+  const take = Math.min(Math.max(Math.trunc(pageSize), 1), MAX_PAGE_SIZE);
+  return db.query<User>(
+    'SELECT id, email, created_at AS "createdAt" FROM users WHERE id > $1 ORDER BY id LIMIT $2',
+    [afterId, take],
+  );
+}
+'''
+
+[[files]]
+path = "src/routes/adminUsers.ts"
+base = '''
+import { Router } from "express";
+import { requireAdmin } from "../middleware/auth";
+import { listUsers } from "../users/list";
+
+export const adminUsersRouter = Router();
+
+adminUsersRouter.get("/admin/users", requireAdmin, async (req, res, next) => {
+  try {
+    const users = await listUsers({
+      limit: Number(req.query.limit) || 50,
+      afterId: Number(req.query.after) || 0,
+    });
+    const nextAfter = users.length > 0 ? users[users.length - 1].id : null;
+    res.json({ users, nextAfter });
+  } catch (err) {
+    next(err);
+  }
+});
+'''
+head = '''
+import { Router } from "express";
+import { requireAdmin } from "../middleware/auth";
+import { listUsers } from "../users/list";
+
+export const adminUsersRouter = Router();
+
+adminUsersRouter.get("/admin/users", requireAdmin, async (req, res, next) => {
+  try {
+    const users = await listUsers({
+      pageSize: Number(req.query.limit) || 50,
+      afterId: Number(req.query.after) || 0,
+    });
+    const nextAfter = users.length > 0 ? users[users.length - 1].id : null;
+    res.json({ users, nextAfter });
+  } catch (err) {
+    next(err);
+  }
+});
+'''
+
+[[files]]
+path = "src/jobs/exportUsers.ts"
+base = '''
+import { listUsers } from "../users/list";
+
+/** Stream every user as `id,email,createdAt` lines. Returns the number written. */
+export async function exportAllUsers(write: (line: string) => Promise<void>): Promise<number> {
+  let afterId = 0;
+  let count = 0;
+  for (;;) {
+    const page = await listUsers({ limit: 500, afterId });
+    if (page.length === 0) {
+      return count;
+    }
+    for (const u of page) {
+      await write(`${u.id},${u.email},${u.createdAt.toISOString()}\n`);
+      count++;
+    }
+    afterId = page[page.length - 1].id;
+  }
+}
+'''
+head = '''
+import { listUsers } from "../users/list";
+
+/** Stream every user as `id,email,createdAt` lines. Returns the number written. */
+export async function exportAllUsers(write: (line: string) => Promise<void>): Promise<number> {
+  let afterId = 0;
+  let count = 0;
+  for (;;) {
+    const page = await listUsers({ pageSize: 500, afterId });
+    if (page.length === 0) {
+      return count;
+    }
+    for (const u of page) {
+      await write(`${u.id},${u.email},${u.createdAt.toISOString()}\n`);
+      count++;
+    }
+    afterId = page[page.length - 1].id;
+  }
+}
+'''

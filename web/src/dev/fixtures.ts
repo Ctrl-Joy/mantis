@@ -1,6 +1,6 @@
 /**
- * FAKE FIXTURE DATA — for vitest unit tests and the Playwright smoke script
- * (e2e/smoke.mjs) ONLY. Nothing in the application imports this module, and a
+ * FAKE FIXTURE DATA — for vitest unit tests and the Playwright suite
+ * (e2e/*.spec.ts via e2e/support.ts) ONLY. Nothing in the application imports this module, and a
  * unit test (src/test/no-fixtures-in-app.test.ts) enforces that, so it can
  * never reach the production bundle. Every name here is invented.
  */
@@ -10,19 +10,26 @@ import type {
   AiSettings,
   AnalyticsOverview,
   ChangeSet,
+  FeedbackTuning,
   FileDiff,
+  FindingFix,
   FindingListItem,
   FindingRecord,
+  Hunk,
   GraphResponse,
   IndexRun,
   IntegrationsResponse,
   Job,
   KnowledgeDoc,
+  LearningStat,
   Me,
   Member,
   PullRequest,
+  PrSizeReport,
   Repository,
+  RepositoryDetail,
   Review,
+  ReviewConfig,
   Rule,
   Symbol,
   TestRun,
@@ -43,8 +50,11 @@ export const ids = {
   repoWeb: uuid(11),
   pr42: uuid(20),
   pr41: uuid(21),
+  /** Large PR whose review carries a size report with a suggested split. */
+  pr44: uuid(24),
   review: uuid(30),
   reviewOld: uuid(31),
+  reviewLarge: uuid(34),
   f1: uuid(40),
   f2: uuid(41),
   f3: uuid(42),
@@ -464,9 +474,102 @@ export const review: Review = {
   created_at: ago(20.2),
   findings: [...findings, ...rejected],
   tasks,
+  size_report: { lines: 15, additions: 11, deletions: 4, files: 3, excluded_files: 0, bucket: "XS", large: false, split: [] },
 };
 
-export const reviewOld: Review = { ...review, id: ids.reviewOld, head_sha: "aaaabbbbccccdddd", status: "succeeded", merge_score: 2, created_at: ago(60 * 5), finished_at: ago(60 * 5 - 1), findings: [], tasks: [] };
+// Recorded before size reports existed (migration 0004): no size_report.
+export const reviewOld: Review = { ...review, id: ids.reviewOld, head_sha: "aaaabbbbccccdddd", status: "succeeded", merge_score: 2, created_at: ago(60 * 5), finished_at: ago(60 * 5 - 1), findings: [], tasks: [], size_report: null };
+
+export const largeSizeReport: PrSizeReport = {
+  lines: 688,
+  additions: 540,
+  deletions: 148,
+  files: 13,
+  excluded_files: 1,
+  bucket: "L",
+  large: true,
+  split: [
+    { title: "`src/billing`", files: ["src/billing/mod.rs", "src/billing/invoice.rs", "src/billing/rounding.rs", "src/billing/tax.rs", "tests/billing_test.rs"], lines: 302, depends_on: [], pathspecs: ["src/billing/**", "tests/billing_test.rs"] },
+    { title: "`src/db`", files: ["src/db/mod.rs", "src/db/invoices.rs", "migrations/0007_invoices.sql"], lines: 164, depends_on: [0], pathspecs: ["src/db/**", "migrations/0007_invoices.sql"] },
+    { title: "`src/api`", files: ["src/api/mod.rs", "src/api/invoices.rs", "src/api/handlers.rs", "src/lib.rs", "tests/invoices_api_test.rs"], lines: 222, depends_on: [0, 1], pathspecs: ["src/api/**", "src/lib.rs", "tests/invoices_api_test.rs"] },
+  ],
+};
+
+// PR #44's diff: 14 files whose totals match the PR header (552+/149-) and the size
+// report (540+/148- across 13 counted files; Cargo.lock is excluded as a lock file).
+const CODE_POOL = [
+  "    let total = items.iter().map(|i| i.amount_cents).sum::<i64>();",
+  "    if total < 0 {",
+  "        return Err(BillingError::NegativeTotal(total));",
+  "    }",
+  "    let tax = tax::for_region(&invoice.region, total)?;",
+  "    Ok(Invoice { id, customer_id, total, tax, issued_at: Utc::now() })",
+  "}",
+  "",
+  "#[derive(Debug, Clone, Serialize, Deserialize)]",
+  "pub struct InvoiceLine { pub sku: String, pub quantity: u32, pub amount_cents: i64 }",
+  "pub fn round_half_even(cents: i64, places: u32) -> i64 {",
+  "    let factor = 10_i64.pow(places);",
+  "    let rem = cents % factor;",
+  "    sqlx::query_as!(InvoiceRow, \"SELECT * FROM invoices WHERE customer_id = $1\", customer_id)",
+  "        .fetch_all(pool)",
+  "        .await?;",
+];
+function synthDiff(path: string, change: FileDiff["change"], additions: number, deletions: number, oldPath: string | null = null): FileDiff {
+  const lines: Hunk["lines"] = [];
+  for (let i = 0; i < deletions; i++) lines.push({ kind: "removed", old_line: i + 1, new_line: null, content: CODE_POOL[(i * 7) % CODE_POOL.length]! });
+  for (let i = 0; i < additions; i++) lines.push({ kind: "added", old_line: null, new_line: i + 1, content: CODE_POOL[i % CODE_POOL.length]! });
+  const hunk: Hunk = {
+    old_start: deletions ? 1 : 0,
+    old_lines: deletions,
+    new_start: additions ? 1 : 0,
+    new_lines: additions,
+    header: `@@ -${deletions ? 1 : 0},${deletions} +${additions ? 1 : 0},${additions} @@`,
+    lines,
+  };
+  return { path, old_path: oldPath, change, is_binary: false, additions, deletions, hunks: [hunk] };
+}
+
+export const largeDiff: ChangeSet = {
+  base_sha: diff.base_sha,
+  head_sha: "beefcafe00112233445566778899aabbccddeeff",
+  files: [
+    synthDiff("src/billing/mod.rs", "added", 24, 0),
+    synthDiff("src/billing/invoice.rs", "renamed", 148, 40, "src/invoices.rs"),
+    synthDiff("src/billing/rounding.rs", "added", 38, 0),
+    synthDiff("src/billing/tax.rs", "added", 32, 0),
+    synthDiff("tests/billing_test.rs", "added", 20, 0),
+    synthDiff("src/db/mod.rs", "modified", 6, 2),
+    synthDiff("src/db/invoices.rs", "added", 110, 0),
+    synthDiff("migrations/0007_invoices.sql", "added", 46, 0),
+    synthDiff("src/api/mod.rs", "modified", 4, 1),
+    synthDiff("src/api/invoices.rs", "added", 72, 0),
+    synthDiff("src/api/handlers.rs", "modified", 8, 102),
+    synthDiff("src/lib.rs", "modified", 2, 3),
+    synthDiff("tests/invoices_api_test.rs", "added", 30, 0),
+    synthDiff("Cargo.lock", "modified", 12, 1),
+  ],
+};
+
+export const reviewLarge: Review = {
+  ...review,
+  id: ids.reviewLarge,
+  pr_id: ids.pr44,
+  head_sha: "beefcafe00112233445566778899aabbccddeeff",
+  base_sha: diff.base_sha,
+  summary: "Moves invoice logic into a new `billing` module, adds an `invoices` table and exposes it over a new `/invoices` API.\n\nNo findings passed validation.",
+  file_summaries: [],
+  merge_score: 4,
+  diagram: null,
+  stats: { ...review.stats, files_reviewed: 13, agent_tasks: 11, tasks_failed: 0, candidates: 3, rejected_by_validation: 3, runtime_reproduced: 0 },
+  created_at: ago(35),
+  started_at: ago(35),
+  finished_at: ago(33),
+  findings: [],
+  rejected: [],
+  tasks: [],
+  size_report: largeSizeReport,
+};
 
 export const testRuns: TestRun[] = [
   { id: ids.run1, review_id: ids.review, repo_id: ids.repoApi, finding_fingerprint: "a1b2c3d4e5f60718", kind: "reproduction", image: "rust:1-slim", command: "cargo test --test repro_sqli", generated_code: '#[tokio::test]\nasync fn repro_sqli() {\n    let pool = test_pool().await;\n    seed_users(&pool, 3).await;\n    let rows = find_by_login(&pool, "\' OR \'1\'=\'1").await.unwrap();\n    assert!(rows.is_none(), "expected no match");\n}\n', status: "failed", exit_code: 101, stdout: "running 1 test\ntest repro_sqli ... FAILED\n", stderr: "thread 'repro_sqli' panicked at tests/repro_sqli.rs:6:5:\nexpected no match, got Some(User { id: 1, login: \"alice\" })\n", blocker: null, duration_ms: 18110, created_at: ago(19.8), finished_at: ago(19.5) },
@@ -478,6 +581,7 @@ export const pulls: PullRequest[] = [
   { id: ids.pr42, repo_id: ids.repoApi, repo: { id: ids.repoApi, provider: "github", owner: "example", name: "fixture-api" }, number: 42, title: "Simplify user lookup and admin endpoints", body: "", author: "fixture-contributor", base_ref: "main", head_ref: "feat/user-lookup", base_sha: diff.base_sha, head_sha: diff.head_sha, state: "open", draft: false, url: "https://github.com/example/fixture-api/pull/42", labels: [], additions: 11, deletions: 4, changed_files: 3, opened_at: ago(60), updated_at: ago(19), latest_review: { id: ids.review, status: "succeeded", merge_score: 1, finding_counts: { critical: 1, high: 1, medium: 1, low: 1 }, providers: ["mock:deterministic"], created_at: ago(20) } },
   { id: ids.pr41, repo_id: ids.repoApi, repo: { id: ids.repoApi, provider: "github", owner: "example", name: "fixture-api" }, number: 41, title: "Add invoice rounding helper", body: "", author: "another-dev", base_ref: "main", head_ref: "fix/rounding", base_sha: "x", head_sha: "y", state: "open", draft: false, url: null, labels: [], additions: 40, deletions: 2, changed_files: 2, opened_at: ago(300), updated_at: ago(200), latest_review: { id: uuid(32), status: "succeeded", merge_score: 4, finding_counts: { low: 2 }, providers: ["mock:deterministic"], created_at: ago(210) } },
   { id: uuid(22), repo_id: ids.repoWeb, repo: { id: ids.repoWeb, provider: "local", owner: "local", name: "fixture-web" }, number: 3, title: "Review feature/settings → main", body: "", author: "fixture-dev", base_ref: "main", head_ref: "feature/settings", base_sha: "x", head_sha: "z", state: "open", draft: false, url: null, labels: [], additions: 120, deletions: 30, changed_files: 9, opened_at: ago(10), updated_at: ago(2), latest_review: { id: uuid(33), status: "running", merge_score: null, finding_counts: {}, providers: [], created_at: ago(2) } },
+  { id: ids.pr44, repo_id: ids.repoApi, repo: { id: ids.repoApi, provider: "github", owner: "example", name: "fixture-api" }, number: 44, title: "Move billing into its own module with an invoices API", body: "", author: "another-dev", base_ref: "main", head_ref: "feat/billing-module", base_sha: diff.base_sha, head_sha: "beefcafe00112233445566778899aabbccddeeff", state: "open", draft: false, url: "https://github.com/example/fixture-api/pull/44", labels: [], additions: 552, deletions: 149, changed_files: 14, opened_at: ago(50), updated_at: ago(33), latest_review: { id: ids.reviewLarge, status: "succeeded", merge_score: 4, finding_counts: {}, providers: ["mock:deterministic"], created_at: ago(35) } },
   { id: uuid(23), repo_id: ids.repoApi, repo: { id: ids.repoApi, provider: "github", owner: "example", name: "fixture-api" }, number: 40, title: "Bump tokio", body: "", author: "deps-bot", base_ref: "main", head_ref: "deps/tokio", base_sha: "x", head_sha: "w", state: "open", draft: true, url: null, labels: [], additions: 2, deletions: 2, changed_files: 1, opened_at: ago(900), updated_at: ago(900), latest_review: null },
 ];
 
@@ -534,6 +638,8 @@ export const rules: Rule[] = [
   { id: uuid(50), repo_id: null, text: "All database access must go through the repository layer in src/db; handlers never build SQL.", scope: ["src/api/**"], severity: "high", enabled: true, origin: "user", hits: 12 },
   { id: uuid(51), repo_id: ids.repoApi, text: "Every /admin route must take the RequireAdmin extractor.", scope: ["src/api/handlers.rs"], severity: "critical", enabled: true, origin: "instruction_file", hits: 3 },
   { id: uuid(52), repo_id: ids.repoWeb, text: "Prefer named exports in React components.", scope: ["web/src/**/*.tsx"], severity: "low", enabled: false, origin: "learned", hits: 0 },
+  // From an `@mantis remember …` comment on a pull request.
+  { id: uuid(53), repo_id: ids.repoApi, text: "unwrap() on configuration read at startup in src/main.rs is fine; do not flag it.", scope: ["src/main.rs"], severity: "info", enabled: true, origin: "learned", hits: 4 },
 ];
 
 export const knowledge: KnowledgeDoc[] = [
@@ -543,14 +649,134 @@ export const knowledge: KnowledgeDoc[] = [
   { id: uuid(153), slug: "instructions:AGENTS.md", kind: "instructions", title: "AGENTS.md", generated_by: "static", source_sha: "9f3c2a1b7e6d", updated_at: ago(42), content: "# Agent instructions\n\nRun `cargo test` before committing." },
 ];
 
-export const settings = { strictness: "medium", maxComments: 25 };
+export const settings: Partial<ReviewConfig> = {
+  strictness: "medium",
+  profile: "chill",
+  maxComments: 20,
+  fixLinks: true,
+  missingTests: "summary",
+  largePrLines: 500,
+  largePrFiles: 10,
+  skipReviewAboveLines: 0,
+  resolveFixedThreads: true,
+  autofix: true,
+};
 
-/** Resolves a fake API response for the smoke script. Returns null for unknown routes. */
+// ───── feedback learning (GET /repos/:id) ─────
+
+export const learning: LearningStat[] = [
+  { repo_id: ids.repoApi, category: "style", made: 9, addressed: 1, upvotes: 0, downvotes: 4 },
+  { repo_id: ids.repoApi, category: "missing_tests", made: 6, addressed: 1, upvotes: 1, downvotes: 1 },
+  { repo_id: ids.repoApi, category: "error_handling", made: 8, addressed: 6, upvotes: 3, downvotes: 0 },
+  { repo_id: ids.repoApi, category: "injection", made: 3, addressed: 3, upvotes: 2, downvotes: 0 },
+  { repo_id: ids.repoApi, category: "performance", made: 4, addressed: 2, upvotes: 1, downvotes: 1 },
+  { repo_id: ids.repoApi, category: "logic_error", made: 5, addressed: 0, upvotes: 0, downvotes: 3 },
+];
+
+export const feedbackTuning: FeedbackTuning = {
+  rejected: [
+    { category: "style", title: "Prefer `if let` over `match` with a single arm", path: "src/api/handlers.rs", reason: "We don't enforce this; rustfmt and clippy cover style." },
+    { category: "missing_tests", title: "No unit test for the new CLI flag", path: "src/bin/migrate.rs", reason: null },
+    { category: "style", title: "Line exceeds 100 characters", path: "src/db/pool.rs", reason: "Not our convention" },
+  ],
+  endorsed: [
+    { category: "error_handling", title: "Database error silently discarded", path: "src/db/users.rs", reason: "Exactly the kind of bug we miss" },
+    { category: "injection", title: "SQL built with format! and executed", path: "src/db/users.rs", reason: null },
+  ],
+};
+
+/** GET /repos/:id: the repository plus effective settings and feedback learning. */
+export function repoDetail(id: string): RepositoryDetail {
+  const repo = repos.find((x) => x.id === id) ?? repos[0]!;
+  const api = repo.id === ids.repoApi;
+  return {
+    ...repo,
+    latest_index_run: api ? indexRuns[0]! : null,
+    effective_settings: { ...settings, ...repo.settings },
+    learning: api ? learning : [],
+    // style + missing_tests are ignored/net-downvoted; logic_error is downvoted but never suppressible.
+    suppressed_categories: api ? ["style", "missing_tests"] : [],
+    feedback_tuning: api ? feedbackTuning : { rejected: [], endorsed: [] },
+  };
+}
+
+// ───── fix hand-off (GET /findings/:id/fix) ─────
+
+const urlEncode = (s: string) => encodeURIComponent(s).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+
+const PATCHES: Record<string, string> = {
+  [ids.f1]: [
+    "--- a/src/db/users.rs",
+    "+++ b/src/db/users.rs",
+    "@@ -3,8 +3,7 @@",
+    " ",
+    " /// Look up a user by login. Returns None when no row matches.",
+    " pub async fn find_by_login(pool: &Pool, login: &str) -> Result<Option<User>> {",
+    `-    let sql = format!("SELECT id, login, email FROM users WHERE login = '{}'", login);`,
+    "-    let row = pool.query_opt(&sql).await?;",
+    '+    let row = pool.query_opt("SELECT id, login, email FROM users WHERE login = $1", &[&login]).await?;',
+    "     Ok(row.map(User::from_row))",
+    " }",
+    " ",
+    "",
+  ].join("\n"),
+  [ids.f2]: [
+    "--- a/src/api/handlers.rs",
+    "+++ b/src/api/handlers.rs",
+    "@@ -87,7 +87,7 @@",
+    " ",
+    " ",
+    ' #[get("/admin/users/:login")]',
+    "-pub async fn admin_lookup(State(s): State<App>, Path(login): Path<String>) -> Response {",
+    "+pub async fn admin_lookup(State(s): State<App>, _admin: RequireAdmin, Path(login): Path<String>) -> Response {",
+    "     for _ in 0..3 {",
+    "         let _ = users::find_by_login(&s.pool, &login).await;",
+    "     }",
+    "",
+  ].join("\n"),
+};
+
+/** Mirrors `finding_fix` in the server: f1/f2 carry a patch, f3/f4 do not. */
+export function findingFix(id: string): FindingFix | null {
+  const f = [...findings, ...rejected].find((x) => x.id === id);
+  if (!f) return null;
+  const loc = f.location.lines.start === f.location.lines.end ? `${f.location.path}:${f.location.lines.start}` : `${f.location.path}:${f.location.lines.start}-${f.location.lines.end}`;
+  const prompt = [
+    `Fix this issue found by MANTIS code review in example/fixture-api (branch \`${pulls[0]!.head_ref}\`).`,
+    "",
+    `Issue: ${f.title}`,
+    `Severity: ${f.severity[0]!.toUpperCase()}${f.severity.slice(1)}`,
+    `Location: ${loc}`,
+    "",
+    "Details:",
+    f.body,
+    ...(f.suggested_fix ? ["", `Suggested fix: ${f.suggested_fix.description}`] : []),
+    "",
+    "Make the smallest change that fixes the issue. Verify the issue is real first; if it is not, explain why instead of changing code.",
+  ].join("\n");
+  return {
+    finding_id: id,
+    prompt,
+    cursor_url: `cursor://anysphere.cursor-deeplink/prompt?text=${urlEncode(prompt)}`,
+    cursor_web_url: `https://cursor.com/link/prompt?text=${urlEncode(prompt)}`,
+    claude_code_command: `claude '${prompt.replace(/'/g, "'\\''")}'`,
+    patch: PATCHES[id] ?? null,
+    patch_filename: `mantis-fix-${id.replace(/-/g, "").slice(0, 8)}.patch`,
+    branch: pulls[0]!.head_ref,
+    head_sha: diff.head_sha,
+  };
+}
+
+/** Resolves a fake API response for the Playwright suite. Returns null for unknown routes. */
 export function resolveFixture(method: string, pathname: string, search: URLSearchParams): { status: number; body: unknown } | null {
   const p = pathname.replace(/^\/api/, "");
   const ok = (body: unknown) => ({ status: 200, body });
   if (method !== "GET") {
     if (p === "/auth/dev-login") return ok(me);
+    if (method === "DELETE" && /^\/repos\/[^/]+\/learning$/.test(p)) {
+      const scope = search.get("scope") ?? "feedback";
+      return ok({ scope, removed: { feedback: scope === "rules" ? 0 : 23, stats: scope === "rules" ? 0 : 6, rules: scope === "feedback" ? 0 : 1 } });
+    }
     return ok({ ok: true, id: uuid(999) });
   }
   const m = (re: RegExp) => p.match(re);
@@ -568,7 +794,7 @@ export function resolveFixture(method: string, pathname: string, search: URLSear
   if (p === "/analytics/overview") return ok(overview);
   if (p === "/analytics/timeseries") return ok(timeseries(search.get("metric") ?? "reviews", Number(search.get("days") ?? 30)));
   let r: RegExpMatchArray | null;
-  if ((r = m(/^\/repos\/([^/]+)$/))) return ok(repos.find((x) => x.id === r![1]) ?? repos[0]);
+  if ((r = m(/^\/repos\/([^/]+)$/))) return ok(repoDetail(r[1]!));
   if (m(/^\/repos\/[^/]+\/index-runs$/)) return ok(indexRuns);
   if (m(/^\/repos\/[^/]+\/tree$/)) return ok(tree);
   if (m(/^\/repos\/[^/]+\/file$/)) return ok({ path: search.get("path"), language: "rust", content: usersRs, line_count: usersRs.split("\n").length });
@@ -578,9 +804,13 @@ export function resolveFixture(method: string, pathname: string, search: URLSear
   if (m(/^\/repos\/[^/]+\/knowledge$/)) return ok(knowledge.map(({ content: _c, ...rest }) => rest));
   if ((r = m(/^\/repos\/[^/]+\/knowledge\/(.+)$/))) return ok(knowledge.find((k) => k.slug === decodeURIComponent(r![1]!)) ?? knowledge[0]);
   if ((r = m(/^\/pulls\/([^/]+)$/))) return ok(pulls.find((x) => x.id === r![1]) ?? pulls[0]);
-  if (m(/^\/pulls\/[^/]+\/diff$/)) return ok(diff);
-  if (m(/^\/pulls\/[^/]+\/reviews$/)) return ok([review, reviewOld]);
-  if (m(/^\/reviews\/[^/]+$/)) return ok(review);
+  if ((r = m(/^\/pulls\/([^/]+)\/diff$/))) return ok(r[1] === ids.pr44 ? largeDiff : diff);
+  if ((r = m(/^\/pulls\/([^/]+)\/reviews$/))) return ok(r[1] === ids.pr44 ? [reviewLarge] : [review, reviewOld]);
+  if ((r = m(/^\/reviews\/([^/]+)$/))) return ok([review, reviewOld, reviewLarge].find((x) => x.id === r![1]) ?? review);
+  if ((r = m(/^\/findings\/([^/]+)\/fix$/))) {
+    const fx = findingFix(r[1]!);
+    return fx ? ok(fx) : { status: 404, body: { error: { code: "not_found", message: "finding not found" } } };
+  }
   if (m(/^\/reviews\/[^/]+\/test-runs$/)) return ok(testRuns);
   if ((r = m(/^\/reviews\/[^/]+\/tasks\/([^/]+)\/events$/))) return ok(taskEvents.map((e) => ({ ...e, task_id: r![1] })));
   if ((r = m(/^\/test-runs\/([^/]+)$/))) return ok(testRuns.find((t) => t.id === r![1]));

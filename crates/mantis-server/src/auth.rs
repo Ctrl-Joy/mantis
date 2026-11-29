@@ -92,10 +92,8 @@ pub fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
 
 pub fn set_cookie(state: &AppState, name: &str, value: &str, max_age_secs: i64) -> HeaderValue {
     let secure = if state.cfg.cookie_secure { "; Secure" } else { "" };
-    HeaderValue::from_str(&format!(
-        "{name}={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age_secs}{secure}"
-    ))
-    .expect("valid cookie header")
+    HeaderValue::from_str(&format!("{name}={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age_secs}{secure}"))
+        .expect("valid cookie header")
 }
 
 impl FromRequestParts<AppState> for Auth {
@@ -104,11 +102,7 @@ impl FromRequestParts<AppState> for Auth {
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
         let token = cookie_value(&parts.headers, SESSION_COOKIE).ok_or_else(|| ApiError::unauthorized("not logged in"))?;
         let hash = sha256_hex(&token);
-        let session = state
-            .db
-            .get_session(&hash)
-            .await?
-            .ok_or_else(|| ApiError::unauthorized("session expired"))?;
+        let session = state.db.get_session(&hash).await?.ok_or_else(|| ApiError::unauthorized("session expired"))?;
         let user = state.db.get_user(session.user_id).await?;
         let orgs = state.db.user_orgs(user.id).await?;
         let (org, role) = session
@@ -140,10 +134,7 @@ pub async fn origin_guard(State(state): State<AppState>, req: axum::extract::Req
 async fn start_session(state: &AppState, user: &UserRow, org: Option<uuid::Uuid>) -> ApiResult<HeaderValue> {
     let token = random_token();
     let ttl = state.cfg.session_ttl_hours.max(1);
-    state
-        .db
-        .create_session(&sha256_hex(&token), user.id, org, chrono::Utc::now() + chrono::Duration::hours(ttl))
-        .await?;
+    state.db.create_session(&sha256_hex(&token), user.id, org, chrono::Utc::now() + chrono::Duration::hours(ttl)).await?;
     Ok(set_cookie(state, SESSION_COOKIE, &token, ttl * 3600))
 }
 
@@ -167,9 +158,11 @@ pub async fn me(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<MeR
     Ok(Json(MeResponse { user: auth.user, org: auth.org, role: auth.role, orgs, auth_mode: state.cfg.auth_mode }))
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Default, validator::Validate)]
 pub struct DevLoginBody {
+    #[validate(length(min = 1, max = 64))]
     pub login: Option<String>,
+    #[validate(length(max = 200))]
     pub name: Option<String>,
 }
 
@@ -192,7 +185,9 @@ pub async fn dev_login(State(state): State<AppState>, OptJson(body): OptJson<Dev
         Some(o) => o,
         None => match state.db.create_org("Local", "local").await {
             Ok(o) => o,
-            Err(mantis_core::MantisError::Conflict(_)) => state.db.get_org_by_slug("local").await?.ok_or_else(|| ApiError::internal("org race"))?,
+            Err(mantis_core::MantisError::Conflict(_)) => {
+                state.db.get_org_by_slug("local").await?.ok_or_else(|| ApiError::internal("org race"))?
+            }
             Err(e) => return Err(e.into()),
         },
     };
@@ -229,10 +224,13 @@ pub async fn github_login(State(state): State<AppState>) -> ApiResult<Response> 
     Ok(resp)
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, validator::Validate)]
 pub struct CallbackQuery {
+    #[validate(length(max = 512))]
     pub code: Option<String>,
+    #[validate(length(max = 512))]
     pub state: Option<String>,
+    #[validate(length(max = 512))]
     pub error: Option<String>,
 }
 

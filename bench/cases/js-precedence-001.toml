@@ -1,0 +1,59 @@
+id = "js-precedence-001"
+language = "javascript"
+kind = "bug"
+title = "Add optional gift wrapping at checkout"
+description = "Customers can now tick \"gift wrap\" at checkout for a flat fee. Adds the fee to the order total and shows it in the summary."
+
+[[files]]
+path = "shop/checkout/total.js"
+base = '''
+// Order total calculation. All amounts are integer cents.
+export const STANDARD_SHIPPING_CENTS = 499;
+export const EXPRESS_SHIPPING_CENTS = 1299;
+
+export function subtotalCents(order) {
+  return order.items.reduce((sum, item) => sum + item.priceCents * item.qty, 0);
+}
+
+export function shippingCents(order) {
+  return order.express ? EXPRESS_SHIPPING_CENTS : STANDARD_SHIPPING_CENTS;
+}
+
+export function orderTotalCents(order) {
+  return subtotalCents(order) + shippingCents(order);
+}
+'''
+head = '''
+// Order total calculation. All amounts are integer cents.
+export const STANDARD_SHIPPING_CENTS = 499;
+export const EXPRESS_SHIPPING_CENTS = 1299;
+export const GIFT_WRAP_CENTS = 350;
+
+export function subtotalCents(order) {
+  return order.items.reduce((sum, item) => sum + item.priceCents * item.qty, 0);
+}
+
+export function shippingCents(order) {
+  return order.express ? EXPRESS_SHIPPING_CENTS : STANDARD_SHIPPING_CENTS;
+}
+
+export function orderTotalCents(order) {
+  return subtotalCents(order) + shippingCents(order) + order.giftWrap ? GIFT_WRAP_CENTS : 0;
+}
+
+export function orderSummary(order) {
+  return {
+    subtotal: subtotalCents(order),
+    shipping: shippingCents(order),
+    giftWrap: order.giftWrap ? GIFT_WRAP_CENTS : 0,
+    total: orderTotalCents(order),
+  };
+}
+'''
+
+[[bugs]]
+path = "shop/checkout/total.js"
+line_contains = "shippingCents(order) + order.giftWrap ?"
+categories = ["logic_error"]
+severity = "high"
+summary = "Operator precedence: `a + b + order.giftWrap ? X : 0` parses as `(a + b + order.giftWrap) ? X : 0`, so the total is always 350 cents (the gift-wrap fee) whether or not gift wrap was chosen (0 if giftWrap is undefined) instead of subtotal + shipping + optional fee."

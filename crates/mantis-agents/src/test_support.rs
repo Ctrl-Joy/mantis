@@ -23,7 +23,12 @@ pub fn make_file_diff(path: &str, base: Option<&str>, head: Option<&str>) -> Fil
     let (mut i, mut j) = (0, 0);
     while i < n || j < m {
         if i < n && j < m && a[i] == b[j] {
-            ops.push(DiffLine { kind: DiffLineKind::Context, old_line: Some(i as u32 + 1), new_line: Some(j as u32 + 1), content: a[i].into() });
+            ops.push(DiffLine {
+                kind: DiffLineKind::Context,
+                old_line: Some(i as u32 + 1),
+                new_line: Some(j as u32 + 1),
+                content: a[i].into(),
+            });
             i += 1;
             j += 1;
         } else if j < m && (i >= n || dp[i][j + 1] >= dp[i + 1][j]) {
@@ -50,7 +55,14 @@ pub fn make_file_diff(path: &str, base: Option<&str>, head: Option<&str>) -> Fil
         let new_start = lines.iter().find_map(|l| l.new_line).unwrap_or(0);
         let old_lines = lines.iter().filter(|l| l.kind != DiffLineKind::Added).count() as u32;
         let new_lines = lines.iter().filter(|l| l.kind != DiffLineKind::Removed).count() as u32;
-        hunks.push(Hunk { old_start, old_lines, new_start, new_lines, header: format!("-{old_start},{old_lines} +{new_start},{new_lines}"), lines });
+        hunks.push(Hunk {
+            old_start,
+            old_lines,
+            new_start,
+            new_lines,
+            header: format!("-{old_start},{old_lines} +{new_start},{new_lines}"),
+            lines,
+        });
         k += 1;
     }
     let additions = ops.iter().filter(|l| l.kind == DiffLineKind::Added).count() as u32;
@@ -226,7 +238,12 @@ impl CodeContext for FakeCodeContext {
     }
     async fn callees(&self, symbol_id: &str) -> Result<Vec<Symbol>> {
         let all: Vec<&Symbol> = self.symbols.values().flatten().collect();
-        Ok(self.edges.iter().filter(|e| e.from == symbol_id && e.kind == EdgeKind::Calls).filter_map(|e| all.iter().find(|s| s.id == e.to).map(|s| (*s).clone())).collect())
+        Ok(self
+            .edges
+            .iter()
+            .filter(|e| e.from == symbol_id && e.kind == EdgeKind::Calls)
+            .filter_map(|e| all.iter().find(|s| s.id == e.to).map(|s| (*s).clone()))
+            .collect())
     }
     async fn importers(&self, path: &str) -> Result<Vec<String>> {
         Ok(self.importers.get(path).cloned().unwrap_or_default())
@@ -238,7 +255,12 @@ impl CodeContext for FakeCodeContext {
         for p in paths {
             for (i, l) in self.head[p].lines().enumerate() {
                 if l.contains(query) {
-                    hits.push(SearchHit { location: CodeLocation { path: p.clone(), lines: LineRange::single(i as u32 + 1) }, snippet: l.to_string(), score: 1.0, symbol_id: None });
+                    hits.push(SearchHit {
+                        location: CodeLocation { path: p.clone(), lines: LineRange::single(i as u32 + 1) },
+                        snippet: l.to_string(),
+                        score: 1.0,
+                        symbol_id: None,
+                    });
                 }
             }
         }

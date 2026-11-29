@@ -174,7 +174,7 @@ async fn clone_then_fetch_from_local_remote() {
     let work = tempfile::tempdir().unwrap();
     let dest = work.path().join("mirror.git");
     let url = src.path().to_string_lossy().to_string();
-    let auth = GitAuth { token: "dummy-token".into() };
+    let auth = GitAuth { token: "dummy-token".into(), username: None };
     let repo = GitRepo::clone_or_fetch(&url, &dest, Some(&auth)).await.unwrap();
     assert_eq!(repo.resolve("main").unwrap(), c2);
     assert_eq!(repo.default_branch().unwrap(), "main");
@@ -200,4 +200,50 @@ async fn clone_then_fetch_from_local_remote() {
 fn grepo_is_send_sync() {
     fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<GitRepo>();
+}
+
+/// Git paths need not be UTF-8. Listing skips such a path (it cannot be a
+/// `String` without aliasing), but exporting keeps it byte-for-byte on Unix,
+/// so a sandbox worktree is complete.
+#[cfg(unix)]
+#[test]
+fn export_keeps_non_utf8_paths() {
+    use std::os::unix::ffi::OsStrExt;
+    let tmp = tempfile::tempdir().unwrap();
+    git(tmp.path(), &["init", "-q", "-b", "main"]);
+    let raw = std::ffi::OsStr::from_bytes(b"src-\xff.rs");
+    std::fs::write(tmp.path().join(raw), b"fn raw() {}\n").unwrap();
+    write(tmp.path(), "src-\u{fffd}.rs", b"fn lookalike() {}\n");
+    git(tmp.path(), &["add", "-A"]);
+    git(tmp.path(), &["commit", "-qm", "names"]);
+    let sha = git(tmp.path(), &["rev-parse", "HEAD"]);
+    let repo = GitRepo::open(tmp.path()).unwrap();
+
+    let listed: Vec<String> = repo.list_files(&sha).unwrap().into_iter().map(|e| e.path).collect();
+    assert_eq!(listed, vec!["src-\u{fffd}.rs".to_string()], "non-UTF-8 path skipped, no alias");
+
+    let out = tempfile::tempdir().unwrap();
+    let dest = out.path().join("tree");
+    repo.export_tree(&sha, &dest).unwrap();
+    assert_eq!(std::fs::read(dest.join(raw)).unwrap(), b"fn raw() {}\n");
+    assert_eq!(std::fs::read(dest.join("src-\u{fffd}.rs")).unwrap(), b"fn lookalike() {}\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn file_modes() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    git(tmp.path(), &["init", "-q", "-b", "main"]);
+    write(tmp.path(), "run.sh", b"echo hi\n");
+    std::fs::set_permissions(tmp.path().join("run.sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    write(tmp.path(), "src/a.rs", b"fn a() {}\n");
+    git(tmp.path(), &["add", "-A"]);
+    git(tmp.path(), &["commit", "-qm", "modes"]);
+    let sha = git(tmp.path(), &["rev-parse", "HEAD"]);
+    let repo = GitRepo::open(tmp.path()).unwrap();
+    assert_eq!(repo.file_mode(&sha, "run.sh").unwrap(), Some("100755"));
+    assert_eq!(repo.file_mode(&sha, "src/a.rs").unwrap(), Some("100644"));
+    assert_eq!(repo.file_mode(&sha, "src").unwrap(), None, "a directory is not a file");
+    assert_eq!(repo.file_mode(&sha, "missing.rs").unwrap(), None);
 }

@@ -1,0 +1,103 @@
+id = "ho-go-clean-backoff-jitter-001"
+language = "go"
+kind = "clean"
+title = "Retry webhook deliveries with jittered exponential backoff"
+description = "Webhook deliveries were attempted once, so a receiver's brief outage dropped events. `Deliver` now makes up to five attempts, retrying network errors and 5xx responses with capped exponential backoff and full jitter (so a recovering receiver is not hit by every sender at once). 4xx responses are treated as permanent. Cancelling the context stops the retries."
+
+[[files]]
+path = "internal/webhook/deliver.go"
+base = '''
+package webhook
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+)
+
+// Deliver POSTs payload to url and reports whether the receiver accepted it.
+func Deliver(ctx context.Context, client *http.Client, url string, payload []byte) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	if resp.StatusCode >= 300 {
+		return fmt.Errorf("webhook rejected: %s", resp.Status)
+	}
+	return nil
+}
+'''
+head = '''
+package webhook
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"math/rand"
+	"net/http"
+	"time"
+)
+
+const (
+	maxAttempts = 5
+	baseDelay   = 200 * time.Millisecond
+	maxDelay    = 5 * time.Second
+)
+
+// backoff returns the wait before retry n (n >= 1): exponential, capped at
+// maxDelay, with full jitter.
+func backoff(n int) time.Duration {
+	d := baseDelay << (n - 1)
+	if d <= 0 || d > maxDelay {
+		d = maxDelay
+	}
+	return time.Duration(rand.Int63n(int64(d) + 1))
+}
+
+// Deliver POSTs payload to url, retrying network errors and 5xx responses.
+func Deliver(ctx context.Context, client *http.Client, url string, payload []byte) error {
+	var lastErr error
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		if attempt > 1 {
+			t := time.NewTimer(backoff(attempt - 1))
+			select {
+			case <-ctx.Done():
+				t.Stop()
+				return ctx.Err()
+			case <-t.C:
+			}
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(payload))
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := client.Do(req)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+		resp.Body.Close()
+		if resp.StatusCode < 500 {
+			if resp.StatusCode >= 300 {
+				return fmt.Errorf("webhook rejected: %s", resp.Status)
+			}
+			return nil
+		}
+		lastErr = fmt.Errorf("webhook receiver error: %s", resp.Status)
+	}
+	return fmt.Errorf("webhook delivery failed after %d attempts: %w", maxAttempts, lastErr)
+}
+'''

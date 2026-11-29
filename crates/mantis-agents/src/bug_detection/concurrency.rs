@@ -49,7 +49,16 @@ pub fn lock_across_await(v: &FileView) -> Vec<Candidate> {
                     (S::High, 0.75, format!("`std` lock guard `{guard}` held across `.await`"),
                         format!("A synchronous `MutexGuard`/`RwLock` guard is alive at the `.await` on line {k}. The future becomes `!Send`, and if it is polled on a runtime thread while another task blocks on the same lock the executor thread deadlocks. Drop the guard (or use `tokio::sync::Mutex`) before awaiting."))
                 };
-                out.push(v.candidate("lock_across_await", "concurrency/lock-across-await", C::Concurrency, sev, conf, LineRange::new(n, k), title, body));
+                out.push(v.candidate(
+                    "lock_across_await",
+                    "concurrency/lock-across-await",
+                    C::Concurrency,
+                    sev,
+                    conf,
+                    LineRange::new(n, k),
+                    title,
+                    body,
+                ));
                 break;
             }
             for ch in l.chars() {
@@ -79,7 +88,8 @@ pub fn resource_leaks(v: &FileView) -> Vec<Candidate> {
                 if let Some(c) = PY_OPEN_ASSIGN.captures(line) {
                     let var = &c[1];
                     let end = v.enclosing_fn(n).map(|s| s.location.lines.end).unwrap_or(v.len().min(n + 40));
-                    let closed = (n + 1..=end).any(|k| v.line(k).contains(&format!("{var}.close()")) || v.line(k).contains(&format!("closing({var})")));
+                    let closed = (n + 1..=end)
+                        .any(|k| v.line(k).contains(&format!("{var}.close()")) || v.line(k).contains(&format!("closing({var})")));
                     if !closed {
                         out.push(v.candidate("resource_leak", "resource/py-open-no-with", C::ResourceLeak, S::Low, 0.6, LineRange::single(n),
                             format!("File handle `{var}` is opened without `with` or `close()`"),
@@ -96,9 +106,16 @@ pub fn resource_leaks(v: &FileView) -> Vec<Candidate> {
                         l.contains(&format!("{var}.Close()")) || l.contains(&format!("{var}.Body.Close()"))
                     });
                     if !closes && var != "_" {
-                        out.push(v.candidate("resource_leak", "resource/go-missing-close", C::ResourceLeak, S::Medium, 0.65, LineRange::single(n),
+                        out.push(v.candidate(
+                            "resource_leak",
+                            "resource/go-missing-close",
+                            C::ResourceLeak,
+                            S::Medium,
+                            0.65,
+                            LineRange::single(n),
                             format!("`{var}` from `{}` is never closed", &c[3]),
-                            format!("No `defer {var}.Close()` follows the open; file descriptors / connections leak on every call.")));
+                            format!("No `defer {var}.Close()` follows the open; file descriptors / connections leak on every call."),
+                        ));
                     }
                 }
             }
@@ -109,9 +126,16 @@ pub fn resource_leaks(v: &FileView) -> Vec<Candidate> {
                     let end = v.enclosing_fn(n).map(|s| s.location.lines.end).unwrap_or(v.len().min(n + 40));
                     let closed = (n + 1..=end).any(|k| v.line(k).contains(&format!("{var}.close()")));
                     if !in_try_with && !closed {
-                        out.push(v.candidate("resource_leak", "resource/java-no-try-with-resources", C::ResourceLeak, S::Low, 0.6, LineRange::single(n),
+                        out.push(v.candidate(
+                            "resource_leak",
+                            "resource/java-no-try-with-resources",
+                            C::ResourceLeak,
+                            S::Low,
+                            0.6,
+                            LineRange::single(n),
                             format!("`{var}` ({}) is not closed", &c[2]),
-                            "Open the stream in a try-with-resources block so it is closed on all paths."));
+                            "Open the stream in a try-with-resources block so it is closed on all paths.",
+                        ));
                     }
                 }
             }
@@ -137,7 +161,9 @@ pub fn goroutine_leaks(v: &FileView) -> Vec<Candidate> {
         }
         let end = v.block_end(n);
         let body = v.text(LineRange::new(n, end));
-        let managed = ["ctx", "context", "done", "Done()", "wg.", "WaitGroup", "quit", "select", "<-", "errgroup", "sem"].iter().any(|k| body.contains(k));
+        let managed = ["ctx", "context", "done", "Done()", "wg.", "WaitGroup", "quit", "select", "<-", "errgroup", "sem"]
+            .iter()
+            .any(|k| body.contains(k));
         if !managed {
             out.push(v.candidate("goroutine_leak", "concurrency/go-unmanaged-goroutine", C::Concurrency, S::Medium, 0.55, LineRange::new(n, end.max(n)),
                 "Goroutine started per loop iteration with no cancellation or join",

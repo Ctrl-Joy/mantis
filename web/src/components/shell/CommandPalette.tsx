@@ -1,4 +1,4 @@
-import * as RDialog from "@radix-ui/react-dialog";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Bug, FolderGit2, GitPullRequest, Search } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
@@ -93,71 +93,68 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
   const loading = repos.isLoading || pulls.isLoading || (findingsEnabled && findings.isFetching);
 
   return (
-    <RDialog.Root open={open} onOpenChange={onOpenChange}>
-      <RDialog.Portal>
-        <RDialog.Overlay className="fixed inset-0 z-40 bg-black/30" />
-        <RDialog.Content className="fixed left-1/2 top-[14vh] z-50 w-[600px] max-w-[calc(100vw-32px)] -translate-x-1/2 rounded-md border border-border bg-panel shadow-2xl" aria-describedby={undefined}>
-          <RDialog.Title className="sr-only">Search</RDialog.Title>
-          <div className="flex items-center gap-2 border-b border-border px-3">
-            <Search className="h-4 w-4 text-fg-subtle" />
-            <input
-              autoFocus
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "ArrowDown") {
-                  e.preventDefault();
-                  setActive((a) => Math.min(items.length - 1, a + 1));
-                } else if (e.key === "ArrowUp") {
-                  e.preventDefault();
-                  setActive((a) => Math.max(0, a - 1));
-                } else if (e.key === "Enter") {
-                  e.preventDefault();
-                  go(items[active]);
-                }
-              }}
-              placeholder="Search repositories, pull requests, findings…"
-              className="h-11 flex-1 bg-transparent text-sm outline-none placeholder:text-fg-subtle"
-              aria-label="Search"
-              role="combobox"
-              aria-expanded="true"
-              aria-controls="palette-results"
-            />
-            {loading && <Spinner />}
-          </div>
-          <ul id="palette-results" role="listbox" className="max-h-[50vh] overflow-y-auto py-1">
-            {items.length === 0 && !loading && (
-              <li className="px-4 py-6 text-center text-xs text-fg-muted">{dq ? "No matches." : "Type to search."}</li>
-            )}
-            {items.map((it, i) => {
-              const header = it.group !== lastGroup ? it.group : null;
-              lastGroup = it.group;
-              return (
-                <li key={it.id} role="presentation">
-                  {header && <div className="px-3 pt-2 pb-1 text-2xs font-medium uppercase tracking-wide text-fg-subtle">{header}</div>}
-                  <button
-                    role="option"
-                    aria-selected={i === active}
-                    onMouseEnter={() => setActive(i)}
-                    onClick={() => go(it)}
-                    className={cn("flex w-full items-center gap-2.5 px-3 h-8 text-left text-sm", i === active ? "bg-muted" : "")}
-                  >
-                    <span className="text-fg-subtle">{it.icon}</span>
-                    <span className="min-w-0 flex-1 truncate">{it.title}</span>
-                    {it.meta && <span className="truncate font-mono text-2xs text-fg-subtle max-w-[40%]">{it.meta}</span>}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-          {findingsEnabled && findings.error ? <div className="border-t border-border px-3 py-2 text-xs text-sev-critical">Finding search failed: {(findings.error as Error).message}</div> : null}
-          <div className="flex items-center gap-3 border-t border-border px-3 py-1.5 text-2xs text-fg-subtle">
-            <span><Kbd>↑</Kbd> <Kbd>↓</Kbd> navigate</span>
-            <span><Kbd>↵</Kbd> open</span>
-            <span><Kbd>esc</Kbd> close</span>
-          </div>
-        </RDialog.Content>
-      </RDialog.Portal>
-    </RDialog.Root>
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent overlayClassName="bg-black/30" showCloseButton={false} className="top-[14vh] w-[600px] shadow-2xl" aria-describedby={undefined}>
+        <DialogTitle className="sr-only">Search</DialogTitle>
+        <div className="flex items-center gap-2 border-b border-border px-3">
+          <Search className="h-4 w-4 text-fg-subtle" />
+          <input
+            autoFocus
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowDown") {
+                e.preventDefault();
+                setActive((a) => Math.min(items.length - 1, a + 1));
+              } else if (e.key === "ArrowUp") {
+                e.preventDefault();
+                setActive((a) => Math.max(0, a - 1));
+              } else if (e.key === "Enter") {
+                e.preventDefault();
+                go(items[active]);
+              }
+            }}
+            placeholder="Search repositories, pull requests, findings…"
+            className="h-11 flex-1 bg-transparent text-sm outline-none placeholder:text-fg-subtle"
+            aria-label="Search"
+            role="combobox"
+            aria-expanded="true"
+            aria-controls="palette-results"
+          />
+          {loading && <Spinner />}
+        </div>
+        <ul id="palette-results" role="listbox" className="max-h-[50vh] overflow-y-auto py-1">
+          {items.length === 0 && !loading && (
+            <li className="px-4 py-6 text-center text-xs text-fg-muted">{dq ? "No matches." : "Type to search."}</li>
+          )}
+          {items.map((it, i) => {
+            const header = it.group !== lastGroup ? it.group : null;
+            lastGroup = it.group;
+            return (
+              <li key={it.id} role="presentation">
+                {header && <div className="px-3 pt-2 pb-1 text-2xs font-medium uppercase tracking-wide text-fg-subtle">{header}</div>}
+                <button
+                  role="option"
+                  aria-selected={i === active}
+                  onMouseEnter={() => setActive(i)}
+                  onClick={() => go(it)}
+                  className={cn("flex w-full items-center gap-2.5 px-3 h-8 text-left text-sm", i === active ? "bg-muted" : "")}
+                >
+                  <span className="text-fg-subtle">{it.icon}</span>
+                  <span className="min-w-0 flex-1 truncate">{it.title}</span>
+                  {it.meta && <span className="truncate font-mono text-2xs text-fg-subtle max-w-[40%]">{it.meta}</span>}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+        {findingsEnabled && findings.error ? <div className="border-t border-border px-3 py-2 text-xs text-sev-critical">Finding search failed: {(findings.error as Error).message}</div> : null}
+        <div className="flex items-center gap-3 border-t border-border px-3 py-1.5 text-2xs text-fg-subtle">
+          <span><Kbd>↑</Kbd> <Kbd>↓</Kbd> navigate</span>
+          <span><Kbd>↵</Kbd> open</span>
+          <span><Kbd>esc</Kbd> close</span>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }

@@ -306,14 +306,24 @@ export type ProgressEvent =
 
 export type Strictness = "low" | "medium" | "high";
 
-/** camelCase, as in `mantis.json`. */
+/**
+ * What is posted inline (CodeRabbit-style). Strictness decides what is reported at
+ * all; the profile decides what earns an inline comment. The rest goes to a
+ * collapsed section of the summary.
+ */
+export type ReviewProfile = "quiet" | "chill" | "assertive";
+export const REVIEW_PROFILES: readonly ReviewProfile[] = ["quiet", "chill", "assertive"] as const;
+
+/** camelCase, as in `mantis.json`. The server rejects unknown keys. */
 export interface ReviewConfig {
+  profile: ReviewProfile;
   strictness: Strictness;
   ignorePatterns: string[];
   enabledAgents: AgentKind[];
   autoReview: boolean;
   reviewDrafts: boolean;
   triggerOnUpdates: boolean;
+  /** Inline-comment budget; overflow moves to a collapsed section of the summary. */
   maxComments: number;
   minSeverity: Severity;
   minConfidence: number;
@@ -322,17 +332,48 @@ export interface ReviewConfig {
   includeDiagram: boolean;
   runtimeValidation: boolean;
   rules: string[];
+  /** Resolve MANTIS threads on the SCM once a later push fixes the finding. */
+  resolveFixedThreads: boolean;
+  autofix: boolean;
+  /** "Fix in Cursor" / "Fix in MANTIS" links on comments. */
+  fixLinks: boolean;
+  /** How "no related tests" is reported: one summary line (default), a comment per file, or not at all. */
+  missingTests: "summary" | "comments" | "off";
+  /** Above this many changed lines (or `largePrFiles` files) the summary shows a large-PR note. */
+  largePrLines: number;
+  largePrFiles: number;
+  /** Skip the review (and ask to split) above this many changed lines; 0 = never. */
+  skipReviewAboveLines: number;
 }
 
 /** Mirrors `ReviewConfig::default()` in config.rs. Used only to fill absent keys. */
 export const DEFAULT_REVIEW_CONFIG: ReviewConfig = {
+  profile: "chill",
   strictness: "medium",
-  ignorePatterns: ["**/*.lock", "**/package-lock.json", "**/dist/**", "**/vendor/**", "**/*.min.js"],
+  ignorePatterns: [
+    "**/*.lock",
+    "**/package-lock.json",
+    "**/yarn.lock",
+    "**/pnpm-lock.yaml",
+    "**/bun.lockb",
+    "**/Package.resolved",
+    "**/go.sum",
+    "**/generated/**",
+    "**/gen/**",
+    "**/__generated__/**",
+    "**/*.generated.*",
+    "**/*.tsbuildinfo",
+    "**/dist/**",
+    "**/vendor/**",
+    "**/*.min.js",
+    "**/*.min.css",
+    "**/*.map",
+  ],
   enabledAgents: [...AGENT_KINDS],
   autoReview: true,
   reviewDrafts: false,
   triggerOnUpdates: true,
-  maxComments: 25,
+  maxComments: 20,
   minSeverity: "low",
   minConfidence: 0.5,
   postSummary: true,
@@ -340,7 +381,93 @@ export const DEFAULT_REVIEW_CONFIG: ReviewConfig = {
   includeDiagram: true,
   runtimeValidation: false,
   rules: [],
+  resolveFixedThreads: true,
+  autofix: true,
+  fixLinks: true,
+  missingTests: "summary",
+  largePrLines: 500,
+  largePrFiles: 10,
+  skipReviewAboveLines: 0,
 };
+
+// ───────────────────────── pr_size.rs ─────────────────────────
+
+/** XS ≤ 50 · S ≤ 200 · M ≤ 500 · L ≤ 1000 · XL above (changed lines). */
+export type SizeBucket = "XS" | "S" | "M" | "L" | "XL";
+
+/** One suggested smaller PR. Parts are ordered: each depends only on earlier parts. */
+export interface SplitPart {
+  title: string;
+  files: string[];
+  lines: number;
+  /** 0-based indices of earlier parts this one builds on. */
+  depends_on: number[];
+  /** Pathspecs for `gt split --by-file`. */
+  pathspecs: string[];
+}
+
+/** Graphite-style PR size report recorded with each review. */
+export interface PrSizeReport {
+  /** Changed lines (additions + deletions) in reviewed files. */
+  lines: number;
+  additions: number;
+  deletions: number;
+  files: number;
+  /** Changed files left out of the count (lock files, generated, ignored). */
+  excluded_files: number;
+  bucket: SizeBucket;
+  /** Above the configured line or file threshold. */
+  large: boolean;
+  split: SplitPart[];
+}
+
+// ───────────────────────── fix.rs ─────────────────────────
+
+/** GET /findings/:id/fix — one-click hand-off to a coding agent. */
+export interface FindingFix {
+  finding_id: Uuid;
+  /** Agent-ready prompt. */
+  prompt: string;
+  /** cursor://anysphere.cursor-deeplink/prompt?text=… */
+  cursor_url: string;
+  /** https://cursor.com/link/prompt?text=… */
+  cursor_web_url: string;
+  /** claude '<prompt>' */
+  claude_code_command: string;
+  /** `git apply`-able unified diff, when the finding has a concrete replacement. */
+  patch: string | null;
+  patch_filename: string;
+  branch: string;
+  head_sha: string;
+}
+
+// ───────────────────────── feedback.rs ─────────────────────────
+
+/** One voted-on finding. */
+export interface FeedbackExample {
+  category: FindingCategory;
+  title: string;
+  path: string;
+  /** Reason given with the vote or in a reply, if any. */
+  reason: string | null;
+}
+
+export interface FeedbackTuning {
+  /** Net-downvoted or dismissed findings: "stop making these comments". */
+  rejected: FeedbackExample[];
+  /** Net-upvoted findings: "make more comments like this". */
+  endorsed: FeedbackExample[];
+}
+
+/** Per-category learning counters (`learning_stats` row). */
+export interface LearningStat {
+  repo_id?: Uuid;
+  category: FindingCategory | string;
+  made: number;
+  addressed: number;
+  upvotes: number;
+  downvotes: number;
+}
 
 // ───────────────────────── context.rs / testing.rs ─────────────────────────
 
@@ -441,6 +568,24 @@ export interface Repository {
   created_at: Timestamp;
 }
 
+/** GET /repos/:id adds these to the repository. */
+/** What `DELETE /repos/:id/learning` clears: votes and counters, `@mantis remember` rules, or both. */
+export type LearningResetScope = "feedback" | "rules" | "all";
+
+export interface LearningResetResult {
+  scope: LearningResetScope;
+  removed: { feedback: number; stats: number; rules: number };
+}
+
+export interface RepositoryDetail extends Repository {
+  latest_index_run?: IndexRun | null;
+  effective_settings?: Partial<ReviewConfig>;
+  learning?: LearningStat[];
+  /** Categories feedback learning currently suppresses (never logic/security). */
+  suppressed_categories?: FindingCategory[];
+  feedback_tuning?: FeedbackTuning;
+}
+
 export type ConnectRepoRequest =
   | { provider: "local"; path: string }
   | { provider: "github"; owner: string; name: string };
@@ -538,6 +683,8 @@ export interface ReviewBrief {
   providers: string[];
   created_at: Timestamp;
   finished_at?: Timestamp | null;
+  /** Present when the server includes the latest review's size report. */
+  size_report?: PrSizeReport | null;
 }
 
 export interface PullRequest {
@@ -638,6 +785,8 @@ export interface Review {
   /** Optional separate list of rejected findings. */
   rejected?: FindingRecord[];
   tasks?: AgentTaskRecord[];
+  /** Changed-size report (null for reviews recorded before size reports existed). */
+  size_report?: PrSizeReport | null;
 }
 
 export interface TestRun {
@@ -669,6 +818,7 @@ export interface Rule {
   scope: string[];
   severity: Severity;
   enabled: boolean;
+  /** "user" | "config_file" | "instruction_file" | "learned" (`@mantis remember …`). */
   origin: string;
   hits: number;
   created_at?: Timestamp;

@@ -82,7 +82,11 @@ async fn network_is_disabled_and_rootfs_readonly() {
     let Some(ex) = exec().await else { return };
     let w = workdir();
     let r = ex
-        .run(spec(w.path(), "ls /sys/class/net; if touch /etc/x 2>/dev/null; then echo ROOTFS_WRITABLE; fi; touch /tmp/ok && echo TMP_OK", 60))
+        .run(spec(
+            w.path(),
+            "ls /sys/class/net; if touch /etc/x 2>/dev/null; then echo ROOTFS_WRITABLE; fi; touch /tmp/ok && echo TMP_OK",
+            60,
+        ))
         .await
         .unwrap();
     assert_eq!(r.outcome, TestOutcome::Passed, "{r:?}");

@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MANTIS GitHub App setup</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #0d1014; color: #e6e8eb; font: 16px/1.5 system-ui, sans-serif; }
+  main { max-width: 560px; margin: 10vh auto; padding: 0 16px; }
+  h1 { font-size: 1.4rem; margin: 0 0 .5rem; }
+  p { color: #aab1ba; }
+  label { display: block; margin: 1rem 0 .3rem; font-size: .9rem; color: #aab1ba; }
+  input { width: 100%; box-sizing: border-box; padding: .6rem .7rem; border-radius: 8px; border: 1px solid #2b323b; background: #151a20; color: inherit; font: inherit; }
+  button { margin-top: 1.2rem; padding: .7rem 1.1rem; border: 0; border-radius: 8px; background: #22c55e; color: #052e14; font: 600 1rem system-ui, sans-serif; cursor: pointer; }
+  code { display: block; white-space: pre-wrap; margin-top: .6rem; padding: .8rem; border-radius: 8px; background: #151a20; word-break: break-all; font-size: 1.1rem; }
+</style>
+</head>
+<body>
+<main id="app"></main>
+<script>
+(function () {
+  var app = document.getElementById("app");
+  var params = new URLSearchParams(location.search);
+  var code = params.get("code");
+  if (code) {
+    history.replaceState(null, "", location.pathname);
+    app.innerHTML = "<h1>Finishing…</h1><p>Fetching the new app's keys from GitHub.</p>";
+    fetch("https://api.github.com/app-manifests/" + encodeURIComponent(code) + "/conversions", { method: "POST" })
+      .then(function (r) { if (!r.ok) throw new Error("GitHub answered " + r.status); return r.json(); })
+      .then(show)
+      .catch(function (e) {
+        app.innerHTML = "<h1>Could not fetch the keys</h1><p></p>";
+        app.querySelector("p").textContent = e.message + ". The app was created; open it on GitHub (Settings → Developer settings → GitHub Apps) to generate a client secret and private key by hand.";
+      });
+    return;
+  }
+  function row(label, value, secret) {
+    var d = document.createElement("div");
+    d.innerHTML = "<label></label><code></code><button type=button>Copy</button>";
+    d.querySelector("label").textContent = label + (secret ? " (secret)" : "");
+    d.querySelector("code").textContent = value;
+    d.querySelector("button").onclick = function () { navigator.clipboard.writeText(value); this.textContent = "Copied"; };
+    return d;
+  }
+  function show(a) {
+    app.innerHTML = "<h1>GitHub App created</h1>" +
+      "<p><b>1.</b> In Render → mantis → Environment, add these two variables:</p><div id=s></div>" +
+      "<p><b>2.</b> In Render → mantis → Environment → Secret Files, add a file named <b>github-app.pem</b> with the key below:</p><div id=k></div>" +
+      "<p><b>3.</b> Copy this line into the Claude chat (nothing secret in it):</p><div id=c></div>" +
+      "<p>This page does not store anything; keep it open until you are done.</p>";
+    var s = app.querySelector("#s");
+    s.appendChild(row("GITHUB_CLIENT_SECRET", a.client_secret, true));
+    s.appendChild(row("GITHUB_WEBHOOK_SECRET", a.webhook_secret, true));
+    var k = app.querySelector("#k");
+    k.appendChild(row("github-app.pem", a.pem, true));
+    var dl = document.createElement("button");
+    dl.textContent = "Download github-app.pem";
+    dl.onclick = function () {
+      var u = URL.createObjectURL(new Blob([a.pem], { type: "application/x-pem-file" }));
+      var l = document.createElement("a"); l.href = u; l.download = "github-app.pem"; l.click(); URL.revokeObjectURL(u);
+    };
+    k.appendChild(dl);
+    app.querySelector("#c").appendChild(row("For Claude", "app id " + a.id + ", slug " + a.slug + ", client id " + a.client_id + ", owner " + (a.owner && a.owner.login), false));
+  }
+  // The backend that receives the App's webhooks. It is not derived from this
+  // site: the frontend proxies /api, but webhooks must go straight to the backend.
+  var api = (params.get("api") || "").trim();
+  var site = location.origin;
+  function backendUrl(raw) {
+    var u;
+    try { u = new URL(raw.trim()); } catch (e) { return null; }
+    var local = ["localhost", "127.0.0.1", "[::1]"].indexOf(u.hostname) >= 0;
+    if (u.protocol !== "https:" && !(u.protocol === "http:" && local)) return null;
+    if (u.username || u.password || u.search || u.hash) return null;
+    return u.origin + u.pathname.replace(/\/+$/, "");
+  }
+  app.innerHTML =
+    '<h1>Create the MANTIS GitHub App</h1>' +
+    '<p>This opens GitHub with every setting filled in: permissions, events and webhook. Click <b>Create GitHub App</b> there; you will come back here with a code.</p>' +
+    '<form method="post"><label for="name">App name (must be unique on GitHub)</label>' +
+    '<input id="name" value="mantis-review-' + Math.random().toString(36).slice(2, 6) + '">' +
+    '<label for="org">Organization (leave empty for your personal account)</label><input id="org" placeholder="e.g. Ctrl-Joy">' +
+    '<label for="api">Backend URL (where GitHub sends webhooks, e.g. your Render service)</label>' +
+    '<input id="api" required placeholder="https://your-service.onrender.com">' +
+    '<p id="api-error" role="alert" style="color:#f87171;display:none">Enter the backend\'s https:// address (without a query string or credentials).</p>' +
+    '<input type="hidden" name="manifest" id="manifest"><button type="submit">Continue to GitHub</button></form>';
+  var form = app.querySelector("form");
+  document.getElementById("api").value = api;
+  form.addEventListener("submit", function (ev) {
+    var backend = backendUrl(document.getElementById("api").value);
+    document.getElementById("api-error").style.display = backend ? "none" : "block";
+    if (!backend) {
+      ev.preventDefault();
+      return;
+    }
+    var org = document.getElementById("org").value.trim();
+    form.action = org
+      ? "https://github.com/organizations/" + encodeURIComponent(org) + "/settings/apps/new"
+      : "https://github.com/settings/apps/new";
+    document.getElementById("manifest").value = JSON.stringify({
+      name: document.getElementById("name").value.trim(),
+      url: site,
+      description: "MANTIS AI code review",
+      redirect_url: site + "/setup-github-app.html",
+      callback_urls: [site + "/api/auth/github/callback"],
+      request_oauth_on_install: false,
+      public: false,
+      hook_attributes: { url: backend + "/api/webhooks/github", active: true },
+      // Contents: write lets `@mantis fix` push fix commits (same-repository branches only).
+      default_permissions: { pull_requests: "write", contents: "write", issues: "write", checks: "write", metadata: "read" },
+      default_events: ["pull_request", "issue_comment", "pull_request_review_comment", "push"]
+    });
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,81 @@
+id = "js-regex-anchor-001"
+language = "javascript"
+kind = "bug"
+title = "Redirect back to the originating app after login"
+description = "Login now honours a `returnTo` query parameter so users land back on docs.acme.com, status.acme.com and so on after signing in. Only acme.com and its subdomains are accepted; anything else falls back to the dashboard."
+
+[[files]]
+path = "server/auth/returnTo.js"
+head = '''
+'use strict';
+
+const DEFAULT_RETURN_TO = 'https://app.acme.com/dashboard';
+const ALLOWED_RETURN_TO = /^https:\/\/([a-z0-9-]+\.)*acme\.com/i;
+
+/**
+ * Pick where to send the user after a successful login.
+ * @param {string | undefined} candidate value of the returnTo query parameter
+ * @returns {string}
+ */
+function resolveReturnTo(candidate) {
+  if (typeof candidate !== 'string' || candidate.length > 2048) {
+    return DEFAULT_RETURN_TO;
+  }
+  return ALLOWED_RETURN_TO.test(candidate) ? candidate : DEFAULT_RETURN_TO;
+}
+
+module.exports = { resolveReturnTo, DEFAULT_RETURN_TO };
+'''
+
+[[files]]
+path = "server/routes/login.js"
+base = '''
+'use strict';
+
+const express = require('express');
+const { authenticate } = require('../auth/password');
+
+const router = express.Router();
+
+router.post('/login', async (req, res, next) => {
+  try {
+    const user = await authenticate(req.body.email, req.body.password);
+    if (!user) return res.status(401).render('login', { error: 'Invalid credentials' });
+    req.session.userId = user.id;
+    return res.redirect('https://app.acme.com/dashboard');
+  } catch (err) {
+    return next(err);
+  }
+});
+
+module.exports = router;
+'''
+head = '''
+'use strict';
+
+const express = require('express');
+const { authenticate } = require('../auth/password');
+const { resolveReturnTo } = require('../auth/returnTo');
+
+const router = express.Router();
+
+router.post('/login', async (req, res, next) => {
+  try {
+    const user = await authenticate(req.body.email, req.body.password);
+    if (!user) return res.status(401).render('login', { error: 'Invalid credentials' });
+    req.session.userId = user.id;
+    return res.redirect(resolveReturnTo(req.query.returnTo));
+  } catch (err) {
+    return next(err);
+  }
+});
+
+module.exports = router;
+'''
+
+[[bugs]]
+path = "server/auth/returnTo.js"
+line_contains = "const ALLOWED_RETURN_TO ="
+categories = ["logic_error", "insecure_config"]
+severity = "medium"
+summary = "The allowlist regex is not anchored after the domain, so https://acme.com.evil.example/ or https://acme.com@evil.example/ match and the login flow becomes an open redirect to attacker-controlled sites."

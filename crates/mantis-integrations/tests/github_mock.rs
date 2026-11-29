@@ -1,11 +1,16 @@
 //! Request-shape tests for the GitHub client against a local mock HTTP server.
 //! No real GitHub calls are made.
 
-use axum::{body::Bytes, extract::State, http::{HeaderMap, Method, Uri}, response::IntoResponse, Router};
+use axum::{
+    body::Bytes,
+    extract::State,
+    http::{HeaderMap, Method, Uri},
+    response::IntoResponse,
+    Router,
+};
 use jsonwebtoken::{decode, Algorithm, DecodingKey, Validation};
 use mantis_integrations::{
-    github::AppClaims, CheckRun, GitHubApp, GitHubConfig, GitHubOAuth, InlineComment, ReactionTarget, RepoRef,
-    ReviewPost, ScmProvider,
+    github::AppClaims, CheckRun, GitHubApp, GitHubConfig, GitHubOAuth, InlineComment, ReactionTarget, RepoRef, ReviewPost, ScmProvider,
 };
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
@@ -17,10 +22,24 @@ fn keys() -> &'static (String, String) {
         let dir = std::env::temp_dir().join(format!("mantis-gh-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let (k, p) = (dir.join("k.pem"), dir.join("p.pem"));
-        let ok = std::process::Command::new("openssl").args(["genrsa", "-traditional", "-out"]).arg(&k).arg("2048").output().map(|o| o.status.success()).unwrap_or(false)
+        let ok = std::process::Command::new("openssl")
+            .args(["genrsa", "-traditional", "-out"])
+            .arg(&k)
+            .arg("2048")
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
             || std::process::Command::new("openssl").args(["genrsa", "-out"]).arg(&k).arg("2048").status().unwrap().success();
         assert!(ok, "openssl genrsa failed");
-        assert!(std::process::Command::new("openssl").args(["rsa", "-pubout", "-in"]).arg(&k).arg("-out").arg(&p).output().unwrap().status.success());
+        assert!(std::process::Command::new("openssl")
+            .args(["rsa", "-pubout", "-in"])
+            .arg(&k)
+            .arg("-out")
+            .arg(&p)
+            .output()
+            .unwrap()
+            .status
+            .success());
         let r = (std::fs::read_to_string(&k).unwrap(), std::fs::read_to_string(&p).unwrap());
         let _ = std::fs::remove_dir_all(&dir);
         r
@@ -57,13 +76,39 @@ async fn handler(State(m): State<Mock>, method: Method, uri: Uri, headers: Heade
     let p = uri.path();
     let ok = |v: Value| (axum::http::StatusCode::OK, axum::Json(v)).into_response();
     match (method.as_str(), p) {
-        ("POST", "/app/installations/42/access_tokens") => {
-            ok(json!({"token": "ghs_test", "expires_at": *m.token_expiry.lock().unwrap()}))
+        // Collaborator permissions: write is allowed; read and triage (MEMBER/COLLABORATOR
+        // by author_association) are not.
+        ("GET", "/repos/acme/app/collaborators/writer/permission") => ok(json!({"permission": "write", "role_name": "write"})),
+        ("GET", "/repos/acme/app/collaborators/maint/permission") => ok(json!({"permission": "write", "role_name": "maintain"})),
+        ("GET", "/repos/acme/app/collaborators/reader/permission") => ok(json!({"permission": "read", "role_name": "read"})),
+        ("GET", "/repos/acme/app/collaborators/triager/permission") => ok(json!({"permission": "read", "role_name": "triage"})),
+        ("GET", "/repos/acme/app/collaborators/oldadmin/permission") => ok(json!({"permission": "admin"})),
+        ("GET", "/repos/acme/app/collaborators/nobody/permission") => {
+            (axum::http::StatusCode::NOT_FOUND, axum::Json(json!({"message": "Not Found"}))).into_response()
         }
+        ("GET", "/repos/acme/app/collaborators/hidden/permission") => {
+            (axum::http::StatusCode::FORBIDDEN, axum::Json(json!({"message": "Resource not accessible by integration"}))).into_response()
+        }
+        // Autofix: PR heads (same repository / fork) and the Git Data API.
+        ("GET", "/repos/acme/app/pulls/12") => ok(json!({
+            "head": {"ref": "feat/x", "sha": "p0", "repo": {"full_name": "acme/app", "default_branch": "main"}},
+            "base": {"ref": "main", "sha": "m0", "repo": {"full_name": "acme/app", "default_branch": "main"}}
+        })),
+        ("GET", "/repos/acme/app/pulls/13") => ok(json!({
+            "head": {"ref": "patch-1", "sha": "f0", "repo": {"full_name": "someone/app", "default_branch": "main"}},
+            "base": {"ref": "main", "sha": "m0", "repo": {"full_name": "acme/app", "default_branch": "main"}}
+        })),
+        ("GET", "/repos/acme/app/git/commits/p0" | "/repos/acme/locked/git/commits/p0") => ok(json!({"sha": "p0", "tree": {"sha": "t0"}})),
+        ("POST", "/repos/acme/app/git/blobs") => ok(json!({"sha": format!("b-{}", body_json["content"].as_str().unwrap_or("").len())})),
+        ("POST", "/repos/acme/app/git/trees") => ok(json!({"sha": "t1"})),
+        ("POST", "/repos/acme/app/git/commits") => ok(json!({"sha": "c1"})),
+        ("PATCH", "/repos/acme/app/git/refs/heads/feat/x") => ok(json!({"ref": "refs/heads/feat/x", "object": {"sha": "c1"}})),
+        ("POST", "/repos/acme/locked/git/blobs") => {
+            (axum::http::StatusCode::FORBIDDEN, axum::Json(json!({"message": "Resource not accessible by integration"}))).into_response()
+        }
+        ("POST", "/app/installations/42/access_tokens") => ok(json!({"token": "ghs_test", "expires_at": *m.token_expiry.lock().unwrap()})),
         ("GET", "/app/installations/42") => ok(json!({"id": 42, "account": {"login": "acme", "type": "Organization"}})),
-        ("GET", "/repos/acme/app/pulls/7") if h("accept") == "application/vnd.github.v3.diff" => {
-            "diff --git a/x b/x\n".into_response()
-        }
+        ("GET", "/repos/acme/app/pulls/7") if h("accept") == "application/vnd.github.v3.diff" => "diff --git a/x b/x\n".into_response(),
         ("GET", "/repos/acme/app/pulls/7") => ok(json!({
             "number": 7, "title": "Fix", "body": null, "user": {"login": "dev"}, "state": "closed",
             "draft": false, "merged": true, "base": {"ref": "main", "sha": "b0"}, "head": {"ref": "fix", "sha": "h0"},
@@ -72,7 +117,8 @@ async fn handler(State(m): State<Mock>, method: Method, uri: Uri, headers: Heade
             "created_at": "2026-11-01T00:00:00Z", "merged_at": "2026-11-02T00:00:00Z", "closed_at": "2026-11-02T00:00:00Z"
         })),
         ("GET", "/repos/acme/app/pulls/7/files") => {
-            let page: u32 = uri.query().unwrap_or("").split('&').find_map(|kv| kv.strip_prefix("page=")).and_then(|v| v.parse().ok()).unwrap_or(1);
+            let page: u32 =
+                uri.query().unwrap_or("").split('&').find_map(|kv| kv.strip_prefix("page=")).and_then(|v| v.parse().ok()).unwrap_or(1);
             let n = if page == 1 { 100 } else { 3 };
             ok(Value::Array((0..n).map(|i| json!({"filename": format!("f{page}_{i}.rs"), "status": "modified", "additions": 1, "deletions": 0, "patch": "@@"})).collect()))
         }
@@ -112,6 +158,27 @@ async fn handler(State(m): State<Mock>, method: Method, uri: Uri, headers: Heade
             }
         }
         ("GET", "/user") => ok(json!({"id": 5, "login": "alice", "name": "Alice", "email": null, "avatar_url": "https://x/a.png"})),
+        ("POST", "/graphql") => {
+            let q = body_json["query"].as_str().unwrap_or("");
+            if q.contains("resolveReviewThread") {
+                if body_json["variables"]["id"] == "T_bad" {
+                    return ok(json!({"errors": [{"message": "Resource not accessible by integration"}]}));
+                }
+                ok(json!({"data": {"resolveReviewThread": {"thread": {"id": body_json["variables"]["id"], "isResolved": true}}}}))
+            } else if body_json["variables"]["after"].is_null() {
+                ok(json!({"data": {"repository": {"pullRequest": {"reviewThreads": {
+                "pageInfo": {"hasNextPage": true, "endCursor": "c1"},
+                "nodes": [
+                    {"id": "T_open_ours", "isResolved": false, "comments": {"nodes": [{"databaseId": 111}]}},
+                    {"id": "T_already", "isResolved": true, "comments": {"nodes": [{"databaseId": 222}]}},
+                    {"id": "T_human", "isResolved": false, "comments": {"nodes": [{"databaseId": 999}]}}
+                ]}}}}}))
+            } else {
+                ok(json!({"data": {"repository": {"pullRequest": {"reviewThreads": {
+                    "pageInfo": {"hasNextPage": false, "endCursor": null},
+                    "nodes": [{"id": "T_page2", "isResolved": false, "comments": {"nodes": [{"databaseId": 333}]}}]}}}}}))
+            }
+        }
         _ => (axum::http::StatusCode::NOT_FOUND, axum::Json(json!({"message": format!("no mock for {method} {p}")}))).into_response(),
     }
 }
@@ -133,6 +200,7 @@ fn cfg(base: &str) -> GitHubConfig {
         client_id: Some("cid".into()),
         client_secret: Some("csecret".into()),
         timeout_secs: 10,
+        retry: mantis_integrations::RetryPolicy { write_spacing: std::time::Duration::ZERO, ..Default::default() },
     }
 }
 
@@ -199,14 +267,24 @@ async fn provider_request_shapes() {
     assert!(gh.get_pr_diff(&repo, 7).await.unwrap().starts_with("diff --git"));
 
     let posted = gh
-        .post_review(&repo, 7, &ReviewPost {
-            commit_sha: "h0".into(),
-            body: "summary".into(),
-            comments: vec![
-                InlineComment { path: "src/a.rs".into(), line: 12, start_line: Some(10), body: "<!-- mantis:finding:fpA -->\nx".into(), fingerprint: Some("fpA".into()) },
-                InlineComment { path: "src/b.rs".into(), line: 3, start_line: None, body: "y".into(), fingerprint: None },
-            ],
-        })
+        .post_review(
+            &repo,
+            7,
+            &ReviewPost {
+                commit_sha: "h0".into(),
+                body: "summary".into(),
+                comments: vec![
+                    InlineComment {
+                        path: "src/a.rs".into(),
+                        line: 12,
+                        start_line: Some(10),
+                        body: "<!-- mantis:finding:fpA -->\nx".into(),
+                        fingerprint: Some("fpA".into()),
+                    },
+                    InlineComment { path: "src/b.rs".into(), line: 3, start_line: None, body: "y".into(), fingerprint: None },
+                ],
+            },
+        )
         .await
         .unwrap();
     assert_eq!(posted.review_id, "555");
@@ -218,7 +296,10 @@ async fn provider_request_shapes() {
     assert_eq!(review_req.accept, "application/vnd.github+json");
     assert_eq!(review_req.body["event"], "COMMENT");
     assert_eq!(review_req.body["commit_id"], "h0");
-    assert_eq!(review_req.body["comments"][0], json!({"path": "src/a.rs", "line": 12, "side": "RIGHT", "start_line": 10, "start_side": "RIGHT", "body": "<!-- mantis:finding:fpA -->\nx"}));
+    assert_eq!(
+        review_req.body["comments"][0],
+        json!({"path": "src/a.rs", "line": 12, "side": "RIGHT", "start_line": 10, "start_side": "RIGHT", "body": "<!-- mantis:finding:fpA -->\nx"})
+    );
     assert!(review_req.body["comments"][1].get("start_line").is_none());
 
     // Summary comment: found by marker and updated in place; recreated if deleted.
@@ -229,8 +310,14 @@ async fn provider_request_shapes() {
     assert_eq!(gh.upsert_issue_comment(&repo, 7, None, "b").await.unwrap(), "77");
 
     let mut check = CheckRun {
-        id: None, name: "MANTIS".into(), head_sha: "h0".into(), status: "in_progress".into(),
-        conclusion: None, title: "Reviewing".into(), summary: "…".into(), details_url: None,
+        id: None,
+        name: "MANTIS".into(),
+        head_sha: "h0".into(),
+        status: "in_progress".into(),
+        conclusion: None,
+        title: "Reviewing".into(),
+        summary: "…".into(),
+        details_url: None,
     };
     assert_eq!(gh.upsert_check_run(&repo, &check).await.unwrap(), "31");
     check.id = Some("31".into());
@@ -261,11 +348,15 @@ async fn invalid_anchors_fall_back_to_body_only_review() {
     let base = start(mock.clone()).await;
     let gh = Arc::new(GitHubApp::new(cfg(&base)).unwrap()).provider(42);
     let posted = gh
-        .post_review(&RepoRef::new("acme", "app"), 7, &ReviewPost {
-            commit_sha: "h0".into(),
-            body: "summary".into(),
-            comments: vec![InlineComment { path: "a".into(), line: 1, start_line: None, body: "c".into(), fingerprint: None }],
-        })
+        .post_review(
+            &RepoRef::new("acme", "app"),
+            7,
+            &ReviewPost {
+                commit_sha: "h0".into(),
+                body: "summary".into(),
+                comments: vec![InlineComment { path: "a".into(), line: 1, start_line: None, body: "c".into(), fingerprint: None }],
+            },
+        )
         .await
         .unwrap();
     assert_eq!(posted.review_id, "555");
@@ -294,4 +385,95 @@ async fn oauth_code_exchange() {
     let user = oauth.fetch_user(&token).await.unwrap();
     assert_eq!((user.id, user.login.as_str()), (5, "alice"));
     assert!(GitHubOAuth::new(GitHubConfig { client_secret: None, ..cfg(&base) }).is_err());
+}
+
+#[tokio::test]
+async fn graphql_resolves_only_our_unresolved_threads_across_pages() {
+    let mock = Mock::default();
+    let base = start(mock.clone()).await;
+    let gh = mantis_integrations::GitHubProvider::with_token(base.clone(), "ghs_tok").unwrap();
+    assert_eq!(gh.graphql_url(), format!("{base}/graphql"));
+    let ghes = mantis_integrations::GitHubProvider::with_token("https://ghe.acme.io/api/v3", "t").unwrap();
+    assert_eq!(ghes.graphql_url(), "https://ghe.acme.io/api/graphql");
+
+    let repo = RepoRef::new("acme", "app");
+    let threads = gh.review_threads(&repo, 7).await.unwrap();
+    assert_eq!(threads.len(), 4, "both pages: {threads:?}");
+
+    let n = gh.resolve_comment_threads(&repo, 7, &["111".into(), "222".into(), "333".into()]).await.unwrap();
+    assert_eq!(n, 2, "already-resolved and human threads are left alone");
+    let reqs = mock.reqs.lock().unwrap().clone();
+    let resolved: Vec<String> = reqs
+        .iter()
+        .filter(|r| r.body["query"].as_str().is_some_and(|q| q.contains("resolveReviewThread")))
+        .map(|r| r.body["variables"]["id"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(resolved, vec!["T_open_ours", "T_page2"]);
+    let first = reqs.iter().find(|r| r.path == "/graphql").unwrap();
+    assert_eq!(first.method, "POST");
+    assert_eq!(first.auth, "Bearer ghs_tok");
+    assert_eq!(first.body["variables"]["number"], 7);
+    assert_eq!(gh.resolve_comment_threads(&repo, 7, &[]).await.unwrap(), 0, "no ids → no API calls");
+
+    // GraphQL errors (HTTP 200 + `errors`) surface as integration errors.
+    let err = gh.resolve_review_thread("T_bad").await.unwrap_err();
+    assert!(err.to_string().contains("Resource not accessible"), "{err}");
+}
+
+#[tokio::test]
+async fn autofix_commits_through_the_git_data_api() {
+    use mantis_integrations::github::FileWrite;
+    let mock = Mock::default();
+    let base = start(mock.clone()).await;
+    let gh = mantis_integrations::GitHubProvider::with_token(base.clone(), "ghs_tok").unwrap();
+    let repo = RepoRef::new("acme", "app");
+
+    let head = gh.pull_head(&repo, 12).await.unwrap();
+    assert_eq!((head.head_repo.as_str(), head.head_ref.as_str(), head.head_sha.as_str()), ("acme/app", "feat/x", "p0"));
+    assert_eq!((head.base_repo.as_str(), head.default_branch.as_str()), ("acme/app", "main"));
+    assert_eq!(gh.pull_head(&repo, 13).await.unwrap().head_repo, "someone/app", "a fork's branch lives in the fork");
+
+    let files = vec![FileWrite { path: "src/a.rs".into(), mode: "100644".into(), content: b"fn a() {}\n".to_vec() }];
+    let sha = gh.commit_files(&repo, "feat/x", "p0", &files, "mantis: fix Off by one").await.unwrap();
+    assert_eq!(sha, "c1");
+    let reqs = mock.reqs.lock().unwrap().clone();
+    let find = |m: &str, path: &str| reqs.iter().find(|r| r.method == m && r.path == path).cloned().unwrap_or_else(|| panic!("{m} {path}"));
+    assert_eq!(find("POST", "/repos/acme/app/git/blobs").body, json!({"content": "Zm4gYSgpIHt9Cg==", "encoding": "base64"}));
+    assert_eq!(
+        find("POST", "/repos/acme/app/git/trees").body,
+        json!({"base_tree": "t0", "tree": [{"path": "src/a.rs", "mode": "100644", "type": "blob", "sha": "b-16"}]})
+    );
+    assert_eq!(
+        find("POST", "/repos/acme/app/git/commits").body,
+        json!({"message": "mantis: fix Off by one", "tree": "t1", "parents": ["p0"]})
+    );
+    assert_eq!(find("PATCH", "/repos/acme/app/git/refs/heads/feat/x").body, json!({"sha": "c1", "force": false}), "never a force push");
+
+    // Without the Contents: write permission GitHub refuses the first write; nothing else is attempted.
+    let locked = RepoRef::new("acme", "locked");
+    let err = gh.commit_files(&locked, "feat/x", "p0", &files, "m").await.unwrap_err();
+    assert!(matches!(err, mantis_core::MantisError::Forbidden(_) | mantis_core::MantisError::NotFound(_)), "{err:?}");
+    let reqs = mock.reqs.lock().unwrap().clone();
+    assert!(!reqs.iter().any(|r| r.path.starts_with("/repos/acme/locked/git/trees")), "stops at the refused write");
+}
+
+#[tokio::test]
+async fn only_write_maintain_and_admin_can_change_things() {
+    let mock = Mock::default();
+    let base = start(mock.clone()).await;
+    let gh = mantis_integrations::GitHubProvider::with_token(base.clone(), "ghs_tok").unwrap();
+    let repo = RepoRef::new("acme", "app");
+    for (login, want) in [
+        ("writer", Some(true)),
+        ("maint", Some(true)),
+        ("oldadmin", Some(true)),
+        ("reader", Some(false)),
+        ("triager", Some(false)),
+        ("nobody", Some(false)),
+        ("hidden", None),
+        ("", None),
+        ("../etc", None),
+    ] {
+        assert_eq!(gh.user_can_write(&repo, login).await.unwrap(), want, "{login}");
+    }
 }

@@ -1,0 +1,121 @@
+id = "rs-usize-underflow-001"
+language = "rust"
+kind = "bug"
+title = "Add `tail` to the in-memory log buffer and expose it on /logs"
+description = "Operators want the last N log lines without downloading the whole buffer. Adds `LogBuffer::tail(limit)` and a `limit` query parameter (default 100) on GET /logs."
+
+[[files]]
+path = "src/logbuf.rs"
+base = '''
+use std::collections::VecDeque;
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct LogEntry {
+    pub ts_ms: u64,
+    pub level: &'static str,
+    pub message: String,
+}
+
+pub struct LogBuffer {
+    entries: VecDeque<LogEntry>,
+    capacity: usize,
+}
+
+impl LogBuffer {
+    pub fn new(capacity: usize) -> Self {
+        Self { entries: VecDeque::with_capacity(capacity), capacity }
+    }
+
+    pub fn push(&mut self, entry: LogEntry) {
+        if self.entries.len() == self.capacity {
+            self.entries.pop_front();
+        }
+        self.entries.push_back(entry);
+    }
+}
+'''
+head = '''
+use std::collections::VecDeque;
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct LogEntry {
+    pub ts_ms: u64,
+    pub level: &'static str,
+    pub message: String,
+}
+
+pub struct LogBuffer {
+    entries: VecDeque<LogEntry>,
+    capacity: usize,
+}
+
+impl LogBuffer {
+    pub fn new(capacity: usize) -> Self {
+        Self { entries: VecDeque::with_capacity(capacity), capacity }
+    }
+
+    pub fn push(&mut self, entry: LogEntry) {
+        if self.entries.len() == self.capacity {
+            self.entries.pop_front();
+        }
+        self.entries.push_back(entry);
+    }
+
+    /// The most recent `limit` entries, oldest first.
+    pub fn tail(&self, limit: usize) -> Vec<LogEntry> {
+        let start = self.entries.len() - limit;
+        self.entries.range(start..).cloned().collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tail_returns_newest_entries() {
+        let mut buf = LogBuffer::new(10);
+        for i in 0..10 {
+            buf.push(LogEntry { ts_ms: i, level: "info", message: format!("line {i}") });
+        }
+        let tail = buf.tail(3);
+        assert_eq!(tail.iter().map(|e| e.ts_ms).collect::<Vec<_>>(), vec![7, 8, 9]);
+    }
+}
+'''
+
+[[files]]
+path = "src/routes/logs.rs"
+head = '''
+use std::sync::{Arc, Mutex};
+
+use axum::{
+    extract::{Query, State},
+    Json,
+};
+use serde::Deserialize;
+
+use crate::logbuf::{LogBuffer, LogEntry};
+
+#[derive(Deserialize)]
+pub struct TailParams {
+    limit: Option<usize>,
+}
+
+/// GET /logs?limit=100
+pub async fn tail_logs(
+    State(buf): State<Arc<Mutex<LogBuffer>>>,
+    Query(params): Query<TailParams>,
+) -> Json<Vec<LogEntry>> {
+    let limit = params.limit.unwrap_or(100).min(1000);
+    let entries = buf.lock().expect("log buffer poisoned").tail(limit);
+    Json(entries)
+}
+'''
+
+[[bugs]]
+path = "src/logbuf.rs"
+line_contains = "let start = self.entries.len() - limit;"
+categories = ["edge_case", "logic_error"]
+severity = "medium"
+summary = "usize underflow when the buffer holds fewer entries than `limit` (e.g. the default limit of 100 shortly after startup): debug builds panic on overflow and release builds wrap to a huge start index so range() panics; it should use saturating_sub."

@@ -1,0 +1,54 @@
+id = "ts-early-return-001"
+language = "typescript"
+kind = "bug"
+title = "Respect email notification preferences for issue watchers"
+description = "Watchers who turned off email notifications were still getting issue update emails. `notifyWatchers` now skips them. Also returns the number of emails sent so the job can log it."
+
+[[files]]
+path = "src/notifications/watchers.ts"
+base = '''
+import type { Issue, User } from "../models";
+import type { Mailer } from "../mailer";
+
+/** Email everyone watching the issue, except the person who made the change. */
+export async function notifyWatchers(issue: Issue, watchers: User[], mailer: Mailer): Promise<void> {
+  for (const watcher of watchers) {
+    if (watcher.id === issue.updatedBy) continue;
+    await mailer.send({
+      to: watcher.email,
+      subject: `[${issue.key}] ${issue.title}`,
+      text: `${issue.title} was updated.\n\n${issue.url}`,
+    });
+  }
+}
+'''
+head = '''
+import type { Issue, User } from "../models";
+import type { Mailer } from "../mailer";
+
+/**
+ * Email everyone watching the issue, except the person who made the change
+ * and watchers who disabled email notifications. Returns the number sent.
+ */
+export async function notifyWatchers(issue: Issue, watchers: User[], mailer: Mailer): Promise<number> {
+  let sent = 0;
+  for (const watcher of watchers) {
+    if (watcher.id === issue.updatedBy) continue;
+    if (!watcher.preferences.emailNotifications) return sent;
+    await mailer.send({
+      to: watcher.email,
+      subject: `[${issue.key}] ${issue.title}`,
+      text: `${issue.title} was updated.\n\n${issue.url}`,
+    });
+    sent += 1;
+  }
+  return sent;
+}
+'''
+
+[[bugs]]
+path = "src/notifications/watchers.ts"
+line_contains = "if (!watcher.preferences.emailNotifications) return sent;"
+categories = ["logic_error"]
+severity = "medium"
+summary = "Early return instead of continue: the first watcher who opted out of email stops the loop, so every watcher after them in the list never receives the notification."

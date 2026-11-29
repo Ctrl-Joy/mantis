@@ -1,0 +1,4 @@
+# Matches the codebase's compact style; enforced in CI (cargo fmt --check).
+edition = "2021"
+max_width = 140
+use_small_heuristics = "Max"

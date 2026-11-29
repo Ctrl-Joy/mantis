@@ -36,7 +36,22 @@ static ASSIGNED_SECRET: Lazy<Regex> = Lazy::new(|| {
 });
 
 const PLACEHOLDERS: [&str; 16] = [
-    "example", "xxxx", "changeme", "change_me", "dummy", "placeholder", "your_", "your-", "<", "${", "{{", "redacted", "test", "fake", "sample", "*****",
+    "example",
+    "xxxx",
+    "changeme",
+    "change_me",
+    "dummy",
+    "placeholder",
+    "your_",
+    "your-",
+    "<",
+    "${",
+    "{{",
+    "redacted",
+    "test",
+    "fake",
+    "sample",
+    "*****",
 ];
 
 fn is_placeholder(v: &str) -> bool {
@@ -113,7 +128,14 @@ mod tests {
     fn detects_and_redacts() {
         let src = "TOKEN = \"ghp_abcdefghijklmnopqrstuvwxyzABCDEFGHIJ\"\nkey = \"AKIAIOSFODNN7EXAMPLE\"\ndb_password = \"S3cr3t!Pa55\"\nname = \"hello world\"";
         let added: BTreeSet<u32> = [1, 2, 3, 4].into_iter().collect();
-        let v = FileView { path: "app/config.py", lang: Language::Python, lines: src.lines().collect(), added: &added, symbols: &[], is_test: false };
+        let v = FileView {
+            path: "app/config.py",
+            lang: Language::Python,
+            lines: src.lines().collect(),
+            added: &added,
+            symbols: &[],
+            is_test: false,
+        };
         let cs = hardcoded_secrets(&v);
         assert_eq!(cs.len(), 2, "{cs:#?}");
         assert_eq!(cs[0].rule_id, "secret/github-token");

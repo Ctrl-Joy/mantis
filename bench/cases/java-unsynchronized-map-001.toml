@@ -1,0 +1,71 @@
+id = "java-unsynchronized-map-001"
+language = "java"
+kind = "bug"
+title = "Track request counts per route for the admin stats page"
+description = "Adds a lightweight per-route hit counter recorded by a servlet filter and exposed at GET /admin/stats, so we can see traffic without going to the metrics stack."
+
+[[files]]
+path = "src/main/java/com/acme/stats/RequestStats.java"
+head = '''
+package com.acme.stats;
+
+import java.util.HashMap;
+import java.util.Map;
+import org.springframework.stereotype.Component;
+
+/** Per-route request counters shared by the whole application. */
+@Component
+public class RequestStats {
+
+    private final Map<String, Long> hitsByRoute = new HashMap<>();
+
+    public void record(String route) {
+        hitsByRoute.merge(route, 1L, Long::sum);
+    }
+
+    public Map<String, Long> snapshot() {
+        return Map.copyOf(hitsByRoute);
+    }
+}
+'''
+
+[[files]]
+path = "src/main/java/com/acme/stats/RequestStatsFilter.java"
+head = '''
+package com.acme.stats;
+
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import java.io.IOException;
+import org.springframework.stereotype.Component;
+import org.springframework.web.filter.OncePerRequestFilter;
+
+@Component
+public class RequestStatsFilter extends OncePerRequestFilter {
+
+    private final RequestStats stats;
+
+    public RequestStatsFilter(RequestStats stats) {
+        this.stats = stats;
+    }
+
+    @Override
+    protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
+                                    FilterChain chain) throws ServletException, IOException {
+        try {
+            chain.doFilter(request, response);
+        } finally {
+            stats.record(request.getMethod() + " " + request.getRequestURI());
+        }
+    }
+}
+'''
+
+[[bugs]]
+path = "src/main/java/com/acme/stats/RequestStats.java"
+line_contains = "new HashMap<>()"
+categories = ["concurrency"]
+severity = "medium"
+summary = "A plain HashMap in a singleton bean is mutated by every request thread via the filter without synchronization; concurrent merge() calls lose updates and can corrupt the map (and Map.copyOf can throw ConcurrentModificationException). Needs ConcurrentHashMap/LongAdder or locking."

@@ -1,0 +1,78 @@
+id = "py-date-month-001"
+language = "python"
+kind = "bug"
+title = "Compute billing period end from the subscription start date"
+description = "Monthly subscriptions now bill on calendar months. Adds `period_end()` and uses it when creating the next invoice."
+
+[[files]]
+path = "billing/periods.py"
+base = '''
+"""Billing period calculations."""
+from datetime import date, timedelta
+
+TRIAL_DAYS = 14
+
+
+def trial_end(signup: date) -> date:
+    """Last day of the free trial."""
+    return signup + timedelta(days=TRIAL_DAYS)
+
+
+def in_trial(signup: date, today: date) -> bool:
+    """Whether the account is still inside its free trial on `today`."""
+    return signup <= today <= trial_end(signup)
+'''
+head = '''
+"""Billing period calculations."""
+from datetime import date, timedelta
+
+TRIAL_DAYS = 14
+
+
+def trial_end(signup: date) -> date:
+    """Last day of the free trial."""
+    return signup + timedelta(days=TRIAL_DAYS)
+
+
+def in_trial(signup: date, today: date) -> bool:
+    """Whether the account is still inside its free trial on `today`."""
+    return signup <= today <= trial_end(signup)
+
+
+def period_end(day_in_period: date) -> date:
+    """Last calendar day of the month containing `day_in_period`."""
+    first_of_next = date(day_in_period.year, day_in_period.month + 1, 1)
+    return first_of_next - timedelta(days=1)
+
+
+def next_invoice_date(current_period_day: date) -> date:
+    """Invoices are issued the day after the period ends."""
+    return period_end(current_period_day) + timedelta(days=1)
+'''
+
+[[files]]
+path = "tests/test_periods.py"
+head = '''
+from datetime import date
+
+from billing.periods import next_invoice_date, period_end
+
+
+def test_period_end_february_leap_year():
+    assert period_end(date(2028, 2, 10)) == date(2028, 2, 29)
+
+
+def test_period_end_thirty_day_month():
+    assert period_end(date(2026, 4, 1)) == date(2026, 4, 30)
+
+
+def test_next_invoice_date():
+    assert next_invoice_date(date(2026, 6, 15)) == date(2026, 7, 1)
+'''
+
+[[bugs]]
+path = "billing/periods.py"
+line_contains = "day_in_period.month + 1, 1)"
+categories = ["edge_case", "logic_error"]
+severity = "medium"
+summary = "For any date in December, `month + 1` is 13 and `date()` raises ValueError, so period_end and invoicing crash every December; the year must roll over."

@@ -1,0 +1,83 @@
+id = "ho-rs-slice-panic-001"
+language = "rust"
+kind = "bug"
+title = "Log the key prefix when API key authentication fails"
+description = "Support could not tell which integration was sending a revoked key. Rejected API keys are now logged at warn level with their first eight characters (our keys are 40 characters, so the prefix identifies the key without revealing it)."
+
+[[files]]
+path = "src/middleware/api_key.rs"
+base = '''
+use std::sync::Arc;
+
+use axum::{
+    extract::{Request, State},
+    http::StatusCode,
+    middleware::Next,
+    response::Response,
+};
+
+use crate::keys::KeyStore;
+
+pub async fn require_api_key(
+    State(keys): State<Arc<KeyStore>>,
+    mut req: Request,
+    next: Next,
+) -> Result<Response, StatusCode> {
+    let presented = req
+        .headers()
+        .get("x-api-key")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned)
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+    match keys.lookup(&presented) {
+        Some(owner) => {
+            req.extensions_mut().insert(owner);
+            Ok(next.run(req).await)
+        }
+        None => Err(StatusCode::UNAUTHORIZED),
+    }
+}
+'''
+head = '''
+use std::sync::Arc;
+
+use axum::{
+    extract::{Request, State},
+    http::StatusCode,
+    middleware::Next,
+    response::Response,
+};
+
+use crate::keys::KeyStore;
+
+pub async fn require_api_key(
+    State(keys): State<Arc<KeyStore>>,
+    mut req: Request,
+    next: Next,
+) -> Result<Response, StatusCode> {
+    let presented = req
+        .headers()
+        .get("x-api-key")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned)
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+    match keys.lookup(&presented) {
+        Some(owner) => {
+            req.extensions_mut().insert(owner);
+            Ok(next.run(req).await)
+        }
+        None => {
+            let prefix = &presented[..8];
+            tracing::warn!(key_prefix = prefix, path = %req.uri().path(), "rejected api key");
+            Err(StatusCode::UNAUTHORIZED)
+        }
+    }
+}
+'''
+
+[[bugs]]
+path = "src/middleware/api_key.rs"
+line_contains = "let prefix = &presented[..8];"
+categories = ["error_handling", "edge_case"]
+severity = "medium"
+summary = "Slicing `[..8]` panics when the client sends an `x-api-key` header shorter than eight bytes; any unauthenticated caller can make the handler panic (500 and a panic per request) instead of getting 401. It needs `presented.get(..8)` or a length check."

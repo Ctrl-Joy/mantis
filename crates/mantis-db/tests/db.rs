@@ -1,6 +1,7 @@
-//! Integration tests against a real Postgres (`MANTIS_TEST_DATABASE_URL`,
-//! default postgres://postgres@localhost:5432/mantis_test). Tests use unique
-//! names so they can run concurrently on a shared database.
+//! Integration tests against a real Postgres: `MANTIS_TEST_DATABASE_URL` if
+//! set, otherwise a throwaway pgvector container (Testcontainers; see
+//! `mantis_db::testing`). Tests use unique names so they can run concurrently
+//! on a shared database.
 
 use mantis_core::*;
 use mantis_db::{
@@ -17,8 +18,7 @@ use std::time::Duration;
 use uuid::Uuid;
 
 async fn db() -> Db {
-    let url = std::env::var("MANTIS_TEST_DATABASE_URL")
-        .unwrap_or_else(|_| "postgres://postgres@localhost:5432/mantis_test".into());
+    let url = mantis_db::testing::database_url().await;
     let db = Db::connect(&url, 5).await.expect("connect test db");
     db.migrate().await.expect("migrate");
     db
@@ -97,10 +97,7 @@ fn finding(title: &str, cat: FindingCategory, sev: Severity, status: FindingStat
 async fn orgs_users_sessions() {
     let db = db().await;
     let org = db.create_org("Acme", &uniq("acme")).await.unwrap();
-    let u = db
-        .upsert_user(&mantis_db::orgs::UpsertUser { login: uniq("alice"), ..Default::default() })
-        .await
-        .unwrap();
+    let u = db.upsert_user(&mantis_db::orgs::UpsertUser { login: uniq("alice"), ..Default::default() }).await.unwrap();
     db.add_member(org.id, u.id, "owner").await.unwrap();
     assert_eq!(db.get_role(org.id, u.id).await.unwrap().as_deref(), Some("owner"));
     assert!(db.add_member(org.id, u.id, "god").await.is_err());
@@ -224,8 +221,20 @@ async fn index_files_graph_chunks_search() {
         repo.id,
         &["src/user.rs".into()],
         &[
-            NewChunk { path: "src/user.rs".into(), start_line: 1, end_line: 4, symbol_key: Some("src/user.rs::get_user_by_id".into()), content: "fn get_user_by_id(id: u64) -> User { db.users.find(id) }".into() },
-            NewChunk { path: "src/user.rs".into(), start_line: 6, end_line: 9, symbol_key: Some("src/user.rs::delete_account".into()), content: "fn delete_account() { let u = get_user_by_id(1); self.audit.log(u) }".into() },
+            NewChunk {
+                path: "src/user.rs".into(),
+                start_line: 1,
+                end_line: 4,
+                symbol_key: Some("src/user.rs::get_user_by_id".into()),
+                content: "fn get_user_by_id(id: u64) -> User { db.users.find(id) }".into(),
+            },
+            NewChunk {
+                path: "src/user.rs".into(),
+                start_line: 6,
+                end_line: 9,
+                symbol_key: Some("src/user.rs::delete_account".into()),
+                content: "fn delete_account() { let u = get_user_by_id(1); self.audit.log(u) }".into(),
+            },
         ],
     )
     .await
@@ -277,7 +286,8 @@ async fn findings_lifecycle_learning_and_filters() {
     assert_eq!(high.len(), 1);
     let q = db.list_findings(&FindingFilter { org_id: Some(org), q: Some("naming".into()), ..Default::default() }).await.unwrap();
     assert_eq!(q.len(), 1);
-    let open = db.list_findings(&FindingFilter { repo_id: Some(repo.id), status: Some("open".into()), ..Default::default() }).await.unwrap();
+    let open =
+        db.list_findings(&FindingFilter { repo_id: Some(repo.id), status: Some("open".into()), ..Default::default() }).await.unwrap();
     assert_eq!(open.len(), 1);
 
     // feedback + learning
@@ -296,15 +306,33 @@ async fn findings_lifecycle_learning_and_filters() {
     let sup = db.suppressed_categories(repo.id).await.unwrap();
     assert_eq!(sup, vec![FindingCategory::Style], "security categories are never suppressed");
 
+    // Vote-derived tuning: a2 (null_reference) is net-downvoted, but logic-family
+    // categories are protected, so it never becomes a "do not raise" example.
+    db.add_feedback(a2.id.0, None, Some("carol"), "reply", Some("we check this upstream")).await.unwrap();
+    let t = db.feedback_tuning(repo.id).await.unwrap();
+    assert!(t.rejected.iter().all(|e| e.title != a2.title), "protected category kept out of rejected examples");
+    assert!(t.endorsed.is_empty());
+
     let upd = db.update_finding_status(a2.id.0, FindingStatus::Dismissed).await.unwrap();
     assert_eq!(upd.status, "dismissed");
     assert!(db.update_finding_status(a2.id.0, FindingStatus::Rejected).await.is_err());
 
     // analytics smoke
-    db.complete_review(r2.id, &ReviewOutcome {
-        summary: "s".into(), file_summaries: vec![], merge_score: MergeScore(4), diagram: None,
-        findings: vec![], rejected: vec![], stats: ReviewStats::default(),
-    }, &["mock:deterministic".into()]).await.unwrap();
+    db.complete_review(
+        r2.id,
+        &ReviewOutcome {
+            summary: "s".into(),
+            file_summaries: vec![],
+            merge_score: MergeScore(4),
+            diagram: None,
+            findings: vec![],
+            rejected: vec![],
+            stats: ReviewStats::default(),
+        },
+        &["mock:deterministic".into()],
+    )
+    .await
+    .unwrap();
     let ov = db.analytics_overview(Scope { org_id: org, repo_id: None, days: 30 }).await.unwrap();
     assert_eq!(ov.reviews, 1);
     assert_eq!(ov.mock_reviews, 1);
@@ -314,6 +342,14 @@ async fn findings_lifecycle_learning_and_filters() {
     let ts = db.analytics_timeseries(Scope { org_id: org, repo_id: Some(repo.id), days: 7 }, "findings").await.unwrap();
     assert_eq!(ts.len(), 7);
     assert_eq!(ts.last().unwrap().value, 2.0);
+
+    // A net-downvoted style finding does become a rejected example, with its reason.
+    db.add_feedback(b.id.0, Some(u.id), None, "downvote", None).await.unwrap();
+    db.add_feedback(b.id.0, None, Some("carol"), "reply", Some("we don't enforce naming")).await.unwrap();
+    let t = db.feedback_tuning(repo.id).await.unwrap();
+    let ex = t.rejected.iter().find(|e| e.title == b.title).expect("rejected style example");
+    assert_eq!(ex.category, FindingCategory::Style);
+    assert_eq!(ex.reason.as_deref(), Some("we don't enforce naming"));
     for by in ["category", "source", "status"] {
         db.findings_breakdown(Scope { org_id: org, repo_id: None, days: 30 }, by).await.unwrap();
     }
@@ -326,6 +362,68 @@ async fn findings_lifecycle_learning_and_filters() {
 
 async fn pr_second(db: &Db, repo: Uuid) -> mantis_db::PullRequestRow {
     pr(db, repo).await
+}
+
+#[tokio::test]
+async fn reset_learning_clears_feedback_and_learned_rules_by_scope() {
+    use mantis_db::findings::{LearningReset, LearningResetScope};
+    let db = db().await;
+    let (org, repo) = org_repo(&db).await;
+    let (_, other) = org_repo(&db).await;
+    let pr = pr(&db, repo.id).await;
+    let other_pr = pr_second(&db, other.id).await;
+    let r = db.create_review(pr.id, repo.id, &pr.head_sha, &pr.base_sha, "manual").await.unwrap();
+    let a = finding("Naming nit", FindingCategory::Style, Severity::Low, FindingStatus::Open);
+    db.insert_findings(r.id, pr.id, repo.id, std::slice::from_ref(&a)).await.unwrap();
+    let ro = db.create_review(other_pr.id, other.id, &other_pr.head_sha, &other_pr.base_sha, "manual").await.unwrap();
+    let o = finding("Naming nit", FindingCategory::Style, Severity::Low, FindingStatus::Open);
+    db.insert_findings(ro.id, other_pr.id, other.id, std::slice::from_ref(&o)).await.unwrap();
+
+    for who in ["dan", "erin"] {
+        db.add_feedback(a.id.0, None, Some(who), "downvote", Some("too picky")).await.unwrap();
+        db.add_feedback(o.id.0, None, Some(who), "downvote", None).await.unwrap();
+    }
+    db.increment_learning(repo.id, "style", 3, 0, 0, 0).await.unwrap();
+    assert_eq!(db.suppressed_categories(repo.id).await.unwrap(), vec![FindingCategory::Style]);
+    assert_eq!(db.feedback_tuning(repo.id).await.unwrap().rejected.len(), 1);
+
+    let rule = |text: &str, origin: &str| NewRule {
+        org_id: org,
+        repo_id: Some(repo.id),
+        text: text.into(),
+        scope: vec![],
+        severity: Severity::Medium,
+        enabled: true,
+        origin: origin.into(),
+        created_by: None,
+    };
+    db.create_rule(&rule("Prefer Result over panics", "learned")).await.unwrap();
+    db.create_rule(&rule("Team rule from the UI", "user")).await.unwrap();
+
+    // default scope: feedback and counters only
+    let n = db.reset_learning(repo.id, LearningResetScope::Feedback).await.unwrap();
+    assert_eq!(n, LearningReset { feedback: 2, stats: 1, rules: 0 });
+    assert!(db.learning_stats(repo.id).await.unwrap().is_empty());
+    assert!(db.suppressed_categories(repo.id).await.unwrap().is_empty());
+    assert!(db.feedback_tuning(repo.id).await.unwrap().rejected.is_empty());
+    assert!(db.list_feedback(a.id.0).await.unwrap().is_empty());
+    assert_eq!(db.get_finding(a.id.0).await.unwrap().status, "open", "findings themselves are kept");
+    assert_eq!(db.list_rules(org, Some(repo.id)).await.unwrap().iter().filter(|r| r.repo_id == Some(repo.id)).count(), 2);
+    // another repository's learning is untouched
+    assert_eq!(db.list_feedback(o.id.0).await.unwrap().len(), 2);
+    assert_eq!(db.feedback_tuning(other.id).await.unwrap().rejected.len(), 1);
+
+    // rules: only `@mantis remember` rules go
+    let n = db.reset_learning(repo.id, LearningResetScope::Rules).await.unwrap();
+    assert_eq!(n, LearningReset { feedback: 0, stats: 0, rules: 1 });
+    let left: Vec<String> =
+        db.list_rules(org, Some(repo.id)).await.unwrap().into_iter().filter(|r| r.repo_id == Some(repo.id)).map(|r| r.origin).collect();
+    assert_eq!(left, vec!["user".to_string()]);
+
+    // all on an already-reset repository is a no-op
+    assert_eq!(db.reset_learning(repo.id, LearningResetScope::All).await.unwrap(), LearningReset::default());
+    assert_eq!(LearningResetScope::parse("all"), Some(LearningResetScope::All));
+    assert_eq!(LearningResetScope::parse("votes"), None);
 }
 
 #[tokio::test]
@@ -356,6 +454,68 @@ async fn rules_webhooks_tasks_testruns() {
     let d = uniq("delivery");
     assert!(db.record_webhook_delivery(&d, "github", "ping", None, None, &serde_json::json!({})).await.unwrap());
     assert!(!db.record_webhook_delivery(&d, "github", "ping", None, None, &serde_json::json!({})).await.unwrap());
+    // A failed delivery is reclaimed by its redelivery; processed ones stay duplicates.
+    db.set_webhook_status(&d, "failed", Some("db down")).await.unwrap();
+    assert!(db.record_webhook_delivery(&d, "github", "ping", None, None, &serde_json::json!({"n": 2})).await.unwrap());
+    let row = db.get_webhook_delivery(&d).await.unwrap().unwrap();
+    assert_eq!((row.status.as_str(), row.detail.as_deref()), ("received", None));
+    db.set_webhook_status(&d, "processed", None).await.unwrap();
+    assert!(!db.record_webhook_delivery(&d, "github", "ping", None, None, &serde_json::json!({})).await.unwrap());
+
+    // A delivery still `received` is being handled (duplicate) until it is stale:
+    // its final status write never happened, so a redelivery reclaims it.
+    let s = uniq("stuck");
+    assert!(db.record_webhook_delivery(&s, "github", "ping", None, None, &serde_json::json!({})).await.unwrap());
+    assert!(!db.record_webhook_delivery(&s, "github", "ping", None, None, &serde_json::json!({})).await.unwrap(), "in progress");
+    sqlx::query("UPDATE webhook_deliveries SET received_at = now() - interval '11 minutes' WHERE delivery_id=$1")
+        .bind(&s)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    assert!(db.record_webhook_delivery(&s, "github", "ping", None, None, &serde_json::json!({})).await.unwrap(), "stale: reclaimed");
+
+    // Each step of a delivery enqueues its job once: a redelivery after a later
+    // step failed gets the earlier job back instead of a second one.
+    let job = mantis_db::jobs::NewJob::new("review_pr", serde_json::json!({"x": 1}));
+    let (j1, fresh1) = db.enqueue_for_delivery(&s, "0:review_pr", &job).await.unwrap();
+    db.complete(j1.id).await.unwrap();
+    let (j2, fresh2) = db.enqueue_for_delivery(&s, "0:review_pr", &job).await.unwrap();
+    assert!(fresh1 && !fresh2, "the finished job is not run again");
+    assert_eq!(j1.id, j2.id);
+    let (j3, fresh3) = db
+        .enqueue_for_delivery(&s, "1:reply_command", &mantis_db::jobs::NewJob::new("reply_command", serde_json::json!({})))
+        .await
+        .unwrap();
+    assert!(fresh3 && j3.id != j1.id, "the step that had not run yet does run");
+
+    // Two attempts of one delivery recording the same new step at once (a
+    // redelivery racing an original that resumed): the delivery row lock makes
+    // them take turns, so exactly one inserts and the other gets that job back
+    // instead of a duplicate-key error.
+    let job4 = mantis_db::jobs::NewJob::new("post_review", serde_json::json!({"y": 1}));
+    let (a, b) = tokio::join!(db.enqueue_for_delivery(&s, "2:post_review", &job4), db.enqueue_for_delivery(&s, "2:post_review", &job4));
+    let (a, b) = (a.expect("first attempt"), b.expect("second attempt"));
+    assert_eq!(a.0.id, b.0.id, "both attempts see the same job");
+    assert!(a.1 ^ b.1, "exactly one attempt inserted it");
+
+    // `@mantis remember` is a delivery effect too: a redelivery reuses the rule.
+    let new_rule = NewRule {
+        org_id: repo.org_id,
+        repo_id: Some(repo.id),
+        text: "prefer explicit error types".into(),
+        scope: vec![],
+        severity: Severity::Medium,
+        enabled: true,
+        origin: "learned".into(),
+        created_by: None,
+    };
+    let (r1, made1) = db.create_rule_for_delivery(&s, "3:rule", &new_rule).await.unwrap();
+    let (r2, made2) = db.create_rule_for_delivery(&s, "3:rule", &new_rule).await.unwrap();
+    assert!(made1 && !made2, "the rule is created once");
+    assert_eq!(r1.id, r2.id);
+    let same_text =
+        db.list_rules(repo.org_id, Some(repo.id)).await.unwrap().into_iter().filter(|r| r.text == "prefer explicit error types").count();
+    assert_eq!(same_text, 1, "a redelivery does not add a second rule");
 
     let pr = pr(&db, repo.id).await;
     let rv = db.create_review(pr.id, repo.id, "h", "b", "api").await.unwrap();
@@ -395,29 +555,152 @@ async fn rules_webhooks_tasks_testruns() {
     assert_eq!(db.list_agent_events(rv.id, task.id.0).await.unwrap().len(), 1);
 
     let tr = db.create_test_run(Some(rv.id), repo.id, TestRunKind::ExistingSuite, "alpine", "true", None, None).await.unwrap();
-    db.finish_test_run(tr.id, &TestExecution {
-        outcome: TestOutcome::Blocked, exit_code: None, stdout: String::new(), stderr: String::new(),
-        duration_ms: 0, blocker: Some("docker unavailable".into()), image: "alpine".into(), command: "true".into(),
-    }).await.unwrap();
+    db.finish_test_run(
+        tr.id,
+        &TestExecution {
+            outcome: TestOutcome::Blocked,
+            exit_code: None,
+            stdout: String::new(),
+            stderr: String::new(),
+            duration_ms: 0,
+            blocker: Some("docker unavailable".into()),
+            image: "alpine".into(),
+            command: "true".into(),
+        },
+    )
+    .await
+    .unwrap();
     let tr = db.get_test_run(tr.id).await.unwrap();
     assert_eq!((tr.status.as_str(), tr.blocker.as_deref()), ("blocked", Some("docker unavailable")));
 
     assert!(db.cancel_review(rv.id).await.unwrap());
     assert_eq!(db.review_status(rv.id).await.unwrap(), "cancelled");
 
-    db.upsert_knowledge(repo.id, &mantis_db::knowledge::NewKnowledgeDoc {
-        slug: "index".into(), kind: "index".into(), title: "Overview".into(), content: "# x".into(),
-        generated_by: "static".into(), source_sha: None,
-    }, None, false).await.unwrap();
+    db.upsert_knowledge(
+        repo.id,
+        &mantis_db::knowledge::NewKnowledgeDoc {
+            slug: "index".into(),
+            kind: "index".into(),
+            title: "Overview".into(),
+            content: "# x".into(),
+            generated_by: "static".into(),
+            source_sha: None,
+        },
+        None,
+        false,
+    )
+    .await
+    .unwrap();
     // user edit is preserved against regeneration
-    db.upsert_knowledge(repo.id, &mantis_db::knowledge::NewKnowledgeDoc {
-        slug: "index".into(), kind: "index".into(), title: "Overview".into(), content: "# mine".into(),
-        generated_by: "user".into(), source_sha: None,
-    }, None, true).await.unwrap();
-    let skipped = db.upsert_knowledge(repo.id, &mantis_db::knowledge::NewKnowledgeDoc {
-        slug: "index".into(), kind: "index".into(), title: "Overview".into(), content: "# regenerated".into(),
-        generated_by: "static".into(), source_sha: None,
-    }, None, false).await.unwrap();
+    db.upsert_knowledge(
+        repo.id,
+        &mantis_db::knowledge::NewKnowledgeDoc {
+            slug: "index".into(),
+            kind: "index".into(),
+            title: "Overview".into(),
+            content: "# mine".into(),
+            generated_by: "user".into(),
+            source_sha: None,
+        },
+        None,
+        true,
+    )
+    .await
+    .unwrap();
+    let skipped = db
+        .upsert_knowledge(
+            repo.id,
+            &mantis_db::knowledge::NewKnowledgeDoc {
+                slug: "index".into(),
+                kind: "index".into(),
+                title: "Overview".into(),
+                content: "# regenerated".into(),
+                generated_by: "static".into(),
+                source_sha: None,
+            },
+            None,
+            false,
+        )
+        .await
+        .unwrap();
     assert!(skipped.is_none());
     assert_eq!(db.get_knowledge(repo.id, "index").await.unwrap().content, "# mine");
+}
+
+fn unit(dims: &[(usize, f32)]) -> Vec<f32> {
+    let mut v = vec![0.0f32; 384];
+    for (i, x) in dims {
+        v[*i] = *x;
+    }
+    let n = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+    v.iter_mut().for_each(|x| *x /= n);
+    v
+}
+
+#[tokio::test]
+async fn embeddings_store_carry_over_and_semantic_search() {
+    let db = db().await;
+    let (_, repo) = org_repo(&db).await;
+    let chunk = |start: u32, content: &str| NewChunk {
+        path: "src/a.rs".into(),
+        start_line: start,
+        end_line: start + 2,
+        symbol_key: None,
+        content: content.into(),
+    };
+    db.replace_chunks(repo.id, &["src/a.rs".into()], &[chunk(1, "fn alpha() {}"), chunk(5, "fn beta() {}")]).await.unwrap();
+    let pending = db.chunks_to_embed(repo.id, "m1", 10).await.unwrap();
+    assert_eq!(pending.len(), 2);
+    let ids: Vec<i64> = pending.iter().map(|(id, _)| *id).collect();
+    db.set_chunk_embeddings("m1", &ids, vec![unit(&[(0, 1.0)]), unit(&[(1, 1.0)])]).await.unwrap();
+    assert!(db.chunks_to_embed(repo.id, "m1", 10).await.unwrap().is_empty());
+    assert_eq!(db.embedding_coverage(repo.id, "m1").await.unwrap(), (2, 2));
+    // A different model's vector space is never reused.
+    assert_eq!(db.chunks_to_embed(repo.id, "m2", 10).await.unwrap().len(), 2);
+
+    let search = PgSearch::new(db.clone());
+    let hits = search.semantic_chunks(repo.repo_id(), &unit(&[(0, 1.0), (1, 0.2)]), "m1", 0.5, 10).await.unwrap();
+    assert_eq!(hits.len(), 1, "beta is below the similarity floor: {hits:?}");
+    assert_eq!(hits[0].location.lines.start, 1);
+    assert!(hits[0].score > 0.9);
+    assert!(search.semantic_chunks(repo.repo_id(), &unit(&[(0, 1.0)]), "other-model", 0.0, 10).await.unwrap().is_empty());
+
+    // Re-index the file: the unchanged chunk keeps its embedding, the edited one is re-embedded.
+    db.replace_chunks(repo.id, &["src/a.rs".into()], &[chunk(1, "fn alpha() {}"), chunk(5, "fn beta() { changed() }")]).await.unwrap();
+    let pending = db.chunks_to_embed(repo.id, "m1", 10).await.unwrap();
+    assert_eq!(pending.len(), 1);
+    assert!(pending[0].1.contains("changed"));
+    assert_eq!(db.all_chunks(repo.id).await.unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn token_connect_never_takes_over_another_orgs_integration() {
+    let db = db().await;
+    let a = db.create_org("A", &uniq("org-a")).await.unwrap();
+    let b = db.create_org("B", &uniq("org-b")).await.unwrap();
+    let ext = uniq("ws/app");
+    let cfg = serde_json::json!({"base_url": "https://gitlab.example.com"});
+    let mine = db.upsert_own_integration(a.id, "gitlab", &ext, Some("ws"), "active", &cfg).await.unwrap().expect("new row");
+    assert_eq!(mine.org_id, a.id);
+
+    // Another organization connecting the same external id gets nothing, and A's row is unchanged.
+    let other = serde_json::json!({"base_url": "https://evil.example.com"});
+    assert!(db.upsert_own_integration(b.id, "gitlab", &ext, Some("evil"), "disabled", &other).await.unwrap().is_none());
+    let row = db.get_integration_by_external("gitlab", &ext).await.unwrap().unwrap();
+    assert_eq!((row.org_id, row.account.as_deref(), row.status.as_str(), &row.config), (a.id, Some("ws"), "active", &cfg));
+
+    // The owner can update its own row.
+    let again = db.upsert_own_integration(a.id, "gitlab", &ext, None, "active", &cfg).await.unwrap().unwrap();
+    assert_eq!(again.id, mine.id);
+
+    // Racing: two organizations connect a fresh id at once; exactly one wins, the other gets nothing.
+    let ext2 = uniq("ws/race");
+    let (ra, rb) = tokio::join!(
+        db.upsert_own_integration(a.id, "bitbucket", &ext2, Some("ws"), "active", &cfg),
+        db.upsert_own_integration(b.id, "bitbucket", &ext2, Some("ws"), "active", &cfg),
+    );
+    let (ra, rb) = (ra.unwrap(), rb.unwrap());
+    assert_eq!(ra.is_some() as u8 + rb.is_some() as u8, 1, "exactly one organization owns it: {ra:?} {rb:?}");
+    let owner = db.get_integration_by_external("bitbucket", &ext2).await.unwrap().unwrap().org_id;
+    assert_eq!(owner, if ra.is_some() { a.id } else { b.id });
 }

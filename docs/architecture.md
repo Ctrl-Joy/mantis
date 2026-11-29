@@ -18,8 +18,8 @@ GitHub ──webhook──▶ mantis-server (Axum)  ──┐            React a
                      │                              │                    ├─ 7 agents (parallel, bounded)
                      │                              │                    ├─ mantis-ai ProviderRouter (mock | claude | gemini)
                      │                              │                    └─ mantis-sandbox (Docker) for runtime validation
-                     │                              └─ post_review  → mantis-integrations (GitHub REST)
-                     └── Redis pub/sub: progress events → SSE fan-out; cache
+                     │                              └─ post_review  → mantis-integrations (GitHub REST + GraphQL)
+                     └── Redis: pub/sub (progress → SSE, job wake-ups), cache, cross-process leases
 ```
 
 Two binaries from one crate (`mantis-server`): `mantis` (API + webhooks + SSE) and `mantis-worker` (job runner). `mantis --all-in-one` runs both in one process for single-machine dev. No other services.
@@ -27,12 +27,14 @@ Two binaries from one crate (`mantis-server`): `mantis` (API + webhooks + SSE) a
 ### Technology decisions (and deviations from the brief)
 | Decision | Why |
 |---|---|
-| **Postgres-backed job queue** (not Redis/Hatchet) | Durable, transactional with the data it mutates, `FOR UPDATE SKIP LOCKED` gives safe concurrent claims, retries/backoff/dedupe in SQL. Greptile uses Hatchet+RabbitMQ; we avoid two extra services at ₹0. Redis is used for pub/sub progress fan-out and caching only, and the system degrades gracefully (polling) without it. |
-| **git CLI for network ops, `git2` (vendored libgit2, no network features) for reads/diffs** | gitoxide's clone/fetch-with-auth story is still the least mature part; libgit2 is battle-tested for diff/tree/blob. Credentials go to `git` via `GIT_CONFIG_*` env (`http.extraHeader`), never argv or remote URL. |
-| **Postgres FTS + pg_trgm for retrieval; pgvector column reserved** | Code search is dominated by identifiers and the graph; lexical + graph retrieval gives the agents precise context with zero model cost. Embeddings are optional (`code_chunks.embedding vector(384)`) and filled only when an embedding provider is configured. Tantivy was not needed once FTS covered the workload — one fewer index to keep consistent. |
+| **Postgres-backed job queue; Redis for coordination** | Jobs are durable rows (`FOR UPDATE SKIP LOCKED`, retries/backoff/dedupe in SQL), transactional with the data they mutate. Redis coordinates around that: enqueue wake-ups so idle workers start at once (polling is the fallback), cross-process leases (`SET NX PX` + compare-and-delete) that serialise `git fetch` per clone, a TTL cache (query embeddings, search results keyed by index revision), and progress pub/sub for SSE. Every Redis use degrades gracefully when it is absent. |
+| **gitoxide (`gix`) for local git; git CLI for network** | Pure-Rust reads, rename-aware tree diffs, hunks (imara-diff, git-identical output verified against `git diff -M`), merge-base and history — no C library. Clone/fetch stay on the git CLI for its hardened credential handling: the token goes via `GIT_CONFIG_*` env (`http.extraHeader`), never argv or the remote URL. |
+| **Hybrid retrieval: Tantivy + Postgres FTS/trigram + pgvector** | Four retrievers fused with weighted reciprocal-rank fusion: Tantivy BM25 with a code tokenizer (camelCase/snake_case aware), Postgres FTS, symbol-name trigram matching and pgvector cosine kNN (HNSW). Postgres is the source of truth; the Tantivy index is derived and rebuilt from `code_chunks` when missing. Embeddings come from a deterministic local hashing embedder by default (free, offline) or Gemini (`MANTIS_EMBEDDINGS=gemini`); each vector is tagged with its model, unchanged chunks keep their embeddings across re-indexes, and vector hits need a similarity floor so they complement rather than replace exact evidence. |
+| **Validation at the edge** | Every typed request body and query string derives `validator::Validate`; the shared extractors refuse types that do not, so endpoints cannot skip validation. |
 | **In-process petgraph per review** | Graph rows live in Postgres; the worker loads the repo's symbol/edge set into a `petgraph::StableGraph`, overlays re-parsed PR files, and walks it in memory (sub-ms traversals). |
 | **Custom diff viewer, Monaco for file view** | Inline comment threads anchored to diff lines (GitHub-style) are awkward in Monaco's diff editor; a purpose-built React diff table is simpler and lighter. Monaco is used for the read-only file/source viewer. |
 | **sqlx runtime queries (`query_as` + `FromRow`)** | No database needed at compile time; migrations embedded with `sqlx::migrate!`. |
+| **Tests against real infrastructure** | DB/API tests run on real Postgres + pgvector (Testcontainers, or `MANTIS_TEST_DATABASE_URL`), vendor adapters against local mock HTTP servers, routing logic with mockall mocks, the UI with Playwright over fixture-intercepted APIs. |
 
 ## 2. Crates and ownership
 
@@ -45,7 +47,7 @@ Two binaries from one crate (`mantis-server`): `mantis` (API + webhooks + SSE) a
 | `mantis-agents` | `orchestrator/ agents/ review_engine/ bug_detection/ security/ testing (coordination)` | Orchestrator, 7 agents, static analyzers, aggregation/dedup/conflict resolution/validation, summary + merge score + diagram. |
 | `mantis-sandbox` | `testing/ (execution)` | `DockerExecutor: TestExecutor` — no network, memory/CPU/pids limits, read-only base, timeout, output caps. |
 | `mantis-db` | `database/` | Pool, migrations, row models, queries, job queue (claim/complete/retry), Postgres `SearchBackend`. |
-| `mantis-integrations` | `integrations/ repositories/ (SCM)` | `ScmProvider` trait; GitHub App (JWT RS256 → installation token), webhook HMAC verification, PR/diff/files fetch, review + inline comments + check runs + reactions; GitLab/Bitbucket stubs behind the trait. |
+| `mantis-integrations` | `integrations/ repositories/ (SCM)` | `ScmProvider` trait; GitHub App (JWT RS256 → installation token), webhook HMAC verification, PR/diff/files fetch, review + inline comments + check runs + reactions; GitLab (REST v4: MR notes/discussions, commit statuses, award emoji) and Bitbucket Cloud (REST 2.0: PR comments, build statuses) behind the same trait, all through the shared rate-limit module. |
 | `mantis-server` | `api/ auth/ workers/ analytics/ config/` | Axum routes, auth (GitHub OAuth + dev login), RBAC, SSE, worker loop + job handlers, analytics queries, env config. |
 | `web/` | frontend | React + TS + Vite + Tailwind design system and all screens. |
 
@@ -84,7 +86,7 @@ Contracts: input `AgentInput { task, request: Arc<ReviewRequest>, ctx: Arc<dyn C
 
 ## 6. Configuration
 
-Env (`.env.example`): `DATABASE_URL`, `REDIS_URL`, `MANTIS_BIND`, `MANTIS_PUBLIC_URL`, `MANTIS_DATA_DIR`, `MANTIS_SECRET_KEY`, `MANTIS_AUTH_MODE=dev|github`, `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY_PATH`, `GITHUB_WEBHOOK_SECRET`, `GITHUB_CLIENT_ID/SECRET`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `MANTIS_AI_ROUTING` (path to `ai-routing.toml`), worker concurrency and sandbox limits.
+Env (`.env.example`): `DATABASE_URL`, `REDIS_URL`, `MANTIS_BIND`, `MANTIS_PUBLIC_URL`, `MANTIS_DATA_DIR`, `MANTIS_SECRET_KEY`, `MANTIS_AUTH_MODE=dev|github`, `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY_PATH`, `GITHUB_WEBHOOK_SECRET`, `GITHUB_CLIENT_ID/SECRET`, `GITLAB_URL`, `GITLAB_WEBHOOK_SECRET`, `BITBUCKET_API_URL`, `BITBUCKET_WEBHOOK_SECRET`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `MANTIS_AI_ROUTING` (path to `ai-routing.toml`), `MANTIS_EMBEDDINGS` (`hashing` | `gemini` | `off`), `MANTIS_EMBEDDING_MODEL`, worker concurrency and sandbox limits.
 
 AI routing (`config/ai-routing.toml`): roles → ordered provider/model list; unknown or unconfigured provider ⇒ falls back to mock with a logged warning and the review marked mock.
 
@@ -96,8 +98,9 @@ Repo config: `mantis.json` or `.mantis/config.json` (camelCase `ReviewConfig` fi
 GET  /health                                  liveness + db/redis/docker status
 GET  /auth/me | POST /auth/dev-login | POST /auth/logout | GET /auth/github/login | GET /auth/github/callback
 GET  /org | PATCH /org | GET /org/members | POST /org/members | PATCH|DELETE /org/members/:user_id
-GET  /repos | POST /repos {provider:"local",path} | {provider:"github",owner,name}
+GET  /repos | POST /repos {provider:"local",path} | {provider:"github",owner,name} | {provider:"gitlab"|"bitbucket",owner,name,token}
 GET  /repos/:id | DELETE /repos/:id | PATCH /repos/:id/settings
+DELETE /repos/:id/learning?scope=feedback|rules|all   (admin; forget votes/counters, `@mantis remember` rules, or both)
 POST /repos/:id/index {mode?} | GET /repos/:id/index-runs
 GET  /repos/:id/tree | /repos/:id/file?path= | /repos/:id/symbols?q=&path= | /repos/:id/graph?path=|symbol=&depth= | /repos/:id/search?q=
 GET  /repos/:id/branches | POST /repos/:id/pulls/local {base,head,title,body}    (review two local branches; no GitHub needed)
@@ -111,6 +114,8 @@ GET  /analytics/overview?repo=&days= | GET /analytics/timeseries?metric=&repo=&d
 GET  /integrations | GET /settings | PATCH /settings | GET /settings/ai   (provider status; never keys)
 GET  /jobs?status= | GET /events (SSE: global progress)
 POST /webhooks/github                          (HMAC verified, idempotent on X-GitHub-Delivery)
+POST /webhooks/gitlab                          (X-Gitlab-Token, idempotent on X-Gitlab-Event-UUID)
+POST /webhooks/bitbucket                       (X-Hub-Signature HMAC when configured, idempotent on X-Request-UUID)
 ```
 DTOs serialize the `mantis-core` types directly (snake_case enums). The TypeScript mirror lives in `web/src/api/types.ts`.
 

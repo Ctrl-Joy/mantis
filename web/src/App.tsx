@@ -17,6 +17,7 @@ import { TeamPage } from "./pages/TeamPage";
 import { IntegrationsPage } from "./pages/IntegrationsPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
+import { ReviewRedirect } from "./pages/ReviewRedirect";
 
 // Heavier routes are split out (Monaco, Mermaid, Recharts).
 const RepoWorkspace = lazy(() => import("./pages/repo/RepoWorkspace"));
@@ -72,6 +73,8 @@ export function App() {
         <Route path="repos/:id/*" element={<RepoWorkspace />} />
         <Route path="pulls" element={<PullsPage />} />
         <Route path="pulls/:id" element={<PullWorkspace />} />
+        {/* GitHub comments link here: /reviews/:id?finding=:finding_id */}
+        <Route path="reviews/:id" element={<ReviewRedirect />} />
         <Route path="issues" element={<IssuesPage />} />
         <Route path="knowledge" element={<KnowledgePage />} />
         <Route path="analytics" element={<AnalyticsPage />} />

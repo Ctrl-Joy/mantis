@@ -1,0 +1,92 @@
+id = "ts-clean-money-format-001"
+language = "typescript"
+kind = "clean"
+title = "Extract shared money formatting helper"
+description = "Three components each formatted prices slightly differently. Moves formatting into `formatMoney(cents, currency, locale)` backed by Intl.NumberFormat and uses it everywhere. Amounts stay integer cents until display."
+
+[[files]]
+path = "src/lib/money.ts"
+head = '''
+const MINOR_UNITS: Record<string, number> = { USD: 2, EUR: 2, GBP: 2, JPY: 0 };
+const formatters = new Map<string, Intl.NumberFormat>();
+
+function formatterFor(currency: string, locale: string): Intl.NumberFormat {
+  const key = `${locale}|${currency}`;
+  let fmt = formatters.get(key);
+  if (!fmt) {
+    fmt = new Intl.NumberFormat(locale, { style: "currency", currency });
+    formatters.set(key, fmt);
+  }
+  return fmt;
+}
+
+/**
+ * Format an integer amount of minor units (cents) for display.
+ * Arithmetic must stay in integer minor units; this is only for presentation.
+ */
+export function formatMoney(minor: number, currency: string, locale = "en-US"): string {
+  if (!Number.isSafeInteger(minor)) {
+    throw new RangeError(`amount must be an integer number of minor units, got ${minor}`);
+  }
+  const digits = MINOR_UNITS[currency];
+  if (digits === undefined) {
+    throw new RangeError(`unsupported currency ${currency}`);
+  }
+  return formatterFor(currency, locale).format(minor / 10 ** digits);
+}
+'''
+
+[[files]]
+path = "src/components/PriceTag.tsx"
+base = '''
+interface Props {
+  cents: number;
+  strikethrough?: boolean;
+}
+
+export function PriceTag({ cents, strikethrough = false }: Props) {
+  const dollars = Math.floor(cents / 100);
+  const rest = String(cents % 100).padStart(2, "0");
+  const className = strikethrough ? "price price--old" : "price";
+  return <span className={className}>${dollars}.{rest}</span>;
+}
+'''
+head = '''
+import { formatMoney } from "../lib/money";
+
+interface Props {
+  cents: number;
+  currency?: string;
+  strikethrough?: boolean;
+}
+
+export function PriceTag({ cents, currency = "USD", strikethrough = false }: Props) {
+  const className = strikethrough ? "price price--old" : "price";
+  return <span className={className}>{formatMoney(cents, currency)}</span>;
+}
+'''
+
+[[files]]
+path = "src/lib/money.test.ts"
+head = '''
+import { describe, expect, it } from "vitest";
+import { formatMoney } from "./money";
+
+describe("formatMoney", () => {
+  it("formats cents as dollars", () => {
+    expect(formatMoney(1999, "USD")).toBe("$19.99");
+  });
+
+  it("handles zero-decimal currencies", () => {
+    expect(formatMoney(500, "JPY", "en-US")).toBe("¥500");
+  });
+
+  it("rejects fractional cents", () => {
+    expect(() => formatMoney(10.5, "USD")).toThrow(RangeError);
+  });
+
+  it("rejects unknown currencies", () => {
+    expect(() => formatMoney(100, "XYZ")).toThrow(RangeError);
+  });
+});
+'''

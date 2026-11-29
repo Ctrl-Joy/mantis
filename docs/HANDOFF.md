@@ -1,38 +1,85 @@
-# MANTIS — session handoff (Phase 9 start)
+# MANTIS — handoff
 
-State at handoff (2026-11-28): Phases 1–8 implemented and verified locally with the mock provider. Everything is on `main`. Read `docs/architecture.md`, `docs/e2e-report.md` first.
+State on 2026-11-29. Everything below is on branch `mantis-v1` (PR
+[Ctrl-Joy/mantis#2](https://github.com/Ctrl-Joy/mantis/pull/2)) and deployed from it. Read `README.md`,
+`docs/architecture.md` and `bench/README.md` first.
 
-## Environment (cloud env `mantis`)
-- `ANTHROPIC_API_KEY` — environment variable (visible to commands in the session).
-- Gemini key — **network secret** injected by the proxy as `x-goog-api-key` for `generativelanguage.googleapis.com`. Inside the container the key does not exist: run MANTIS with `GEMINI_API_KEY=proxy-injected-placeholder` (the router only checks the variable is non-empty; the proxy replaces the header value).
-- Gemini access verified: `gemini-3.8-flash` and `gemini-3-flash-preview` → 200. `gemini-3.1-pro-preview` / `gemini-pro-latest` → 429 quota (key's project likely on free tier); `gemini-2.5-*` retired for new users. Routing now uses `gemini-3.8-flash`.
+## What is built
 
-## Local setup in a fresh container
+- **Review engine.** Rust backend (Axum, Tokio, SQLx, gix, Tree-sitter, petgraph, Tantivy, pgvector, Redis),
+  seven agents, Claude + Gemini behind provider traits with routing, retries and fallback, and a deterministic
+  mock provider.
+- **Providers.** GitHub App (REST, GraphQL thread resolution, signed webhooks, 5-minute catch-up of missed PRs),
+  GitLab and Bitbucket Cloud (token-based; webhook secrets required).
+- **Review behaviour borrowed from competitors** (sources: `docs/research/competitor-features.md`):
+  - CodeRabbit-style low-noise profiles (`quiet` / `chill` / `assertive`);
+  - Greptile-style 👍/👎 learning, with a **Reset what MANTIS learned** button on the Learning tab
+    (`DELETE /api/repos/:id/learning?scope=feedback|rules|all`, admin/owner only);
+  - Cursor-Bugbot-style fix hand-off (Fix in Cursor, prompt, `claude` command, `git apply` patch);
+  - Graphite-style PR-size report and stack-split suggestions.
+- **Autofix (GitHub).** `@mantis fix` (reply on a finding) or `@mantis fix all` (PR comment). It refuses unless
+  autofix is on, the requester has write access (collaborator-permission API), the branch is in the same repo
+  and is not the default branch, and the head is still the reviewed commit. Fixes are the finding's suggested
+  change or a `fix`-role model edit near the finding, in that file only. The commit is pushed through the Git
+  Data API without force. Needs the App permission **Contents: Read & write**. GitLab/Bitbucket reply
+  "GitHub-only for now".
+- **Benchmark** (`bench/`): 60 cases (50 planted bugs, 10 clean) plus 24 held-out.
+  - Claude v1.1: recall 50/50, Medium+ precision 73.6%, 2/10 clean PRs flagged.
+  - Held-out: 20/20, 79.3%.
+  - Full table and changelog: `bench/README.md`.
+- **Web.** React + Vite + Tailwind + shadcn/ui + TanStack Query + Zustand + Monaco. Screenshots are in
+  `docs/screenshots/`.
+- **Tests.** 218 Rust tests (DB/API via Testcontainers), Vitest 68, Playwright e2e 24. CI is in
+  `.github/workflows/ci.yml`.
+
+## Live deployment (free tier)
+
+| Part | Where | Notes |
+|---|---|---|
+| Frontend | Vercel project `mantis` → https://mantis-mauve.vercel.app | `/api/*` rewritten to Render (`web/vercel.json`). Deployment protection is off. |
+| Backend | Render service `mantis` → https://mantis-k0ex.onrender.com | Docker, free plan, auto-deploys from `mantis-v1`; health `/api/health`. |
+| Database | Neon project `mantis` (aws-us-west-2) | Direct (non-pooled) connection string in Render's `DATABASE_URL`. |
+| GitHub App | `mantis-review-c8u5` (App ID 5977052) | Private key is the Render secret file `github-app.pem`. Client and webhook secrets are Render env vars. |
+| Model | Claude | `ANTHROPIC_API_KEY` is set in Render. |
+
+Secrets live only in Render (env vars and the secret file) and in each provider's dashboard. None are in the
+repo. `web/public/setup-github-app.html` registers a new GitHub App from a manifest; it asks for the backend URL.
+
+## Open items (owner actions)
+
+1. **Merge PR #2.** Then point Render's branch at `main`, and let Vercel deploy production from `main`.
+2. **Resolve the security threads on PR #1 (closed; replaced by #2).** Every finding is fixed in code and replied to. The threads were
+   deliberately left open for the maintainer.
+3. **Grant autofix's permission.** GitHub App settings → Permissions → Contents: **Read and write**, then accept
+   the change on the installation. Until then `@mantis fix` replies asking for it.
+4. **Keep Render awake.** Add an UptimeRobot (or similar) monitor on `/api/health` every 5 minutes. Catch-up
+   covers missed PR reviews either way.
+5. **Head-to-head with CodeRabbit.**
+   - Create an empty public repo (e.g. `Ctrl-Joy/mantis-bench-arena`).
+   - Install CodeRabbit and `mantis-review-c8u5` on it.
+   - Publish the cases with `bench/scripts/publish-prs.sh`.
+   - Import both tools' comments with `mantis-bench import-github`.
+   - Score them with the same rule (see `bench/README.md` → "Run it on another reviewer").
+   - Cost on the MANTIS side is about $2.50 of Claude usage.
+
+## Known limits / not verified end to end
+
+- Bitbucket fork PRs and the force-pushed-fork path have unit tests only; an end-to-end test needs a real
+  Bitbucket host.
+- GitLab webhook auto-retry after a 503 is undocumented. Check it on the GitLab version you use.
+- The autofix job has no single server-level test (webhook → job → commit); its parts are tested separately. The
+  model-written fix path has only run against the mock provider.
+- Render's free plan has no Docker daemon, so runtime test validation reports "blocked". Use
+  `deploy/docker-compose.yml` on a VM for the sandbox (`docs/deploy.md`).
+
+## Local development
+
 ```bash
-apt-get install -y -q postgresql-16-pgvector            # also in the env setup script
-mkdir -p .local && chown postgres .local                 # pgdata lives in .local/ (git-ignored)
-su postgres -c "/usr/lib/postgresql/16/bin/initdb -D $PWD/.local/pgdata -U postgres --auth=trust"
-su postgres -c "/usr/lib/postgresql/16/bin/pg_ctl -D $PWD/.local/pgdata -l $PWD/.local/pgdata/pg.log -o '-p 5432 -k /tmp -c listen_addresses=localhost' start"
-psql -h localhost -U postgres -c "create database mantis" -c "create database mantis_test"
-redis-server --daemonize yes
-nohup dockerd >/tmp/dockerd.log 2>&1 &                    # sandbox; Docker Hub rate-limits: pull via mirror.gcr.io/library/<image> and docker tag
-cargo build -p mantis-server && (cd web && pnpm install && pnpm build)
-fixtures/make-demo-repo.sh                                # ~/mantis-demo with seeded defects
+cp .env.example .env            # set MANTIS_SECRET_KEY (openssl rand -hex 32)
+scripts/dev.sh                  # Postgres/Redis in Docker, migrations, API + worker, Vite
+cargo test --workspace --all-features
+(cd web && pnpm test && pnpm e2e)
 ```
-Run (`.env.example` lists all vars): `DATABASE_URL=postgres://postgres@localhost:5432/mantis MANTIS_AUTH_MODE=dev MANTIS_SECRET_KEY=$(openssl rand -hex 32) MANTIS_WEB_DIST=web/dist MANTIS_LOCAL_REPO_ROOTS=/root:/tmp:/home/user MANTIS_AI_ROUTING=config/ai-routing.example.toml GEMINI_API_KEY=proxy-injected-placeholder ./target/debug/mantis all-in-one`
-API flow used for E2E (curl with cookie jar + `origin: http://localhost:8080` header): `POST /api/auth/dev-login` → `POST /api/repos {provider:"local",path}` → wait `status=ready` → `PATCH /api/repos/:id/settings {"runtimeValidation":true}` → `POST /api/repos/:id/pulls/local {base:"main",head:"feature/discounts",title}` → poll `GET /api/pulls/:id/reviews`, `GET /api/reviews/:id`.
 
-## Phase 9 status (end of first session)
-- Gemini path works end to end (TLS via system CA store fixed), but the key's free-tier **daily** quota was exhausted by 3 review runs; quality with real models is still unmeasured. See `docs/e2e-report.md` → Phase 9.
-- Robustness verified: when every model call fails, reviews keep all static findings and say "Analysis degraded".
-- Phase 10 partly done: `deploy/` (Dockerfile, compose, .env.example) + `docs/deploy.md`; web + Rust image stages build, release binary verified in a container. Runtime stage not built in the cloud container (Debian mirror blocked there).
-
-## Phase 9 — next steps
-1. **Verify the Anthropic adapter against current docs before the first real call** (invoke the `claude-api` skill): `crates/mantis-ai/src/ai_providers/anthropic.rs` pins `anthropic-version: 2026-10-21`, uses `output_config.format` json_schema for structured output and never sends `temperature`; default model `claude-opus-5-5`. Fix whatever the docs contradict.
-2. Smoke-test both providers with one tiny request each, then run the demo review with real models. Baseline to beat (mock): 5/5 seeded defects, 0 false positives, regression runtime-reproduced.
-3. With a real `testing` role, generated reproduction tests should now run in the sandbox — check `test_runs` kind `reproduction`.
-4. Re-run the self-review (`5a11650..6f576db` on this repo) to measure false positives with real models (mock baseline: 0 High, 8 Low).
-5. Record results in `docs/e2e-report.md` (Phase 9 section): findings vs ground truth, tokens/latency per role, provider fallbacks, cost notes.
-
-## Then Phase 10
-Docker Compose deployment (server image + web dist + Postgres/pgvector + Redis), GitHub App setup guide (permissions: Pull requests R/W, Contents R, Checks R/W, Issues R/W, Metadata R; events: pull_request, issue_comment, installation, installation_repositories, push), live GitHub test from a publicly reachable host.
+Real-model benchmark: `ANTHROPIC_API_KEY=… MANTIS_AI_ROUTING=bench/routing/anthropic-only.toml
+./target/release/mantis-bench run --models env --label <label>` (about $2.50 for 60 cases).

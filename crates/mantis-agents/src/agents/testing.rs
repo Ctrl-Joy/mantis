@@ -23,8 +23,8 @@ use crate::util::is_test_path;
 use async_trait::async_trait;
 use mantis_ai::{schemas, CompletionRequest};
 use mantis_core::{
-    AgentKind, AgentNote, AgentStep, CodeLocation, Evidence, Finding, FindingCategory, FindingSource, FindingStatus, LineRange,
-    Result, Severity, TaskScope, TestOutcome, TestRunKind,
+    AgentKind, AgentNote, AgentStep, CodeLocation, Evidence, Finding, FindingCategory, FindingSource, FindingStatus, LineRange, Result,
+    Severity, TaskScope, TestOutcome, TestRunKind,
 };
 use serde_json::json;
 
@@ -51,8 +51,13 @@ impl Agent for TestingAgent {
         }
         if ws.analysis.files.iter().any(|f| f.is_code() && !f.added_lines.is_empty()) {
             specs.push(
-                TaskSpec::new("testing:verify", TaskScope::Verify { finding_fingerprint: VERIFY_ALL.into() }, "Validate High+ candidates at runtime in the sandbox", 20)
-                    .after_agents(&[AgentKind::Logic, AgentKind::Security, AgentKind::Regression]),
+                TaskSpec::new(
+                    "testing:verify",
+                    TaskScope::Verify { finding_fingerprint: VERIFY_ALL.into() },
+                    "Validate High+ candidates at runtime in the sandbox",
+                    20,
+                )
+                .after_agents(&[AgentKind::Logic, AgentKind::Security, AgentKind::Regression]),
             );
         }
         specs
@@ -100,27 +105,60 @@ async fn coverage(input: &AgentInput) -> Result<AgentOutput> {
         e.0.push((name.clone(), line, verb));
         e.1 |= cs.symbol.exported;
     }
+    let mode = ws.request.config.missing_tests;
+    if mode == mantis_core::MissingTestsMode::Off {
+        return Ok(AgentOutput::default());
+    }
     let mut findings = vec![];
+    let mut coverage_notes = vec![];
     for (path, (syms, exported)) in per_file {
         let Some(fc) = ws.analysis.file(&path) else { continue };
         let line = syms[0].1;
         let loc = CodeLocation { path: path.clone(), lines: LineRange::single(line) };
         let snippet = fc.head_lines().get(line as usize - 1).copied().unwrap_or("").to_string();
         let names: Vec<String> = syms.iter().map(|(n, l, v)| format!("`{n}` ({v}, line {l})")).collect();
+        if mode == mantis_core::MissingTestsMode::Summary {
+            let short: Vec<String> = syms.iter().map(|(n, _, _)| format!("`{n}`")).collect();
+            coverage_notes.push(AgentNote {
+                location: Some(CodeLocation { path: path.clone(), lines: LineRange::single(line) }),
+                text: format!("{}`{path}`: {}", mantis_core::TEST_COVERAGE_NOTE, short.join(", ")),
+                evidence: vec![],
+            });
+            continue;
+        }
         let title = if syms.len() == 1 {
             format!("{} function `{}` has no related tests", if syms[0].2 == "new" { "New" } else { "Changed" }, syms[0].0)
         } else {
             format!("{} changed functions in `{}` have no related tests", syms.len(), path.rsplit('/').next().unwrap_or(&path))
         };
-        let mut f = new_finding(AgentKind::Testing, &title,
-            &format!("No test file is associated with `{path}` and no test references: {}. Add tests covering the changed behaviour.", names.join(", ")),
-            FindingCategory::MissingTests, if exported { Severity::Low } else { Severity::Info }, 0.6, FindingSource::Static, loc.clone(),
-            vec![Evidence::Code { location: loc, snippet }, Evidence::Rule { rule_id: "testing/no-related-tests".into(), detail: format!("related_tests({path}) is empty and no test file mentions these functions") }]);
+        let mut f = new_finding(
+            AgentKind::Testing,
+            &title,
+            &format!(
+                "No test file is associated with `{path}` and no test references: {}. Add tests covering the changed behaviour.",
+                names.join(", ")
+            ),
+            FindingCategory::MissingTests,
+            if exported { Severity::Low } else { Severity::Info },
+            0.6,
+            FindingSource::Static,
+            loc.clone(),
+            vec![
+                Evidence::Code { location: loc, snippet },
+                Evidence::Rule {
+                    rule_id: "testing/no-related-tests".into(),
+                    detail: format!("related_tests({path}) is empty and no test file mentions these functions"),
+                },
+            ],
+        );
         f.rule_id = Some("testing/no-related-tests".into());
         findings.push(f);
     }
-    input.emitter.emit(AgentStep::Analyze { analyzer: "missing_tests".into(), candidates: findings.len() as u32 }).await;
-    Ok(AgentOutput { findings, notes: vec![] })
+    input
+        .emitter
+        .emit(AgentStep::Analyze { analyzer: "missing_tests".into(), candidates: (findings.len() + coverage_notes.len()) as u32 })
+        .await;
+    Ok(AgentOutput { findings, notes: coverage_notes })
 }
 
 /// Same-file tests: Rust `#[cfg(test)]` modules that mention `name`.
@@ -136,7 +174,12 @@ async fn blocked(input: &AgentInput, targets: &[Finding], reason: &str) -> Resul
     let text = format!("blocked: {reason}; {} High+ candidate(s) not runtime-validated", targets.len());
     input.emitter.note(text.clone()).await;
     for t in targets {
-        input.ws.add_verification(Verification { fingerprint: t.fingerprint.clone(), outcome: TestOutcome::Blocked, evidence: None, detail: reason.to_string() });
+        input.ws.add_verification(Verification {
+            fingerprint: t.fingerprint.clone(),
+            outcome: TestOutcome::Blocked,
+            evidence: None,
+            detail: reason.to_string(),
+        });
     }
     Ok(AgentOutput { findings: vec![], notes: vec![note(text)] })
 }
@@ -148,7 +191,9 @@ async fn verify(input: &AgentInput) -> Result<AgentOutput> {
         .prior
         .iter()
         .flat_map(|r| r.findings.iter())
-        .filter(|f| f.status == FindingStatus::Open && f.severity.rank() >= Severity::High.rank() && f.source != FindingSource::RuntimeReproduced)
+        .filter(|f| {
+            f.status == FindingStatus::Open && f.severity.rank() >= Severity::High.rank() && f.source != FindingSource::RuntimeReproduced
+        })
         .filter(|f| seen.insert(f.fingerprint.clone()))
         .cloned()
         .collect();
@@ -209,7 +254,12 @@ async fn verify(input: &AgentInput) -> Result<AgentOutput> {
                     );
                     let msg = format!("existing-suite failure traced into `{sym}` ({}:{}) for `{}`", frame.0, frame.1, t.title);
                     input.emitter.note(msg.clone()).await;
-                    ws.add_verification(Verification { fingerprint: t.fingerprint.clone(), outcome: TestOutcome::Failed, evidence: Some(ev), detail: msg });
+                    ws.add_verification(Verification {
+                        fingerprint: t.fingerprint.clone(),
+                        outcome: TestOutcome::Failed,
+                        evidence: Some(ev),
+                        detail: msg,
+                    });
                     reproduced.insert(t.fingerprint.clone());
                     findings.push(f);
                 }
@@ -220,11 +270,18 @@ async fn verify(input: &AgentInput) -> Result<AgentOutput> {
 
     // 2. Reproduction per remaining target.
     for t in targets.iter().filter(|t| !reproduced.contains(&t.fingerprint)) {
-        let code = ws.ctx.read_lines(&t.location.path, LineRange::new(t.location.lines.start.saturating_sub(20).max(1), t.location.lines.end + 20)).await?.unwrap_or_default();
+        let code = ws
+            .ctx
+            .read_lines(&t.location.path, LineRange::new(t.location.lines.start.saturating_sub(20).max(1), t.location.lines.end + 20))
+            .await?
+            .unwrap_or_default();
         let system = "You are the testing agent of MANTIS. Write ONE minimal test that FAILS if the reported defect is real and PASSES once it is fixed. \
             Use the repository's existing test framework; put the file at a new path. Give the exact shell command that runs only this test (or null to use the default suite command). \
             If a meaningful reproduction is not possible, return an empty files list. Reply with JSON only.";
-        let user = format!("Test command: {command}\nFinding: {} ({:?}, {:?})\n{}\nLocation: {}:{}-{}\n\nCode:\n{code}", t.title, t.category, t.severity, t.body, t.location.path, t.location.lines.start, t.location.lines.end);
+        let user = format!(
+            "Test command: {command}\nFinding: {} ({:?}, {:?})\n{}\nLocation: {}:{}-{}\n\nCode:\n{code}",
+            t.title, t.category, t.severity, t.body, t.location.path, t.location.lines.start, t.location.lines.end
+        );
         let req = CompletionRequest::new("testing.generate_test", system, user)
             .with_schema(schemas::generate_test_schema())
             .with_metadata(json!({"fingerprint": t.fingerprint, "title": t.title}));
@@ -235,20 +292,31 @@ async fn verify(input: &AgentInput) -> Result<AgentOutput> {
                 continue;
             }
         };
-        input.emitter.emit(AgentStep::ModelCall { provider: resp.provider.clone(), model: resp.model.clone(), input_tokens: resp.input_tokens, output_tokens: resp.output_tokens, latency_ms: resp.latency_ms }).await;
+        input
+            .emitter
+            .emit(AgentStep::ModelCall {
+                provider: resp.provider.clone(),
+                model: resp.model.clone(),
+                input_tokens: resp.input_tokens,
+                output_tokens: resp.output_tokens,
+                latency_ms: resp.latency_ms,
+            })
+            .await;
         let v = resp.json.clone().unwrap_or_default();
         let files: Vec<(String, String)> = v["files"]
             .as_array()
             .map(|a| a.iter().filter_map(|f| Some((f["path"].as_str()?.to_string(), f["content"].as_str()?.to_string()))).collect())
             .unwrap_or_default();
         if files.is_empty() {
-            let msg = format!("no reproduction test generated for `{}` ({}); finding not runtime-validated", t.title, resp.provider_label());
+            let msg =
+                format!("no reproduction test generated for `{}` ({}); finding not runtime-validated", t.title, resp.provider_label());
             input.emitter.note(msg.clone()).await;
             notes.push(note(msg));
             continue;
         }
         let cmd = v["command"].as_str().map(str::to_string).unwrap_or_else(|| command.clone());
-        let exec = match executor.run(tc::spec(TestRunKind::Reproduction, &workdir, &image, &cmd, files, Some(t.fingerprint.clone()))).await {
+        let exec = match executor.run(tc::spec(TestRunKind::Reproduction, &workdir, &image, &cmd, files, Some(t.fingerprint.clone()))).await
+        {
             Ok(e) => e,
             Err(e) => {
                 input.emitter.note(format!("reproduction for `{}` could not run: {e}", t.title)).await;
@@ -268,7 +336,12 @@ async fn verify(input: &AgentInput) -> Result<AgentOutput> {
                 f.evidence.push(ev.clone());
                 f.body = format!("{}\n\nReproduced at runtime: a generated test fails against the PR head (`{cmd}`).", t.body);
                 findings.push(f);
-                ws.add_verification(Verification { fingerprint: t.fingerprint.clone(), outcome: TestOutcome::Failed, evidence: Some(ev), detail: msg.clone() });
+                ws.add_verification(Verification {
+                    fingerprint: t.fingerprint.clone(),
+                    outcome: TestOutcome::Failed,
+                    evidence: Some(ev),
+                    detail: msg.clone(),
+                });
             }
             outcome => {
                 let detail = match outcome {

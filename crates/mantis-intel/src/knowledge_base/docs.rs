@@ -12,8 +12,25 @@ const CONTAINER_DIRS: &[&str] =
     &["crates", "packages", "apps", "libs", "services", "cmd", "internal", "pkg", "modules", "plugins", "src", "lib"];
 
 const ENTRY_FILES: &[&str] = &[
-    "main.rs", "main.go", "main.py", "__main__.py", "app.py", "manage.py", "wsgi.py", "asgi.py", "index.js", "index.ts",
-    "index.tsx", "main.ts", "main.tsx", "main.js", "server.js", "server.ts", "app.ts", "app.js", "lib.rs",
+    "main.rs",
+    "main.go",
+    "main.py",
+    "__main__.py",
+    "app.py",
+    "manage.py",
+    "wsgi.py",
+    "asgi.py",
+    "index.js",
+    "index.ts",
+    "index.tsx",
+    "main.ts",
+    "main.tsx",
+    "main.js",
+    "server.js",
+    "server.ts",
+    "app.ts",
+    "app.js",
+    "lib.rs",
 ];
 
 const TOP_SYMBOLS: usize = 15;
@@ -109,7 +126,9 @@ fn language_stats(files: &[ParsedFile]) -> Vec<(Language, LangStats)> {
         e.symbols += f.symbols.len();
     }
     let mut v: Vec<(Language, LangStats)> = m.into_iter().collect();
-    v.sort_by(|a, b| (a.0 == Language::Unknown).cmp(&(b.0 == Language::Unknown)).then(b.1.files.cmp(&a.1.files)).then(a.0.as_str().cmp(b.0.as_str())));
+    v.sort_by(|a, b| {
+        (a.0 == Language::Unknown).cmp(&(b.0 == Language::Unknown)).then(b.1.files.cmp(&a.1.files)).then(a.0.as_str().cmp(b.0.as_str()))
+    });
     v
 }
 
@@ -259,7 +278,10 @@ fn index_doc(graph: &CodeGraph, files: &[ParsedFile], readme: Option<&str>) -> K
 
     let mods = modules(files);
     let medges = module_edges(graph);
-    let _ = writeln!(c, "\n## Modules\n\n| Module | Files | Lines | Symbols | Exported | Languages | Depends on |\n|---|---:|---:|---:|---:|---|---|");
+    let _ = writeln!(
+        c,
+        "\n## Modules\n\n| Module | Files | Lines | Symbols | Exported | Languages | Depends on |\n|---|---:|---:|---:|---:|---|---|"
+    );
     for (name, m) in &mods {
         let deps: BTreeSet<&str> = medges.keys().filter(|(f, _)| f == name).map(|(_, t)| t.as_str()).collect();
         let deps = if deps.is_empty() { "—".to_string() } else { deps.iter().map(|d| format!("`{d}`")).collect::<Vec<_>>().join(", ") };
@@ -292,7 +314,15 @@ fn index_doc(graph: &CodeGraph, files: &[ParsedFile], readme: Option<&str>) -> K
     } else {
         let _ = writeln!(c, "| Symbol | Kind | Callers | Location |\n|---|---|---:|---|");
         for (s, n) in top {
-            let _ = writeln!(c, "| `{}` | {} | {} | `{}:{}` |", md_escape(&s.qualified_name), kind_label(s.kind), n, s.location.path, s.location.lines.start);
+            let _ = writeln!(
+                c,
+                "| `{}` | {} | {} | `{}:{}` |",
+                md_escape(&s.qualified_name),
+                kind_label(s.kind),
+                n,
+                s.location.path,
+                s.location.lines.start
+            );
         }
     }
 
@@ -308,7 +338,13 @@ fn index_doc(graph: &CodeGraph, files: &[ParsedFile], readme: Option<&str>) -> K
     KnowledgeDocDraft { slug: "index".into(), kind: KnowledgeDocKind::Index, title: "Repository overview".into(), content: c }
 }
 
-fn module_doc(name: &str, m: &ModuleInfo<'_>, graph: &CodeGraph, medges: &BTreeMap<(String, String), (usize, usize)>, cycles: &[Vec<String>]) -> KnowledgeDocDraft {
+fn module_doc(
+    name: &str,
+    m: &ModuleInfo<'_>,
+    graph: &CodeGraph,
+    medges: &BTreeMap<(String, String), (usize, usize)>,
+    cycles: &[Vec<String>],
+) -> KnowledgeDocDraft {
     let mut c = String::new();
     let _ = writeln!(c, "# Module `{name}`\n");
     let _ = writeln!(
@@ -363,20 +399,22 @@ fn module_doc(name: &str, m: &ModuleInfo<'_>, graph: &CodeGraph, medges: &BTreeM
     files.sort_by(|a, b| (b.1 + b.0.symbols.len()).cmp(&(a.1 + a.0.symbols.len())).then_with(|| a.0.path.cmp(&b.0.path)));
     let _ = writeln!(c, "\n## Key files\n\n| File | Lines | Symbols | Exported | Imported by |\n|---|---:|---:|---:|---:|");
     for (f, imp) in files.iter().take(15) {
-        let _ = writeln!(c, "| `{}` | {} | {} | {} | {} |", f.path, f.line_count, f.symbols.len(), f.symbols.iter().filter(|s| s.exported).count(), imp);
+        let _ = writeln!(
+            c,
+            "| `{}` | {} | {} | {} | {} |",
+            f.path,
+            f.line_count,
+            f.symbols.len(),
+            f.symbols.iter().filter(|s| s.exported).count(),
+            imp
+        );
     }
 
     // Dependencies.
-    let out: Vec<String> = medges
-        .iter()
-        .filter(|((f, _), _)| f == name)
-        .map(|((_, t), (i, k))| format!("`{t}` ({i} imports, {k} calls)"))
-        .collect();
-    let inn: Vec<String> = medges
-        .iter()
-        .filter(|((_, t), _)| t == name)
-        .map(|((f, _), (i, k))| format!("`{f}` ({i} imports, {k} calls)"))
-        .collect();
+    let out: Vec<String> =
+        medges.iter().filter(|((f, _), _)| f == name).map(|((_, t), (i, k))| format!("`{t}` ({i} imports, {k} calls)")).collect();
+    let inn: Vec<String> =
+        medges.iter().filter(|((_, t), _)| t == name).map(|((f, _), (i, k))| format!("`{f}` ({i} imports, {k} calls)")).collect();
     let _ = writeln!(c, "\n## Dependencies\n");
     let _ = writeln!(c, "- Depends on: {}", if out.is_empty() { "none".into() } else { out.join(", ") });
     let _ = writeln!(c, "- Used by: {}", if inn.is_empty() { "none".into() } else { inn.join(", ") });
@@ -388,15 +426,13 @@ fn module_doc(name: &str, m: &ModuleInfo<'_>, graph: &CodeGraph, medges: &BTreeM
         .flat_map(|f| f.symbols.iter())
         .map(|s| {
             let callers = graph.callers(&s.id);
-            let other_modules: BTreeSet<String> =
-                callers.iter().map(|c| module_key(&c.location.path)).filter(|k| k != name).collect();
+            let other_modules: BTreeSet<String> = callers.iter().map(|c| module_key(&c.location.path)).filter(|k| k != name).collect();
             (s, callers.len(), other_modules.len())
         })
         .filter(|(_, n, _)| *n >= 3)
         .collect();
     risky.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.id.cmp(&b.0.id)));
-    let in_cycles: Vec<&String> =
-        cycles.iter().flatten().filter(|p| m.files.iter().any(|f| f.path == **p)).collect();
+    let in_cycles: Vec<&String> = cycles.iter().flatten().filter(|p| m.files.iter().any(|f| f.path == **p)).collect();
     let _ = writeln!(c, "\n## Risk areas\n");
     if risky.is_empty() && in_cycles.is_empty() {
         let _ = writeln!(c, "No symbol has 3 or more callers and no file is in an import cycle.");
@@ -506,7 +542,15 @@ pub(crate) fn conventions(files: &[ParsedFile]) -> Vec<String> {
         };
         let funcs = names(&|s| matches!(s.kind, SymbolKind::Function | SymbolKind::Method));
         let types = names(&|s| {
-            matches!(s.kind, SymbolKind::Class | SymbolKind::Struct | SymbolKind::Enum | SymbolKind::Interface | SymbolKind::Trait | SymbolKind::TypeAlias)
+            matches!(
+                s.kind,
+                SymbolKind::Class
+                    | SymbolKind::Struct
+                    | SymbolKind::Enum
+                    | SymbolKind::Interface
+                    | SymbolKind::Trait
+                    | SymbolKind::TypeAlias
+            )
         });
         let consts = names(&|s| s.kind == SymbolKind::Constant);
         out.extend(naming_line(lang, "functions/methods", &funcs));
@@ -517,7 +561,11 @@ pub(crate) fn conventions(files: &[ParsedFile]) -> Vec<String> {
         let exported: Vec<&&Symbol> = syms.iter().filter(|s| s.exported && s.kind != SymbolKind::Impl).collect();
         if exported.len() >= 3 {
             let documented = exported.iter().filter(|s| s.doc.is_some()).count();
-            out.push(format!("{lang} docs: {documented} of {} exported symbols ({}) have doc comments", exported.len(), pct(documented, exported.len())));
+            out.push(format!(
+                "{lang} docs: {documented} of {} exported symbols ({}) have doc comments",
+                exported.len(),
+                pct(documented, exported.len())
+            ));
         }
 
         // Error handling idioms.
@@ -563,7 +611,9 @@ pub(crate) fn conventions(files: &[ParsedFile]) -> Vec<String> {
                 if !fns.is_empty() {
                     parts.push(format!("{n} of {} functions return `error`", fns.len()));
                 }
-                for (label, names) in [("`fmt.Errorf`", &["Errorf"][..]), ("`errors.Wrap`/`Wrapf`", &["Wrap", "Wrapf"][..]), ("`panic`", &["panic"][..])] {
+                for (label, names) in
+                    [("`fmt.Errorf`", &["Errorf"][..]), ("`errors.Wrap`/`Wrapf`", &["Wrap", "Wrapf"][..]), ("`panic`", &["panic"][..])]
+                {
                     let n = count(names);
                     if n > 0 {
                         parts.push(format!("{label} called {n} time{}", if n == 1 { "" } else { "s" }));
@@ -755,7 +805,12 @@ mod tests {
             parse_file("src/main.rs", "fn main() { list(); }\n"),
         ];
         let g = CodeGraph::build(&files);
-        let docs = generate_static(&g, &files, &[("AGENTS.md".into(), "Use snake_case.".into())], Some("# Title\n\n[![b](x)](y)\n\nFast pool.\nVery fast.\n\nMore."));
+        let docs = generate_static(
+            &g,
+            &files,
+            &[("AGENTS.md".into(), "Use snake_case.".into())],
+            Some("# Title\n\n[![b](x)](y)\n\nFast pool.\nVery fast.\n\nMore."),
+        );
         let slugs: Vec<&str> = docs.iter().map(|d| d.slug.as_str()).collect();
         assert_eq!(slugs, vec!["index", "module-src", "module-src-api", "module-src-db", "conventions", "instructions-agents-md"]);
         let index = &docs[0].content;

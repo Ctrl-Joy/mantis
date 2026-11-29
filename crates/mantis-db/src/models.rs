@@ -2,10 +2,7 @@
 
 use crate::{from_json, parse_enum};
 use chrono::{DateTime, Utc};
-use mantis_core::{
-    AgentKind, CodeLocation, Confidence, Edge, Finding, FindingId, LineRange, Result, ReviewRule,
-    RuleId, Symbol,
-};
+use mantis_core::{AgentKind, CodeLocation, Confidence, Edge, Finding, FindingId, LineRange, Result, ReviewRule, RuleId, Symbol};
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::FromRow;
@@ -68,11 +65,7 @@ pub struct CredentialRow {
 
 impl std::fmt::Debug for CredentialRow {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("CredentialRow")
-            .field("id", &self.id)
-            .field("provider", &self.provider)
-            .field("ciphertext", &"<redacted>")
-            .finish()
+        f.debug_struct("CredentialRow").field("id", &self.id).field("provider", &self.provider).field("ciphertext", &"<redacted>").finish()
     }
 }
 
@@ -172,10 +165,7 @@ impl SymbolRow {
             qualified_name: self.qualified_name,
             kind: parse_enum(&self.kind)?,
             language: parse_enum(&self.language)?,
-            location: CodeLocation {
-                path: self.path,
-                lines: LineRange::new(self.start_line.max(1) as u32, self.end_line.max(1) as u32),
-            },
+            location: CodeLocation { path: self.path, lines: LineRange::new(self.start_line.max(1) as u32, self.end_line.max(1) as u32) },
             signature: self.signature,
             doc: self.doc,
             parent: self.parent_key,
@@ -197,19 +187,11 @@ pub struct EdgeRow {
 impl EdgeRow {
     pub fn into_edge(self) -> Result<Edge> {
         let site = match (self.site_path, self.site_line) {
-            (Some(path), Some(line)) => {
-                Some(CodeLocation { path, lines: LineRange::single(line.max(1) as u32) })
-            }
+            (Some(path), Some(line)) => Some(CodeLocation { path, lines: LineRange::single(line.max(1) as u32) }),
             (Some(path), None) => Some(CodeLocation { path, lines: LineRange::single(1) }),
             _ => None,
         };
-        Ok(Edge {
-            from: self.from_key,
-            to: self.to_key,
-            kind: parse_enum(&self.kind)?,
-            site,
-            resolved: self.resolved,
-        })
+        Ok(Edge { from: self.from_key, to: self.to_key, kind: parse_enum(&self.kind)?, site, resolved: self.resolved })
     }
 }
 
@@ -293,9 +275,14 @@ pub struct ReviewRow {
     pub started_at: Option<DateTime<Utc>>,
     pub finished_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
+    /// [`mantis_core::PrSizeReport`] as JSON (NULL for reviews before migration 0004).
+    pub size_report: Option<Value>,
 }
 
 impl ReviewRow {
+    pub fn size(&self) -> Option<mantis_core::PrSizeReport> {
+        self.size_report.clone().and_then(|v| serde_json::from_value(v).ok())
+    }
     /// True when any provider used was the deterministic mock.
     pub fn is_mock(&self) -> bool {
         self.providers.is_empty() || self.providers.iter().any(|p| p.starts_with("mock:"))
@@ -361,11 +348,7 @@ pub struct FindingRow {
 
 impl FindingRow {
     pub fn into_finding(self) -> Result<Finding> {
-        let agents = self
-            .agents
-            .iter()
-            .map(|a| parse_enum::<AgentKind>(a))
-            .collect::<Result<Vec<_>>>()?;
+        let agents = self.agents.iter().map(|a| parse_enum::<AgentKind>(a)).collect::<Result<Vec<_>>>()?;
         Ok(Finding {
             id: FindingId(self.id),
             title: self.title,
@@ -374,10 +357,7 @@ impl FindingRow {
             severity: parse_enum(&self.severity)?,
             confidence: Confidence::new(self.confidence),
             source: parse_enum(&self.source)?,
-            location: CodeLocation {
-                path: self.path,
-                lines: LineRange::new(self.start_line.max(1) as u32, self.end_line.max(1) as u32),
-            },
+            location: CodeLocation { path: self.path, lines: LineRange::new(self.start_line.max(1) as u32, self.end_line.max(1) as u32) },
             related: from_json(self.related)?,
             evidence: from_json(self.evidence)?,
             suggested_fix: self.suggested_fix.map(from_json).transpose()?,

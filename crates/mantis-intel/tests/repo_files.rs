@@ -28,7 +28,10 @@ fn discovers_instruction_files_and_loads_config() {
 
     let found = discover_instruction_files(&repo, &sha).unwrap();
     let paths: Vec<&str> = found.iter().map(|(p, _)| p.as_str()).collect();
-    assert_eq!(paths, vec!["AGENTS.md", ".github/copilot-instructions.md", "big/CONTRIBUTING.md", "web/CLAUDE.md", ".cursor/rules/style.mdc"]);
+    assert_eq!(
+        paths,
+        vec!["AGENTS.md", ".github/copilot-instructions.md", "big/CONTRIBUTING.md", "web/CLAUDE.md", ".cursor/rules/style.mdc"]
+    );
     assert_eq!(found[0].1, "Run cargo test before pushing.\n");
     assert!(found[2].1.ends_with("[truncated]"));
     assert!(found[2].1.len() < MAX_INSTRUCTION_BYTES + 20);

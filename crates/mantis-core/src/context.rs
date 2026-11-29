@@ -88,6 +88,9 @@ pub struct ReviewRequest {
     pub previous_fingerprints: Vec<String>,
     /// Categories the learning system suppresses for this repo (never logic/security).
     pub suppressed_categories: Vec<crate::review::FindingCategory>,
+    /// What the team's votes on earlier comments teach this review.
+    #[serde(default)]
+    pub tuning: crate::feedback::FeedbackTuning,
 }
 
 /// Receives orchestration progress. Implemented by the server (persist to DB +

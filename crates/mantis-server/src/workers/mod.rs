@@ -2,6 +2,7 @@
 //! `MANTIS_WORKER_CONCURRENCY`, heartbeats them (a cancelled job cancels its
 //! token), reaps stale locks, retries with backoff, and shuts down gracefully.
 
+mod autofix;
 mod github;
 
 use crate::{jobs, pipeline, state::AppState};
@@ -20,6 +21,8 @@ pub async fn run(state: AppState, shutdown: CancellationToken) {
     tracing::info!(worker_id, concurrency, "worker started");
 
     let maint = tokio::spawn(maintenance(state.clone(), shutdown.clone()));
+    // Enqueue notifications (Redis pub/sub, or in-process in all-in-one mode).
+    let (mut wake, _) = state.events.subscribe(vec![jobs::WAKE_CHANNEL.to_string()]).await;
     loop {
         if shutdown.is_cancelled() {
             break;
@@ -43,6 +46,10 @@ pub async fn run(state: AppState, shutdown: CancellationToken) {
             tokio::select! {
                 _ = shutdown.cancelled() => break,
                 _ = tokio::time::sleep(Duration::from_millis(state.cfg.job_poll_ms)) => {}
+                Some(_) = wake.recv() => {
+                    // Coalesce a burst of enqueues into one claim round.
+                    while wake.try_recv().is_ok() {}
+                }
             }
             continue;
         }
@@ -75,11 +82,14 @@ async fn maintenance(state: AppState, shutdown: CancellationToken) {
             Err(e) => tracing::warn!(error = %e, "reap failed"),
             _ => {}
         }
+        // Every 5 minutes (and right after start): review open PRs whose head was
+        // never reviewed — webhooks can be lost while the host sleeps or restarts.
+        if n.is_multiple_of(5) && state.github_app.is_some() {
+            github::schedule_catch_up(&state).await;
+        }
         if n.is_multiple_of(15) {
             let _ = state.db.purge_expired_sessions().await;
-            if state.github_app.is_some() {
-                github::schedule_reaction_polls(&state).await;
-            }
+            github::schedule_reaction_polls(&state).await;
         }
         n += 1;
     }
@@ -152,6 +162,8 @@ async fn dispatch(state: &AppState, job: &Job, cancel: CancellationToken) -> Res
         jobs::REBUILD_KNOWLEDGE => pipeline::knowledge::rebuild(state, payload::<jobs::RepoPayload>(job)?.repo_id).await.map(|_| ()),
         jobs::POLL_REACTIONS => github::poll_reactions(state, payload::<jobs::RepoPayload>(job)?.repo_id).await,
         jobs::REPLY_COMMAND => github::reply(state, payload(job)?).await,
+        jobs::AUTOFIX => autofix::run(state, payload(job)?).await,
+        jobs::CATCH_UP => github::catch_up(state, payload::<jobs::RepoPayload>(job)?.repo_id).await,
         other => Err(MantisError::Invalid(format!("unknown job kind '{other}'"))),
     }
 }

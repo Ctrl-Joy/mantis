@@ -49,7 +49,11 @@ pub async fn summarize(ws: &ReviewWorkspace, findings: &[Finding], resolved: &[S
         .iter()
         .map(|f| json!({"path": f.path, "additions": f.diff.additions, "deletions": f.diff.deletions, "change": format!("{:?}", f.diff.change), "findings": findings.iter().filter(|x| x.location.path == f.path).count()}))
         .collect();
-    let top: Vec<Value> = findings.iter().take(5).map(|f| json!({"title": f.title, "severity": sev_name(f.severity), "path": f.location.path, "line": f.location.lines.start})).collect();
+    let top: Vec<Value> = findings
+        .iter()
+        .take(5)
+        .map(|f| json!({"title": f.title, "severity": sev_name(f.severity), "path": f.location.path, "line": f.location.lines.start}))
+        .collect();
     let meta = json!({"counts_by_severity": counts, "files": files, "top_findings": top, "title": ws.request.title, "resolved_previous": resolved.len()});
     let req = CompletionRequest::new(
         "review.summary",
@@ -58,11 +62,7 @@ pub async fn summarize(ws: &ReviewWorkspace, findings: &[Finding], resolved: &[S
     )
     .with_schema(schemas::summary_schema())
     .with_metadata(meta.clone());
-    let v = if cancelled {
-        None
-    } else {
-        ws.client("summary").complete(req.clone()).await.ok().and_then(|r| r.json)
-    };
+    let v = if cancelled { None } else { ws.client("summary").complete(req.clone()).await.ok().and_then(|r| r.json) };
     // Template fallback when cancelled or the model failed (same deterministic template as the mock).
     let v = v.unwrap_or_else(|| MockProvider::respond(&req));
     let mut summary = v["summary"].as_str().unwrap_or("").to_string();
@@ -83,7 +83,13 @@ pub async fn summarize(ws: &ReviewWorkspace, findings: &[Finding], resolved: &[S
         .map(|f| FileSummary {
             path: f.path.clone(),
             summary: model_files.get(&f.path).cloned().unwrap_or_else(|| {
-                format!("{:?}: +{}/-{} lines; {} finding(s).", f.diff.change, f.diff.additions, f.diff.deletions, findings.iter().filter(|x| x.location.path == f.path).count())
+                format!(
+                    "{:?}: +{}/-{} lines; {} finding(s).",
+                    f.diff.change,
+                    f.diff.additions,
+                    f.diff.deletions,
+                    findings.iter().filter(|x| x.location.path == f.path).count()
+                )
             }),
         })
         .collect();

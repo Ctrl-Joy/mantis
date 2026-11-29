@@ -1,7 +1,7 @@
 //! `RepoCodeContext`: the indexed base graph overlaid with re-parsed PR-head
 //! files, exposed to agents through `mantis_core::CodeContext`.
 
-use super::{related::related_tests, search_chunks, SearchBackend};
+use super::{fuse_rankings, related::related_tests, search_chunks, SearchBackend};
 use crate::code_graph::CodeGraph;
 use crate::indexer::{chunk_file, resolve_imports, skip_reason, Chunk, IndexLimits};
 use crate::parser::parse_file;
@@ -15,8 +15,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-/// Score multiplier for hits from PR-head content (fresh) over backend hits
-/// (indexed at base).
+/// Rank-fusion weight of hits from PR-head content (fresh) relative to backend
+/// hits (indexed at base, weight 1). Both lists are fused by rank, so their raw
+/// score scales never have to agree.
 const OVERLAY_BOOST: f32 = 1.5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -114,9 +115,7 @@ impl RepoCodeContext {
                 // Base parse: from the index when available, else parse now.
                 let base_parse = match base_by_path.get(bp.as_str()) {
                     Some(f) => Some((*f).clone()),
-                    None if !fd.is_binary && skip_reason(bp).is_none() => {
-                        git.read_file(&base_sha, bp)?.map(|b| parse_file(bp, &lossy(b)))
-                    }
+                    None if !fd.is_binary && skip_reason(bp).is_none() => git.read_file(&base_sha, bp)?.map(|b| parse_file(bp, &lossy(b))),
                     None => None,
                 };
                 if let Some(p) = base_parse {
@@ -141,10 +140,8 @@ impl RepoCodeContext {
         }
         resolve_imports(&mut head_list, &head_paths);
         let graph = CodeGraph::build_overlay(&base_files, &head_list, &removed);
-        let overlay_chunks = head_list
-            .iter()
-            .flat_map(|f| head_sources.get(&f.path).map(|s| chunk_file(f, s)).unwrap_or_default())
-            .collect();
+        let overlay_chunks =
+            head_list.iter().flat_map(|f| head_sources.get(&f.path).map(|s| chunk_file(f, s)).unwrap_or_default()).collect();
         let head_changed = head_list.into_iter().map(|f| (f.path.clone(), f)).collect();
         Ok(Self {
             repo_id,
@@ -294,7 +291,9 @@ impl CodeContext for RepoCodeContext {
                 .graph
                 .symbols()
                 .filter(|s| s.name != name)
-                .filter(|s| s.qualified_name == name || s.qualified_name.ends_with(&format!("::{name}")) || s.name.to_lowercase().contains(&lower))
+                .filter(|s| {
+                    s.qualified_name == name || s.qualified_name.ends_with(&format!("::{name}")) || s.name.to_lowercase().contains(&lower)
+                })
                 .cloned()
                 .collect();
             extra.sort_by(|a, b| {
@@ -323,20 +322,16 @@ impl CodeContext for RepoCodeContext {
     }
 
     async fn search(&self, query: &str, limit: usize) -> Result<Vec<SearchHit>> {
-        let mut hits: Vec<SearchHit> = self
+        let mut backend: Vec<SearchHit> = self
             .search
             .search(self.repo_id, query, limit.saturating_mul(2).max(limit))
             .await?
             .into_iter()
             .filter(|h| !self.stale.contains(&h.location.path))
             .collect();
-        for mut h in search_chunks(&self.overlay_chunks, query, limit) {
-            h.score *= OVERLAY_BOOST;
-            hits.push(h);
-        }
-        hits.sort_by(|a, b| b.score.total_cmp(&a.score));
-        hits.truncate(limit);
-        Ok(hits)
+        backend.sort_by(|a, b| b.score.total_cmp(&a.score));
+        let overlay = search_chunks(&self.overlay_chunks, query, limit);
+        Ok(fuse_rankings(vec![(1.0, backend), (OVERLAY_BOOST, overlay)], limit))
     }
 
     async fn related_tests(&self, path: &str) -> Result<Vec<String>> {

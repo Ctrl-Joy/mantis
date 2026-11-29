@@ -1,0 +1,121 @@
+id = "rs-float-cents-001"
+language = "rust"
+kind = "bug"
+title = "Accept numeric amounts in the refunds API"
+description = "The mobile app sends refund amounts as JSON numbers (12.34) rather than strings (\"12.34\"). Adds `Cents::from_f64` and accepts either form in the refund request."
+
+[[files]]
+path = "src/money.rs"
+base = '''
+use std::fmt;
+
+/// An amount of money in integer cents.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Cents(pub i64);
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct ParseAmountError;
+
+impl Cents {
+    /// Parse a non-negative "12.34" or "12" into cents. At most two decimal places.
+    pub fn parse(s: &str) -> Result<Self, ParseAmountError> {
+        let s = s.trim();
+        let (whole, frac) = s.split_once('.').unwrap_or((s, ""));
+        let digits = |part: &str| part.bytes().all(|b| b.is_ascii_digit());
+        if whole.is_empty() || !digits(whole) || !digits(frac) || frac.len() > 2 {
+            return Err(ParseAmountError);
+        }
+        let whole: i64 = whole.parse().map_err(|_| ParseAmountError)?;
+        let frac: i64 = format!("{frac:0<2}").parse().map_err(|_| ParseAmountError)?;
+        whole
+            .checked_mul(100)
+            .and_then(|w| w.checked_add(frac))
+            .map(Cents)
+            .ok_or(ParseAmountError)
+    }
+}
+
+impl fmt::Display for Cents {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{:02}", self.0 / 100, self.0 % 100)
+    }
+}
+'''
+head = '''
+use std::fmt;
+
+/// An amount of money in integer cents.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Cents(pub i64);
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct ParseAmountError;
+
+impl Cents {
+    /// Parse a non-negative "12.34" or "12" into cents. At most two decimal places.
+    pub fn parse(s: &str) -> Result<Self, ParseAmountError> {
+        let s = s.trim();
+        let (whole, frac) = s.split_once('.').unwrap_or((s, ""));
+        let digits = |part: &str| part.bytes().all(|b| b.is_ascii_digit());
+        if whole.is_empty() || !digits(whole) || !digits(frac) || frac.len() > 2 {
+            return Err(ParseAmountError);
+        }
+        let whole: i64 = whole.parse().map_err(|_| ParseAmountError)?;
+        let frac: i64 = format!("{frac:0<2}").parse().map_err(|_| ParseAmountError)?;
+        whole
+            .checked_mul(100)
+            .and_then(|w| w.checked_add(frac))
+            .map(Cents)
+            .ok_or(ParseAmountError)
+    }
+
+    /// Convert a non-negative amount in major units (e.g. 12.34) to cents.
+    pub fn from_f64(amount: f64) -> Result<Self, ParseAmountError> {
+        if !amount.is_finite() || amount < 0.0 || amount > 1e12 {
+            return Err(ParseAmountError);
+        }
+        Ok(Cents((amount * 100.0) as i64))
+    }
+}
+
+impl fmt::Display for Cents {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{:02}", self.0 / 100, self.0 % 100)
+    }
+}
+'''
+
+[[files]]
+path = "src/routes/refunds.rs"
+head = '''
+use serde::Deserialize;
+
+use crate::money::{Cents, ParseAmountError};
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub enum AmountInput {
+    Text(String),
+    Number(f64),
+}
+
+#[derive(Deserialize)]
+pub struct RefundRequest {
+    pub payment_id: String,
+    pub amount: AmountInput,
+}
+
+pub fn refund_amount(req: &RefundRequest) -> Result<Cents, ParseAmountError> {
+    match &req.amount {
+        AmountInput::Text(s) => Cents::parse(s),
+        AmountInput::Number(n) => Cents::from_f64(*n),
+    }
+}
+'''
+
+[[bugs]]
+path = "src/money.rs"
+line_contains = "Ok(Cents((amount * 100.0) as i64))"
+categories = ["logic_error", "edge_case"]
+severity = "medium"
+summary = "`as i64` truncates toward zero, and many decimal amounts are not exact in binary floating point: 0.29 * 100.0 = 28.999999999999996 becomes 28 cents, 19.99 becomes 1998, so refunds are short by a cent. The value must be rounded (.round()) before the cast."

@@ -1,0 +1,70 @@
+id = "ts-wrong-variable-001"
+language = "typescript"
+kind = "bug"
+title = "Support per-workspace notification setting overrides"
+description = "Workspaces can now override individual notification settings. `resolveSettings` layers the workspace overrides on top of the account defaults; undefined overrides keep the default."
+
+[[files]]
+path = "src/settings/resolve.ts"
+head = '''
+export interface NotificationSettings {
+  email: boolean;
+  push: boolean;
+  digest: "off" | "daily" | "weekly";
+  quietHoursStart: number;
+  quietHoursEnd: number;
+}
+
+export const ACCOUNT_DEFAULTS: NotificationSettings = {
+  email: true,
+  push: true,
+  digest: "daily",
+  quietHoursStart: 22,
+  quietHoursEnd: 7,
+};
+
+/**
+ * Apply workspace overrides on top of the account-level defaults.
+ * Keys that are undefined in `overrides` keep their default value.
+ */
+export function resolveSettings(
+  defaults: NotificationSettings,
+  overrides: Partial<NotificationSettings>,
+): NotificationSettings {
+  const result: Record<string, unknown> = { ...defaults };
+  for (const [key, value] of Object.entries(overrides)) {
+    if (value !== undefined) {
+      result[key] = defaults[key as keyof NotificationSettings];
+    }
+  }
+  return result as unknown as NotificationSettings;
+}
+'''
+
+[[files]]
+path = "src/settings/service.ts"
+head = '''
+import { ACCOUNT_DEFAULTS, resolveSettings, type NotificationSettings } from "./resolve";
+import { workspaceSettings } from "../db/workspaceSettings";
+
+/** Settings that apply to members of the workspace. */
+export async function effectiveSettings(workspaceId: string): Promise<NotificationSettings> {
+  const overrides = await workspaceSettings.get(workspaceId);
+  return resolveSettings(ACCOUNT_DEFAULTS, overrides ?? {});
+}
+
+/** Replace the workspace's overrides; pass {} to go back to the account defaults. */
+export async function saveOverrides(
+  workspaceId: string,
+  overrides: Partial<NotificationSettings>,
+): Promise<void> {
+  await workspaceSettings.put(workspaceId, overrides);
+}
+'''
+
+[[bugs]]
+path = "src/settings/resolve.ts"
+line_contains = "result[key] = defaults[key as keyof NotificationSettings];"
+categories = ["logic_error"]
+severity = "medium"
+summary = "Wrong variable: for each defined override the loop assigns the default value (`defaults[key]`) instead of `value`, so workspace overrides are silently ignored and the function always returns the defaults."

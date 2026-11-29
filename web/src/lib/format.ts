@@ -1,6 +1,5 @@
-export function cn(...parts: Array<string | false | null | undefined>): string {
-  return parts.filter(Boolean).join(" ");
-}
+// Kept for existing imports; the shadcn helper lives in @/lib/utils.
+export { cn } from "./utils";
 
 export function shortSha(sha: string | null | undefined, n = 7): string {
   return sha ? sha.slice(0, n) : "—";

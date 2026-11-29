@@ -6,17 +6,19 @@
 //! `mantis_core::Result`, mapping sqlx errors into `MantisError`.
 
 pub mod analytics;
+pub mod findings;
 pub mod index;
 pub mod jobs;
 pub mod knowledge;
 pub mod models;
 pub mod orgs;
 pub mod pulls;
-pub mod findings;
 pub mod repos;
 pub mod rules;
 pub mod search;
 pub mod test_runs;
+#[cfg(feature = "testing")]
+pub mod testing;
 pub mod webhooks;
 
 pub use jobs::{Job, NewJob};
@@ -51,10 +53,7 @@ impl Db {
 
     /// Apply embedded migrations from `/migrations`.
     pub async fn migrate(&self) -> Result<()> {
-        sqlx::migrate!("../../migrations")
-            .run(&self.pool)
-            .await
-            .map_err(|e| MantisError::Database(format!("migration failed: {e}")))
+        sqlx::migrate!("../../migrations").run(&self.pool).await.map_err(|e| MantisError::Database(format!("migration failed: {e}")))
     }
 
     pub async fn ping(&self) -> bool {
@@ -87,8 +86,7 @@ pub fn enum_str<T: Serialize>(v: &T) -> String {
 
 /// Parse a wire string back into a serde enum.
 pub fn parse_enum<T: DeserializeOwned>(s: &str) -> Result<T> {
-    serde_json::from_value(serde_json::Value::String(s.to_string()))
-        .map_err(|_| MantisError::Invalid(format!("unknown enum value '{s}'")))
+    serde_json::from_value(serde_json::Value::String(s.to_string())).map_err(|_| MantisError::Invalid(format!("unknown enum value '{s}'")))
 }
 
 pub(crate) fn to_json<T: Serialize>(v: &T) -> Result<serde_json::Value> {
