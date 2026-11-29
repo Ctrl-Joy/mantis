@@ -117,9 +117,17 @@ pub fn materialize(case: &Case, root: &Path) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+
+    /// Both tests set process-wide environment variables. Run in parallel, one
+    /// test's variables can reach the other's `git` child processes between the
+    /// moment `git()` reads the environment and the moment it spawns, so they
+    /// take turns.
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
 
     #[test]
     fn runtime_git_config_from_the_caller_is_not_inherited() {
+        let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         // Simulates `git -c commit.gpgsign=true` set through the environment: with it,
         // commits would need a signing key and fail.
         std::env::set_var("GIT_CONFIG_COUNT", "1");
@@ -141,6 +149,7 @@ mod tests {
 
     #[test]
     fn repository_location_overrides_from_the_caller_are_not_inherited() {
+        let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         // With GIT_OBJECT_DIRECTORY inherited, git would write the bench repo's
         // objects into this directory, leaving a repo nobody else can read.
         let elsewhere = tempfile::tempdir().unwrap();
