@@ -11,7 +11,7 @@ use crate::state::AppState;
 use mantis_core::{MantisError, Result};
 use mantis_db::RepoRow;
 use mantis_git::{GitAuth, GitRepo};
-use mantis_integrations::{BitbucketProvider, GitLabProvider, ScmProvider};
+use mantis_integrations::{BitbucketProvider, GitLabProvider, RepoRef, ScmProvider};
 use std::path::{Path, PathBuf};
 
 /// Canonicalise `path` and check it is a git repository inside an allowed root.
@@ -161,6 +161,21 @@ pub async fn fetch_fork_head(state: &AppState, repo: &RepoRow, fork: &str, branc
         .ok_or_else(|| MantisError::Timeout(format!("waiting for another sync of repository {}", repo.id)))?;
     let auth = GitAuth::basic("x-token-auth", scm_token(state, repo).await?);
     git.fetch_from(&format!("{origin}/{ws}/{name}.git"), &format!("+refs/heads/{branch}:refs/mantis/forks/{number}"), Some(&auth)).await
+}
+
+/// Make sure a Bitbucket PR's head commit is in the clone before a review
+/// reads it. Every review path calls this (webhook, catch-up and manual), so a
+/// fork PR whose commits are not in the base repository is fetched from the
+/// fork. Other providers, and heads that are already present, need nothing.
+pub async fn ensure_head_available(state: &AppState, repo: &RepoRow, number: i32, head_sha: &str) -> Result<()> {
+    if repo.provider != "bitbucket" || open_repo(state, repo)?.resolve(head_sha).is_ok() {
+        return Ok(());
+    }
+    let m = scm_provider(state, repo).await?.get_pull_request(&RepoRef::new(&repo.owner, &repo.name), number as u64).await?;
+    if let Some(fork) = &m.head_repo {
+        fetch_fork_head(state, repo, fork, &m.head_ref, number).await?;
+    }
+    Ok(())
 }
 
 /// GitHub installation id for a repo, if it is GitHub-backed.

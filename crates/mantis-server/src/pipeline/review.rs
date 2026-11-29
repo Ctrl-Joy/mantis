@@ -71,6 +71,9 @@ pub async fn prepare(state: &AppState, review_id: Uuid, cancel: &CancellationTok
     // Ensure the base index is current (incremental; no-op when up to date).
     super::index::run(state, repo.id, None, cancel).await?;
     let repo = state.db.get_repo(repo.id).await?;
+    // Bitbucket fork PRs: the head commit lives in the fork (manual reviews and
+    // retries reach this without the webhook path's fetch).
+    repo_access::ensure_head_available(state, &repo, pr.number, &review.head_sha).await?;
     let git = Arc::new(repo_access::open_repo(state, &repo)?);
 
     // Config: defaults → org → repo settings → mantis.json at head.
