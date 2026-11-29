@@ -318,12 +318,16 @@ impl Db {
 
     // ───── chunks ─────
     /// Replace chunks for exactly the paths present in `paths` (chunks may be empty for a path).
+    ///
+    /// Embeddings are carried over from replaced rows whose content is
+    /// unchanged, so re-indexing a modified file only re-embeds the chunks
+    /// that actually changed.
     pub async fn replace_chunks(&self, repo_id: Uuid, paths: &[String], chunks: &[NewChunk]) -> Result<()> {
         let mut tx = self.pool.begin().await.map_err(db_err)?;
-        sqlx::query("DELETE FROM code_chunks WHERE repo_id=$1 AND path = ANY($2)")
+        let old_ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM code_chunks WHERE repo_id=$1 AND path = ANY($2)")
             .bind(repo_id)
             .bind(paths)
-            .execute(&mut *tx)
+            .fetch_all(&mut *tx)
             .await
             .map_err(db_err)?;
         for chunk in chunks.chunks(BATCH) {
@@ -355,7 +359,89 @@ impl Db {
             .await
             .map_err(db_err)?;
         }
+        if !old_ids.is_empty() {
+            sqlx::query(
+                "UPDATE code_chunks n SET embedding = o.embedding, embedding_model = o.embedding_model
+                 FROM code_chunks o
+                 WHERE n.repo_id = $1 AND n.path = ANY($2) AND n.embedding IS NULL AND NOT (n.id = ANY($3))
+                   AND o.id = ANY($3) AND o.embedding IS NOT NULL AND o.content = n.content",
+            )
+            .bind(repo_id)
+            .bind(paths)
+            .bind(&old_ids)
+            .execute(&mut *tx)
+            .await
+            .map_err(db_err)?;
+            sqlx::query("DELETE FROM code_chunks WHERE id = ANY($1)")
+                .bind(&old_ids)
+                .execute(&mut *tx)
+                .await
+                .map_err(db_err)?;
+        }
         tx.commit().await.map_err(db_err)
+    }
+
+    // ───── embeddings (pgvector) ─────
+    /// Chunks of `repo_id` with no embedding from `model` yet (oldest first).
+    pub async fn chunks_to_embed(&self, repo_id: Uuid, model: &str, limit: i64) -> Result<Vec<(i64, String)>> {
+        sqlx::query_as::<_, (i64, String)>(
+            "SELECT id, content FROM code_chunks
+             WHERE repo_id = $1 AND (embedding IS NULL OR embedding_model IS DISTINCT FROM $2)
+             ORDER BY id LIMIT $3",
+        )
+        .bind(repo_id)
+        .bind(model)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db_err)
+    }
+
+    /// Store embeddings (same order as `ids`) tagged with `model`.
+    pub async fn set_chunk_embeddings(&self, model: &str, ids: &[i64], vectors: Vec<Vec<f32>>) -> Result<()> {
+        if ids.len() != vectors.len() {
+            return Err(mantis_core::MantisError::Invalid(format!("{} ids but {} vectors", ids.len(), vectors.len())));
+        }
+        let vectors: Vec<pgvector::Vector> = vectors.into_iter().map(pgvector::Vector::from).collect();
+        sqlx::query(
+            "UPDATE code_chunks c SET embedding = u.e, embedding_model = $1
+             FROM UNNEST($2::bigint[], $3::vector[]) AS u(id, e) WHERE c.id = u.id",
+        )
+        .bind(model)
+        .bind(ids)
+        .bind(&vectors)
+        .execute(&self.pool)
+        .await
+        .map_err(db_err)?;
+        Ok(())
+    }
+
+    /// `(chunks embedded with model, all chunks)` for a repository.
+    pub async fn embedding_coverage(&self, repo_id: Uuid, model: &str) -> Result<(i64, i64)> {
+        sqlx::query_as::<_, (i64, i64)>(
+            "SELECT count(*) FILTER (WHERE embedding IS NOT NULL AND embedding_model = $2), count(*)
+             FROM code_chunks WHERE repo_id = $1",
+        )
+        .bind(repo_id)
+        .bind(model)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(db_err)
+    }
+
+    /// Every chunk of a repository (rebuilding derived search indexes).
+    pub async fn all_chunks(&self, repo_id: Uuid) -> Result<Vec<NewChunk>> {
+        let rows = sqlx::query_as::<_, (String, i32, i32, Option<String>, String)>(
+            "SELECT path, start_line, end_line, symbol_key, content FROM code_chunks WHERE repo_id = $1 ORDER BY path, start_line",
+        )
+        .bind(repo_id)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db_err)?;
+        Ok(rows
+            .into_iter()
+            .map(|(path, s, e, symbol_key, content)| NewChunk { path, start_line: s.max(0) as u32, end_line: e.max(0) as u32, symbol_key, content })
+            .collect())
     }
 
     pub async fn count_chunks(&self, repo_id: Uuid) -> Result<i64> {

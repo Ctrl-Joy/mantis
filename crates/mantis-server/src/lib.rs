@@ -3,6 +3,7 @@
 pub mod ai;
 pub mod api;
 pub mod auth;
+pub mod cache;
 pub mod config;
 pub mod crypto;
 pub mod error;
@@ -11,6 +12,7 @@ pub mod jobs;
 pub mod pipeline;
 pub mod repo_access;
 pub mod review_config;
+pub mod search;
 pub mod state;
 pub mod workers;
 

@@ -64,15 +64,24 @@ pub struct ReplyPayload {
     pub body: String,
 }
 
+/// Redis channel workers listen on to pick up new jobs immediately (polling
+/// remains the fallback, so a lost wake-up only costs `MANTIS_JOB_POLL_MS`).
+pub const WAKE_CHANNEL: &str = "mantis:jobs:wake";
+
+/// Persist a job (Postgres is the queue of record) and wake idle workers.
+pub async fn enqueue(state: &AppState, job: &NewJob) -> Result<(Job, bool)> {
+    let out = state.db.enqueue(job).await?;
+    state.events.publish_raw(WAKE_CHANNEL, &serde_json::json!({"kind": out.0.kind, "id": out.0.id})).await;
+    Ok(out)
+}
+
 pub async fn enqueue_index(state: &AppState, repo_id: Uuid, mode: Option<&str>) -> Result<(Job, bool)> {
     let payload = serde_json::to_value(IndexPayload { repo_id, mode: mode.map(str::to_string) }).expect("json");
-    state.db.enqueue(&NewJob::new(INDEX_REPO, payload).dedupe(format!("index:{repo_id}")).priority(5)).await
+    enqueue(state, &NewJob::new(INDEX_REPO, payload).dedupe(format!("index:{repo_id}")).priority(5)).await
 }
 
 pub async fn enqueue_knowledge(state: &AppState, repo_id: Uuid) -> Result<(Job, bool)> {
-    state
-        .db
-        .enqueue(&NewJob::new(REBUILD_KNOWLEDGE, json!({"repo_id": repo_id})).dedupe(format!("knowledge:{repo_id}")))
+    enqueue(state, &NewJob::new(REBUILD_KNOWLEDGE, json!({"repo_id": repo_id})).dedupe(format!("knowledge:{repo_id}")))
         .await
 }
 
@@ -81,9 +90,7 @@ pub async fn enqueue_knowledge(state: &AppState, repo_id: Uuid) -> Result<(Job, 
 pub async fn enqueue_review(state: &AppState, org_id: Option<Uuid>, pr: &PullRequestRow, trigger: &str) -> Result<(ReviewRow, Job, bool)> {
     let review = state.db.create_review(pr.id, pr.repo_id, &pr.head_sha, &pr.base_sha, trigger).await?;
     let payload = serde_json::to_value(ReviewPayload { review_id: review.id }).expect("json");
-    let (job, inserted) = state
-        .db
-        .enqueue(&NewJob::new(REVIEW_PR, payload).dedupe(format!("review:{}:{}", pr.id, pr.head_sha)).priority(10))
+    let (job, inserted) = enqueue(state, &NewJob::new(REVIEW_PR, payload).dedupe(format!("review:{}:{}", pr.id, pr.head_sha)).priority(10))
         .await?;
     if !inserted {
         state.db.delete_review(review.id).await?;
@@ -99,23 +106,17 @@ pub async fn enqueue_review(state: &AppState, org_id: Option<Uuid>, pr: &PullReq
 
 pub async fn enqueue_review_by_number(state: &AppState, repo_id: Uuid, pr_number: i32, trigger: &str, force: bool) -> Result<(Job, bool)> {
     let payload = serde_json::to_value(ReviewByNumberPayload { repo_id, pr_number, trigger: trigger.into(), force }).expect("json");
-    state
-        .db
-        .enqueue(&NewJob::new(REVIEW_PR, payload).dedupe(format!("review-num:{repo_id}:{pr_number}")).priority(10))
+    enqueue(state, &NewJob::new(REVIEW_PR, payload).dedupe(format!("review-num:{repo_id}:{pr_number}")).priority(10))
         .await
 }
 
 pub async fn enqueue_post(state: &AppState, review_id: Uuid) -> Result<(Job, bool)> {
-    state
-        .db
-        .enqueue(&NewJob::new(POST_REVIEW, json!({"review_id": review_id})).dedupe(format!("post:{review_id}")).priority(8))
+    enqueue(state, &NewJob::new(POST_REVIEW, json!({"review_id": review_id})).dedupe(format!("post:{review_id}")).priority(8))
         .await
 }
 
 pub async fn enqueue_sync_installation(state: &AppState, integration_id: Uuid) -> Result<(Job, bool)> {
-    state
-        .db
-        .enqueue(
+    enqueue(state, 
             &NewJob::new(SYNC_INSTALLATION, json!({"integration_id": integration_id}))
                 .dedupe(format!("sync:{integration_id}"))
                 .priority(6),
@@ -124,5 +125,5 @@ pub async fn enqueue_sync_installation(state: &AppState, integration_id: Uuid) -
 }
 
 pub async fn enqueue_reply(state: &AppState, p: ReplyPayload) -> Result<(Job, bool)> {
-    state.db.enqueue(&NewJob::new(REPLY_COMMAND, serde_json::to_value(p).expect("json")).priority(7)).await
+    enqueue(state, &NewJob::new(REPLY_COMMAND, serde_json::to_value(p).expect("json")).priority(7)).await
 }

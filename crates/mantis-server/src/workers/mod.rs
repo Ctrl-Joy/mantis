@@ -20,6 +20,8 @@ pub async fn run(state: AppState, shutdown: CancellationToken) {
     tracing::info!(worker_id, concurrency, "worker started");
 
     let maint = tokio::spawn(maintenance(state.clone(), shutdown.clone()));
+    // Enqueue notifications (Redis pub/sub, or in-process in all-in-one mode).
+    let (mut wake, _) = state.events.subscribe(vec![jobs::WAKE_CHANNEL.to_string()]).await;
     loop {
         if shutdown.is_cancelled() {
             break;
@@ -43,6 +45,10 @@ pub async fn run(state: AppState, shutdown: CancellationToken) {
             tokio::select! {
                 _ = shutdown.cancelled() => break,
                 _ = tokio::time::sleep(Duration::from_millis(state.cfg.job_poll_ms)) => {}
+                Some(_) = wake.recv() => {
+                    // Coalesce a burst of enqueues into one claim round.
+                    while wake.try_recv().is_ok() {}
+                }
             }
             continue;
         }

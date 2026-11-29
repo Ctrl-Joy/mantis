@@ -14,7 +14,7 @@ path = "src/main.rs"
 default = ["review-pipeline"]
 # Review pipeline (mantis-ai + mantis-agents). Enabled by default
 # once those crates expose their APIs; see src/pipeline/review.rs.
-review-pipeline = ["dep:mantis-ai", "dep:mantis-agents"]
+review-pipeline = ["dep:mantis-agents"]
 
 [dependencies]
 mantis-core.workspace = true
@@ -23,7 +23,7 @@ mantis-integrations.workspace = true
 mantis-sandbox.workspace = true
 mantis-git.workspace = true
 mantis-intel.workspace = true
-mantis-ai = { workspace = true, optional = true }
+mantis-ai.workspace = true
 mantis-agents = { workspace = true, optional = true }
 
 axum.workspace = true
@@ -52,3 +52,4 @@ dotenvy = "0.15"
 [dev-dependencies]
 tempfile = "3"
 http-body-util = "0.1"
+sqlx.workspace = true

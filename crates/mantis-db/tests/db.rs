@@ -421,3 +421,49 @@ async fn rules_webhooks_tasks_testruns() {
     assert!(skipped.is_none());
     assert_eq!(db.get_knowledge(repo.id, "index").await.unwrap().content, "# mine");
 }
+
+fn unit(dims: &[(usize, f32)]) -> Vec<f32> {
+    let mut v = vec![0.0f32; 384];
+    for (i, x) in dims {
+        v[*i] = *x;
+    }
+    let n = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+    v.iter_mut().for_each(|x| *x /= n);
+    v
+}
+
+#[tokio::test]
+async fn embeddings_store_carry_over_and_semantic_search() {
+    let db = db().await;
+    let (_, repo) = org_repo(&db).await;
+    let chunk = |start: u32, content: &str| NewChunk {
+        path: "src/a.rs".into(),
+        start_line: start,
+        end_line: start + 2,
+        symbol_key: None,
+        content: content.into(),
+    };
+    db.replace_chunks(repo.id, &["src/a.rs".into()], &[chunk(1, "fn alpha() {}"), chunk(5, "fn beta() {}")]).await.unwrap();
+    let pending = db.chunks_to_embed(repo.id, "m1", 10).await.unwrap();
+    assert_eq!(pending.len(), 2);
+    let ids: Vec<i64> = pending.iter().map(|(id, _)| *id).collect();
+    db.set_chunk_embeddings("m1", &ids, vec![unit(&[(0, 1.0)]), unit(&[(1, 1.0)])]).await.unwrap();
+    assert!(db.chunks_to_embed(repo.id, "m1", 10).await.unwrap().is_empty());
+    assert_eq!(db.embedding_coverage(repo.id, "m1").await.unwrap(), (2, 2));
+    // A different model's vector space is never reused.
+    assert_eq!(db.chunks_to_embed(repo.id, "m2", 10).await.unwrap().len(), 2);
+
+    let search = PgSearch::new(db.clone());
+    let hits = search.semantic_chunks(repo.repo_id(), &unit(&[(0, 1.0), (1, 0.2)]), "m1", 0.5, 10).await.unwrap();
+    assert_eq!(hits.len(), 1, "beta is below the similarity floor: {hits:?}");
+    assert_eq!(hits[0].location.lines.start, 1);
+    assert!(hits[0].score > 0.9);
+    assert!(search.semantic_chunks(repo.repo_id(), &unit(&[(0, 1.0)]), "other-model", 0.0, 10).await.unwrap().is_empty());
+
+    // Re-index the file: the unchanged chunk keeps its embedding, the edited one is re-embedded.
+    db.replace_chunks(repo.id, &["src/a.rs".into()], &[chunk(1, "fn alpha() {}"), chunk(5, "fn beta() { changed() }")]).await.unwrap();
+    let pending = db.chunks_to_embed(repo.id, "m1", 10).await.unwrap();
+    assert_eq!(pending.len(), 1);
+    assert!(pending[0].1.contains("changed"));
+    assert_eq!(db.all_chunks(repo.id).await.unwrap().len(), 2);
+}

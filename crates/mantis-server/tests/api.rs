@@ -81,7 +81,13 @@ async fn dev_login_me_and_logout() {
 #[tokio::test]
 async fn local_repo_settings_and_rbac() {
     let t = setup().await;
-    let owner = t.login("dev").await; // first dev user of the local org is its owner
+    let owner = t.login("dev").await;
+    // The first dev user of the local org becomes its owner, but tests run
+    // concurrently on one database, so make this test's user the owner explicitly.
+    sqlx::query("UPDATE memberships SET role = 'owner' WHERE user_id = (SELECT id FROM users WHERE login = 'dev')")
+        .execute(&t.state.db.pool)
+        .await
+        .unwrap();
     let repo_dir = git_repo();
     let (s, repo, _) = t.req("POST", "/api/repos", Some(&owner), Some(json!({"provider": "local", "path": repo_dir.path()}))).await;
     assert_eq!(s, 201, "{repo}");
@@ -220,4 +226,62 @@ async fn webhook_signature_and_idempotency() {
     let (s, _) = send(sig, Uuid::new_v4().to_string(), format!("{body} ")).await;
     assert_eq!(s, 401, "signature covers the exact body");
     assert_eq!(t.state.db.get_webhook_delivery(&delivery).await.unwrap().unwrap().status, "processed");
+}
+
+#[tokio::test]
+async fn index_then_hybrid_search_uses_tantivy_pgvector_and_postgres() {
+    let t = setup().await;
+    let user = t.login(&uniq("searcher")).await;
+    sqlx::query("UPDATE memberships SET role = 'owner' WHERE user_id = (SELECT id FROM users WHERE login LIKE 'searcher-%' ORDER BY created_at DESC LIMIT 1)")
+        .execute(&t.state.db.pool)
+        .await
+        .unwrap();
+    let d = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| assert!(std::process::Command::new("git").args(args).current_dir(d.path()).output().unwrap().status.success(), "{args:?}");
+    run(&["init", "-q", "-b", "main"]);
+    std::fs::create_dir_all(d.path().join("src")).unwrap();
+    std::fs::write(
+        d.path().join("src/users.py"),
+        "def fetch_user_profile(user_id):\n    return db.query(user_id)\n\n\ndef delete_account(user_id):\n    profile = fetch_user_profile(user_id)\n    audit.log(profile)\n",
+    )
+    .unwrap();
+    std::fs::write(d.path().join("src/chart.py"), "def render_legend(chart):\n    return chart.legend\n").unwrap();
+    run(&["add", "-A"]);
+    run(&["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init"]);
+
+    let (s, repo, _) = t.req("POST", "/api/repos", Some(&user), Some(json!({"provider": "local", "path": d.path(), "name": uniq("search")}))).await;
+    assert_eq!(s, 201, "{repo}");
+    let id: Uuid = repo["id"].as_str().unwrap().parse().unwrap();
+    let res = mantis_server::pipeline::index::run(&t.state, id, Some("full"), &tokio_util::sync::CancellationToken::new()).await.unwrap();
+    assert!(res.counts.files_total >= 2);
+
+    // Tantivy index on disk, embeddings for every chunk.
+    assert!(t.state.cfg.data_dir.join("search").join(id.to_string()).join("meta.json").is_file());
+    let row = t.state.db.get_repo(id).await.unwrap();
+    let emb = &row.stats["embeddings"];
+    assert_eq!(emb["model"], "hashing-v1-384", "{emb}");
+    assert!(emb["total"].as_i64().unwrap() > 0 && emb["embedded"] == emb["total"], "{emb}");
+
+    // camelCase query → snake_case definition ranks first.
+    let (s, hits, _) = t.req("GET", &format!("/api/repos/{id}/search?q=fetchUserProfile"), Some(&user), None).await;
+    assert_eq!(s, 200, "{hits}");
+    assert_eq!(hits[0]["location"]["path"], "src/users.py", "{hits}");
+    assert_eq!(hits[0]["location"]["lines"]["start"], 1, "{hits}");
+    let (_, hits, _) = t.req("GET", &format!("/api/repos/{id}/search?q=legend"), Some(&user), None).await;
+    assert_eq!(hits[0]["location"]["path"], "src/chart.py", "{hits}");
+    let (_, none, _) = t.req("GET", &format!("/api/repos/{id}/search?q=zzqqxxnothing"), Some(&user), None).await;
+    assert_eq!(none, json!([]), "no lexical match and no confident vector match → nothing");
+
+    // Losing the derived index is harmless: search still answers from Postgres
+    // and the index is rebuilt in the background from the source of truth.
+    t.state.search.remove(id);
+    let (_, hits, _) = t.req("GET", &format!("/api/repos/{id}/search?q=delete_account&limit=5"), Some(&user), None).await;
+    assert_eq!(hits[0]["location"]["path"], "src/users.py", "{hits}");
+    for _ in 0..50 {
+        if t.state.cfg.data_dir.join("search").join(id.to_string()).join("meta.json").is_file() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert!(t.state.cfg.data_dir.join("search").join(id.to_string()).join("meta.json").is_file(), "rebuilt");
 }

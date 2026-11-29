@@ -10,7 +10,7 @@ use axum::{
     http::StatusCode,
     Json,
 };
-use mantis_db::{knowledge::NewKnowledgeDoc, pulls::UpsertPullRequest, repos::NewRepo, PgSearch, RepoRow};
+use mantis_db::{knowledge::NewKnowledgeDoc, pulls::UpsertPullRequest, repos::NewRepo, RepoRow};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -95,6 +95,7 @@ pub async fn delete_repo(State(state): State<AppState>, auth: Auth, Path(id): Pa
     auth.require(Role::Admin)?;
     let repo = repo_for(&state, &auth, id).await?;
     state.db.delete_repo(id).await?;
+    state.search.remove(id);
     if repo.provider != "local" {
         let _ = tokio::fs::remove_dir_all(repo_access::clone_dir(&state, id)).await;
     }
@@ -276,8 +277,20 @@ pub struct SearchQuery {
 
 pub async fn search(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>, Q(q): Q<SearchQuery>) -> ApiResult<Json<Value>> {
     let repo = repo_for(&state, &auth, id).await?;
-    let hits = PgSearch::new(state.db.clone()).search_chunks(repo.repo_id(), &q.q, q.limit.unwrap_or(30)).await?;
-    Ok(Json(to_value(&hits)))
+    let limit = q.limit.unwrap_or(30).clamp(1, 200);
+    // Results are cached per index revision: a re-index changes the key.
+    let key = format!(
+        "search:{}:{}:{limit}:{}",
+        repo.id,
+        repo.last_indexed_sha.as_deref().unwrap_or("none"),
+        crate::cache::digest(&q.q)
+    );
+    if let Some(hit) = state.cache.get_json::<Value>(&key).await {
+        return Ok(Json(hit));
+    }
+    let hits = to_value(&state.search.search(repo.repo_id(), &q.q, limit).await?);
+    state.cache.set_json(&key, &hits, std::time::Duration::from_secs(600)).await;
+    Ok(Json(hits))
 }
 
 pub async fn branches(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
