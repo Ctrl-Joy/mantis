@@ -72,7 +72,8 @@ In a single-host deployment the Rust server serves `dist/` (`MANTIS_WEB_DIST`) n
 login/callback and webhooks) to the backend:
 
 1. Create a Vercel project with **Root Directory** set to `web`.
-2. In `vercel.json`, replace `https://mantis-api.example.com` with your backend origin.
+2. In `vercel.json`, replace the backend URL in the `/api/:path*` rewrite (this repository points it at
+   its own Render service) with your backend origin.
 3. Configure the backend for the Vercel URL, e.g. `https://mantis.vercel.app`:
    - `MANTIS_WEB_ORIGIN=https://mantis.vercel.app`. The CSRF origin check accepts this
      origin, and the server redirects here after login.
