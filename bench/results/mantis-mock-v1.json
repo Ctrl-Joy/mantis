@@ -1,0 +1,1255 @@
+{
+  "meta": {
+    "tool": "mantis",
+    "label": "mantis-mock-v1.1-2026-11-29",
+    "started_at": "2026-11-29T10:07:06.576834771+00:00",
+    "cases": 60,
+    "cases_digest": "79273f1b362190a0bb9e160d",
+    "mantis_commit": "6d33c43",
+    "providers": [
+      "mock:deterministic"
+    ],
+    "mock_only": true,
+    "line_tolerance": 3
+  },
+  "metrics": {
+    "recall": {
+      "hit": 8,
+      "total": 50
+    },
+    "precision": {
+      "hit": 8,
+      "total": 14
+    },
+    "f1": 0.25,
+    "near_misses": 1,
+    "clean_pr_false_alarm": {
+      "hit": 2,
+      "total": 10
+    },
+    "findings_per_pr": 0.23333333333333334,
+    "errors": 0,
+    "recall_by_language": {
+      "go": {
+        "hit": 1,
+        "total": 7
+      },
+      "java": {
+        "hit": 0,
+        "total": 5
+      },
+      "javascript": {
+        "hit": 0,
+        "total": 11
+      },
+      "python": {
+        "hit": 5,
+        "total": 13
+      },
+      "rust": {
+        "hit": 2,
+        "total": 6
+      },
+      "typescript": {
+        "hit": 0,
+        "total": 8
+      }
+    },
+    "recall_by_category": {
+      "api_contract": {
+        "hit": 1,
+        "total": 4
+      },
+      "auth_n": {
+        "hit": 1,
+        "total": 4
+      },
+      "auth_z": {
+        "hit": 0,
+        "total": 1
+      },
+      "concurrency": {
+        "hit": 1,
+        "total": 4
+      },
+      "edge_case": {
+        "hit": 0,
+        "total": 2
+      },
+      "error_handling": {
+        "hit": 1,
+        "total": 4
+      },
+      "injection": {
+        "hit": 1,
+        "total": 8
+      },
+      "insecure_config": {
+        "hit": 1,
+        "total": 2
+      },
+      "logic_error": {
+        "hit": 0,
+        "total": 11
+      },
+      "null_reference": {
+        "hit": 0,
+        "total": 3
+      },
+      "performance": {
+        "hit": 2,
+        "total": 4
+      },
+      "resource_leak": {
+        "hit": 0,
+        "total": 2
+      },
+      "secret_exposure": {
+        "hit": 0,
+        "total": 1
+      }
+    }
+  },
+  "metrics_medium_plus": {
+    "recall": {
+      "hit": 7,
+      "total": 50
+    },
+    "precision": {
+      "hit": 7,
+      "total": 7
+    },
+    "f1": 0.24561403508771928,
+    "near_misses": 0,
+    "clean_pr_false_alarm": {
+      "hit": 0,
+      "total": 10
+    },
+    "findings_per_pr": 0.11666666666666667,
+    "errors": 0,
+    "recall_by_language": {
+      "go": {
+        "hit": 1,
+        "total": 7
+      },
+      "java": {
+        "hit": 0,
+        "total": 5
+      },
+      "javascript": {
+        "hit": 0,
+        "total": 11
+      },
+      "python": {
+        "hit": 5,
+        "total": 13
+      },
+      "rust": {
+        "hit": 1,
+        "total": 6
+      },
+      "typescript": {
+        "hit": 0,
+        "total": 8
+      }
+    },
+    "recall_by_category": {
+      "api_contract": {
+        "hit": 1,
+        "total": 4
+      },
+      "auth_n": {
+        "hit": 1,
+        "total": 4
+      },
+      "auth_z": {
+        "hit": 0,
+        "total": 1
+      },
+      "concurrency": {
+        "hit": 1,
+        "total": 4
+      },
+      "edge_case": {
+        "hit": 0,
+        "total": 2
+      },
+      "error_handling": {
+        "hit": 0,
+        "total": 4
+      },
+      "injection": {
+        "hit": 1,
+        "total": 8
+      },
+      "insecure_config": {
+        "hit": 1,
+        "total": 2
+      },
+      "logic_error": {
+        "hit": 0,
+        "total": 11
+      },
+      "null_reference": {
+        "hit": 0,
+        "total": 3
+      },
+      "performance": {
+        "hit": 2,
+        "total": 4
+      },
+      "resource_leak": {
+        "hit": 0,
+        "total": 2
+      },
+      "secret_exposure": {
+        "hit": 0,
+        "total": 1
+      }
+    }
+  },
+  "results": [
+    {
+      "id": "go-body-leak-001",
+      "language": "go",
+      "kind": "bug",
+      "categories": [
+        "resource_leak"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "go-clean-http-fetch-001",
+      "language": "go",
+      "kind": "clean",
+      "categories": [],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "go-clean-worker-pool-001",
+      "language": "go",
+      "kind": "clean",
+      "categories": [],
+      "detected": false,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "go-cmdi-001",
+      "language": "go",
+      "kind": "bug",
+      "categories": [
+        "injection"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "go-inverted-condition-001",
+      "language": "go",
+      "kind": "bug",
+      "categories": [
+        "logic_error"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "go-lock-early-return-001",
+      "language": "go",
+      "kind": "bug",
+      "categories": [
+        "concurrency",
+        "error_handling"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "go-map-race-001",
+      "language": "go",
+      "kind": "bug",
+      "categories": [
+        "concurrency"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "go-tls-verify-001",
+      "language": "go",
+      "kind": "bug",
+      "categories": [
+        "insecure_config"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "TLS certificate verification is disabled"
+    },
+    {
+      "id": "go-unchecked-error-001",
+      "language": "go",
+      "kind": "bug",
+      "categories": [
+        "error_handling",
+        "database"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "java-clean-jdbc-dao-001",
+      "language": "java",
+      "kind": "clean",
+      "categories": [],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "java-int-division-001",
+      "language": "java",
+      "kind": "bug",
+      "categories": [
+        "logic_error"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "java-jdbc-leak-001",
+      "language": "java",
+      "kind": "bug",
+      "categories": [
+        "resource_leak",
+        "database"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "java-optional-get-001",
+      "language": "java",
+      "kind": "bug",
+      "categories": [
+        "null_reference",
+        "error_handling"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "java-swapped-args-001",
+      "language": "java",
+      "kind": "bug",
+      "categories": [
+        "api_contract",
+        "regression"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "java-unsynchronized-map-001",
+      "language": "java",
+      "kind": "bug",
+      "categories": [
+        "concurrency"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "js-clean-comment-render-001",
+      "language": "javascript",
+      "kind": "clean",
+      "categories": [],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "js-clean-invites-001",
+      "language": "javascript",
+      "kind": "clean",
+      "categories": [],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "js-cors-001",
+      "language": "javascript",
+      "kind": "bug",
+      "categories": [
+        "insecure_config",
+        "auth_z"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "js-float-money-001",
+      "language": "javascript",
+      "kind": "bug",
+      "categories": [
+        "logic_error",
+        "edge_case"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "js-json-rename-001",
+      "language": "javascript",
+      "kind": "bug",
+      "categories": [
+        "api_contract",
+        "regression"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "js-jwt-001",
+      "language": "javascript",
+      "kind": "bug",
+      "categories": [
+        "auth_n"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "js-missing-await-001",
+      "language": "javascript",
+      "kind": "bug",
+      "categories": [
+        "auth_n",
+        "logic_error",
+        "error_handling"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "js-off-by-one-001",
+      "language": "javascript",
+      "kind": "bug",
+      "categories": [
+        "logic_error",
+        "edge_case"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "js-precedence-001",
+      "language": "javascript",
+      "kind": "bug",
+      "categories": [
+        "logic_error"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "js-regex-anchor-001",
+      "language": "javascript",
+      "kind": "bug",
+      "categories": [
+        "logic_error",
+        "insecure_config"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "js-ssrf-001",
+      "language": "javascript",
+      "kind": "bug",
+      "categories": [
+        "injection",
+        "insecure_config"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "js-unhandled-rejection-001",
+      "language": "javascript",
+      "kind": "bug",
+      "categories": [
+        "error_handling"
+      ],
+      "detected": false,
+      "near_miss": true,
+      "findings": 1,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "js-xss-001",
+      "language": "javascript",
+      "kind": "bug",
+      "categories": [
+        "injection"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "py-api-contract-001",
+      "language": "python",
+      "kind": "bug",
+      "categories": [
+        "api_contract",
+        "regression",
+        "logic_error"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 2,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": "Call to `format_price` may still pass the old `cents` argument"
+    },
+    {
+      "id": "py-blocking-async-001",
+      "language": "python",
+      "kind": "bug",
+      "categories": [
+        "performance",
+        "concurrency"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "Blocking call `requests.get` inside an async function"
+    },
+    {
+      "id": "py-clean-ffprobe-001",
+      "language": "python",
+      "kind": "clean",
+      "categories": [],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "py-clean-sortable-orders-001",
+      "language": "python",
+      "kind": "clean",
+      "categories": [],
+      "detected": false,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "py-cmdi-001",
+      "language": "python",
+      "kind": "bug",
+      "categories": [
+        "injection"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "py-date-month-001",
+      "language": "python",
+      "kind": "bug",
+      "categories": [
+        "edge_case",
+        "logic_error"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "py-money-split-001",
+      "language": "python",
+      "kind": "bug",
+      "categories": [
+        "logic_error",
+        "edge_case"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "py-n-plus-one-001",
+      "language": "python",
+      "kind": "bug",
+      "categories": [
+        "performance",
+        "database"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "Database query inside a loop (N+1)"
+    },
+    {
+      "id": "py-none-deref-001",
+      "language": "python",
+      "kind": "bug",
+      "categories": [
+        "null_reference",
+        "error_handling",
+        "api_contract"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "py-path-traversal-001",
+      "language": "python",
+      "kind": "bug",
+      "categories": [
+        "injection",
+        "auth_z"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "User-controlled value used in a filesystem path (path traversal)"
+    },
+    {
+      "id": "py-pickle-001",
+      "language": "python",
+      "kind": "bug",
+      "categories": [
+        "injection",
+        "insecure_config"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "py-random-token-001",
+      "language": "python",
+      "kind": "bug",
+      "categories": [
+        "auth_n",
+        "insecure_config"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "py-sqli-001",
+      "language": "python",
+      "kind": "bug",
+      "categories": [
+        "injection",
+        "database"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "py-swallowed-exception-001",
+      "language": "python",
+      "kind": "bug",
+      "categories": [
+        "error_handling",
+        "logic_error"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "py-weak-hash-001",
+      "language": "python",
+      "kind": "bug",
+      "categories": [
+        "auth_n",
+        "insecure_config"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "Password hashed with a fast, broken hash (MD5/SHA-1)"
+    },
+    {
+      "id": "rs-clean-duration-parse-001",
+      "language": "rust",
+      "kind": "clean",
+      "categories": [],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "rs-float-cents-001",
+      "language": "rust",
+      "kind": "bug",
+      "categories": [
+        "logic_error",
+        "edge_case"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "rs-mutex-await-001",
+      "language": "rust",
+      "kind": "bug",
+      "categories": [
+        "concurrency"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "`std` lock guard `guard` held across `.await`"
+    },
+    {
+      "id": "rs-path-traversal-001",
+      "language": "rust",
+      "kind": "bug",
+      "categories": [
+        "injection",
+        "auth_z"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "rs-quadratic-dedupe-001",
+      "language": "rust",
+      "kind": "bug",
+      "categories": [
+        "performance"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "rs-unwrap-input-001",
+      "language": "rust",
+      "kind": "bug",
+      "categories": [
+        "error_handling",
+        "edge_case"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "`unwrap()`/`expect()` on a fallible call can panic"
+    },
+    {
+      "id": "rs-usize-underflow-001",
+      "language": "rust",
+      "kind": "bug",
+      "categories": [
+        "edge_case",
+        "logic_error"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "ts-and-or-001",
+      "language": "typescript",
+      "kind": "bug",
+      "categories": [
+        "logic_error",
+        "edge_case"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "ts-authz-001",
+      "language": "typescript",
+      "kind": "bug",
+      "categories": [
+        "auth_z"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "ts-clean-money-format-001",
+      "language": "typescript",
+      "kind": "clean",
+      "categories": [],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "ts-clean-project-patch-001",
+      "language": "typescript",
+      "kind": "clean",
+      "categories": [],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "ts-early-return-001",
+      "language": "typescript",
+      "kind": "bug",
+      "categories": [
+        "logic_error"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "ts-hardcoded-secret-001",
+      "language": "typescript",
+      "kind": "bug",
+      "categories": [
+        "secret_exposure"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "ts-null-find-001",
+      "language": "typescript",
+      "kind": "bug",
+      "categories": [
+        "null_reference",
+        "error_handling"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "ts-return-units-001",
+      "language": "typescript",
+      "kind": "bug",
+      "categories": [
+        "api_contract",
+        "regression"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "ts-unbounded-cache-001",
+      "language": "typescript",
+      "kind": "bug",
+      "categories": [
+        "performance",
+        "resource_leak"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "ts-wrong-variable-001",
+      "language": "typescript",
+      "kind": "bug",
+      "categories": [
+        "logic_error"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    }
+  ],
+  "findings": {
+    "go-body-leak-001": [],
+    "go-clean-http-fetch-001": [],
+    "go-clean-worker-pool-001": [
+      {
+        "path": "internal/pricing/fetch.go",
+        "line": 19,
+        "end_line": 19,
+        "category": "api_contract",
+        "severity": "low",
+        "title": "Public API `FetchAll` signature changed"
+      }
+    ],
+    "go-cmdi-001": [],
+    "go-inverted-condition-001": [],
+    "go-lock-early-return-001": [],
+    "go-map-race-001": [],
+    "go-tls-verify-001": [
+      {
+        "path": "internal/payments/client.go",
+        "line": 25,
+        "end_line": 25,
+        "category": "insecure_config",
+        "severity": "high",
+        "title": "TLS certificate verification is disabled"
+      }
+    ],
+    "go-unchecked-error-001": [],
+    "java-clean-jdbc-dao-001": [],
+    "java-int-division-001": [],
+    "java-jdbc-leak-001": [],
+    "java-optional-get-001": [],
+    "java-swapped-args-001": [],
+    "java-unsynchronized-map-001": [],
+    "js-clean-comment-render-001": [],
+    "js-clean-invites-001": [],
+    "js-cors-001": [],
+    "js-float-money-001": [],
+    "js-json-rename-001": [],
+    "js-jwt-001": [],
+    "js-missing-await-001": [],
+    "js-off-by-one-001": [],
+    "js-precedence-001": [],
+    "js-regex-anchor-001": [],
+    "js-ssrf-001": [],
+    "js-unhandled-rejection-001": [
+      {
+        "path": "server/routes/signup.js",
+        "line": 18,
+        "end_line": 18,
+        "category": "logic_error",
+        "severity": "low",
+        "title": "Async function `sendWelcomeEmail` is called without `await`"
+      }
+    ],
+    "js-xss-001": [],
+    "py-api-contract-001": [
+      {
+        "path": "shop/cart_view.py",
+        "line": 11,
+        "end_line": 11,
+        "category": "api_contract",
+        "severity": "medium",
+        "title": "Call to `format_price` may still pass the old `cents` argument"
+      },
+      {
+        "path": "shop/money.py",
+        "line": 7,
+        "end_line": 7,
+        "category": "api_contract",
+        "severity": "low",
+        "title": "Public API `format_price` signature changed"
+      }
+    ],
+    "py-blocking-async-001": [
+      {
+        "path": "api/profiles.py",
+        "line": 31,
+        "end_line": 31,
+        "category": "performance",
+        "severity": "medium",
+        "title": "Blocking call `requests.get` inside an async function"
+      }
+    ],
+    "py-clean-ffprobe-001": [],
+    "py-clean-sortable-orders-001": [
+      {
+        "path": "shop/orders.py",
+        "line": 17,
+        "end_line": 17,
+        "category": "api_contract",
+        "severity": "low",
+        "title": "Public API `list_orders` signature changed"
+      }
+    ],
+    "py-cmdi-001": [],
+    "py-date-month-001": [],
+    "py-money-split-001": [],
+    "py-n-plus-one-001": [
+      {
+        "path": "reports/orders_export.py",
+        "line": 19,
+        "end_line": 19,
+        "category": "performance",
+        "severity": "medium",
+        "title": "Database query inside a loop (N+1)"
+      }
+    ],
+    "py-none-deref-001": [
+      {
+        "path": "accounts/repository.py",
+        "line": 21,
+        "end_line": 21,
+        "category": "api_contract",
+        "severity": "low",
+        "title": "Public API `find_by_email` signature changed"
+      }
+    ],
+    "py-path-traversal-001": [
+      {
+        "path": "app/exports.py",
+        "line": 20,
+        "end_line": 20,
+        "category": "injection",
+        "severity": "high",
+        "title": "User-controlled value used in a filesystem path (path traversal)"
+      }
+    ],
+    "py-pickle-001": [],
+    "py-random-token-001": [],
+    "py-sqli-001": [],
+    "py-swallowed-exception-001": [],
+    "py-weak-hash-001": [
+      {
+        "path": "accounts/passwords.py",
+        "line": 14,
+        "end_line": 14,
+        "category": "insecure_config",
+        "severity": "high",
+        "title": "Password hashed with a fast, broken hash (MD5/SHA-1)"
+      }
+    ],
+    "rs-clean-duration-parse-001": [],
+    "rs-float-cents-001": [],
+    "rs-mutex-await-001": [
+      {
+        "path": "src/auth/token_cache.rs",
+        "line": 25,
+        "end_line": 31,
+        "category": "concurrency",
+        "severity": "high",
+        "title": "`std` lock guard `guard` held across `.await`"
+      }
+    ],
+    "rs-path-traversal-001": [],
+    "rs-quadratic-dedupe-001": [],
+    "rs-unwrap-input-001": [
+      {
+        "path": "src/routes/audit.rs",
+        "line": 19,
+        "end_line": 19,
+        "category": "error_handling",
+        "severity": "low",
+        "title": "`unwrap()`/`expect()` on a fallible call can panic"
+      }
+    ],
+    "rs-usize-underflow-001": [],
+    "ts-and-or-001": [],
+    "ts-authz-001": [],
+    "ts-clean-money-format-001": [],
+    "ts-clean-project-patch-001": [],
+    "ts-early-return-001": [],
+    "ts-hardcoded-secret-001": [],
+    "ts-null-find-001": [],
+    "ts-return-units-001": [
+      {
+        "path": "src/util/duration.ts",
+        "line": 7,
+        "end_line": 7,
+        "category": "api_contract",
+        "severity": "low",
+        "title": "Public API `parseDuration` signature changed"
+      }
+    ],
+    "ts-unbounded-cache-001": [],
+    "ts-wrong-variable-001": []
+  }
+}
