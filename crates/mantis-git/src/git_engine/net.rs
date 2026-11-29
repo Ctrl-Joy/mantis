@@ -102,12 +102,8 @@ fn validate_refspec(spec: &str) -> Result<()> {
     Ok(())
 }
 
-fn is_bare(repo: &GitRepo) -> Result<bool> {
-    Ok(repo.repo()?.is_bare())
-}
-
 async fn fetch_all(repo: &GitRepo, url: &str, auth: Option<&GitAuth>) -> Result<()> {
-    let heads = if is_bare(repo)? { "+refs/heads/*:refs/heads/*" } else { "+refs/heads/*:refs/remotes/origin/*" };
+    let heads = if repo.is_bare() { "+refs/heads/*:refs/heads/*" } else { "+refs/heads/*:refs/remotes/origin/*" };
     let mut cmd = git_command(auth);
     cmd.arg("-C")
         .arg(repo.path())
