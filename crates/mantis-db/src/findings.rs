@@ -419,6 +419,72 @@ impl Db {
     }
 }
 
+/// What [`Db::reset_learning`] clears.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LearningResetScope {
+    /// 👍/👎 votes, replies and dismiss/addressed marks on the repository's findings,
+    /// and the per-category counters that drive suppression. Feedback tuning and
+    /// muted categories are derived from these, so they reset too.
+    Feedback,
+    /// Rules added with `@mantis remember` (origin `learned`). Rules written in the
+    /// UI or instruction files are never touched.
+    Rules,
+    /// Both.
+    All,
+}
+
+impl LearningResetScope {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "feedback" => Some(Self::Feedback),
+            "rules" => Some(Self::Rules),
+            "all" => Some(Self::All),
+            _ => None,
+        }
+    }
+}
+
+/// Rows removed by a learning reset.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct LearningReset {
+    pub feedback: u64,
+    pub stats: u64,
+    pub rules: u64,
+}
+
+impl Db {
+    /// Forget what MANTIS learned for one repository, in one transaction. Findings
+    /// themselves (and their open/resolved status) are kept.
+    pub async fn reset_learning(&self, repo_id: Uuid, scope: LearningResetScope) -> Result<LearningReset> {
+        let mut out = LearningReset::default();
+        let mut tx = self.pool.begin().await.map_err(db_err)?;
+        if matches!(scope, LearningResetScope::Feedback | LearningResetScope::All) {
+            out.feedback = sqlx::query("DELETE FROM finding_feedback fb USING findings f WHERE fb.finding_id = f.id AND f.repo_id = $1")
+                .bind(repo_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(db_err)?
+                .rows_affected();
+            out.stats = sqlx::query("DELETE FROM learning_stats WHERE repo_id = $1")
+                .bind(repo_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(db_err)?
+                .rows_affected();
+        }
+        if matches!(scope, LearningResetScope::Rules | LearningResetScope::All) {
+            out.rules = sqlx::query("DELETE FROM rules WHERE repo_id = $1 AND origin = 'learned'")
+                .bind(repo_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(db_err)?
+                .rows_affected();
+        }
+        tx.commit().await.map_err(db_err)?;
+        Ok(out)
+    }
+}
+
 impl Db {
     /// What votes on this repository's past findings teach the next review:
     /// net-downvoted (or dismissed) findings become "rejected" examples,

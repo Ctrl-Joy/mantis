@@ -469,3 +469,67 @@ async fn review_records_size_report_and_offers_fix_hand_off() {
     let (s, _, _) = t.req("GET", &format!("/api/findings/{}/fix", Uuid::new_v4()), Some(&user), None).await;
     assert_eq!(s, 404);
 }
+
+#[tokio::test]
+async fn reset_learning_is_admin_only_and_clears_by_scope() {
+    let t = setup().await;
+    let org = || async { t.state.db.get_org_by_slug("local").await.unwrap().unwrap() };
+    let admin_login = uniq("resetter");
+    let admin = t.login(&admin_login).await;
+    let au = t.state.db.get_user_by_login(&admin_login).await.unwrap().unwrap();
+    t.state.db.update_member_role(org().await.id, au.id, "admin").await.unwrap();
+    let member_login = uniq("member");
+    let member = t.login(&member_login).await;
+    let mu = t.state.db.get_user_by_login(&member_login).await.unwrap().unwrap();
+    t.state.db.update_member_role(org().await.id, mu.id, "member").await.unwrap();
+
+    let repo_dir = git_repo();
+    let (s, repo, _) = t.req("POST", "/api/repos", Some(&admin), Some(json!({"provider": "local", "path": repo_dir.path()}))).await;
+    assert_eq!(s, 201, "{repo}");
+    let id: Uuid = repo["id"].as_str().unwrap().parse().unwrap();
+    t.state.db.increment_learning(id, "style", 5, 0, 0, 3).await.unwrap();
+    t.state
+        .db
+        .create_rule(&mantis_db::rules::NewRule {
+            org_id: org().await.id,
+            repo_id: Some(id),
+            text: "Prefer Result over panics".into(),
+            scope: vec![],
+            severity: mantis_core::Severity::Medium,
+            enabled: true,
+            origin: "learned".into(),
+            created_by: None,
+        })
+        .await
+        .unwrap();
+    let (_, detail, _) = t.req("GET", &format!("/api/repos/{id}"), Some(&admin), None).await;
+    assert_eq!(detail["suppressed_categories"], json!(["style"]));
+
+    // members can't reset; a bad scope is rejected with a field message
+    let (s, e, _) = t.req("DELETE", &format!("/api/repos/{id}/learning"), Some(&member), None).await;
+    assert_eq!((s, e["error"]["code"].clone()), (403, json!("forbidden")));
+    let (s, e, _) = t.req("DELETE", &format!("/api/repos/{id}/learning?scope=votes"), Some(&admin), None).await;
+    assert_eq!(s, 400, "{e}");
+
+    // default scope clears feedback and counters, keeps rules
+    let (s, r, _) = t.req("DELETE", &format!("/api/repos/{id}/learning"), Some(&admin), None).await;
+    assert_eq!(s, 200, "{r}");
+    assert_eq!(r["scope"], "feedback");
+    assert_eq!(r["removed"], json!({"feedback": 0, "stats": 1, "rules": 0}));
+    let (_, detail, _) = t.req("GET", &format!("/api/repos/{id}"), Some(&admin), None).await;
+    assert_eq!(detail["learning"], json!([]));
+    assert_eq!(detail["suppressed_categories"], json!([]));
+
+    let (s, r, _) = t.req("DELETE", &format!("/api/repos/{id}/learning?scope=all"), Some(&admin), None).await;
+    assert_eq!(s, 200, "{r}");
+    assert_eq!(r["removed"]["rules"], 1);
+    let audit: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_log WHERE action = 'repo.learning_reset' AND user_id = $1")
+        .bind(au.id)
+        .fetch_one(&t.state.db.pool)
+        .await
+        .unwrap();
+    assert_eq!(audit, 2);
+
+    let (s, _, _) = t.req("DELETE", &format!("/api/repos/{id}"), Some(&admin), None).await;
+    assert_eq!(s, 204);
+}

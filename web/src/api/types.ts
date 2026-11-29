@@ -567,6 +567,14 @@ export interface Repository {
 }
 
 /** GET /repos/:id adds these to the repository. */
+/** What `DELETE /repos/:id/learning` clears: votes and counters, `@mantis remember` rules, or both. */
+export type LearningResetScope = "feedback" | "rules" | "all";
+
+export interface LearningResetResult {
+  scope: LearningResetScope;
+  removed: { feedback: number; stats: number; rules: number };
+}
+
 export interface RepositoryDetail extends Repository {
   latest_index_run?: IndexRun | null;
   effective_settings?: Partial<ReviewConfig>;

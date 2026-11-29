@@ -772,6 +772,10 @@ export function resolveFixture(method: string, pathname: string, search: URLSear
   const ok = (body: unknown) => ({ status: 200, body });
   if (method !== "GET") {
     if (p === "/auth/dev-login") return ok(me);
+    if (method === "DELETE" && /^\/repos\/[^/]+\/learning$/.test(p)) {
+      const scope = search.get("scope") ?? "feedback";
+      return ok({ scope, removed: { feedback: scope === "rules" ? 0 : 23, stats: scope === "rules" ? 0 : 6, rules: scope === "feedback" ? 0 : 1 } });
+    }
     return ok({ ok: true, id: uuid(999) });
   }
   const m = (re: RegExp) => p.match(re);

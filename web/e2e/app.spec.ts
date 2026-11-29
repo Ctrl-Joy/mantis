@@ -325,6 +325,18 @@ test.describe("feedback learning", () => {
     await expect(stats.getByRole("row", { name: /Logic error/ })).toContainText("always reviewed");
     await expect(stats.getByRole("row", { name: /^Style/ })).toContainText("suppressed");
     await expect(stats.getByRole("row", { name: /Error handling/ })).toContainText("6 (75%)");
+
+    // owners can reset what MANTIS learned, after confirming
+    const resetRequests: string[] = [];
+    page.on("request", (r) => { if (r.method() === "DELETE") resetRequests.push(new URL(r.url()).pathname + new URL(r.url()).search); });
+    await main.getByRole("button", { name: "Reset what MANTIS learned" }).click();
+    const dialog = page.getByRole("dialog", { name: "Reset what MANTIS learned" });
+    await expect(dialog).toContainText("example/fixture-api");
+    await dialog.getByRole("checkbox", { name: /Also delete rules added with @mantis remember/ }).check();
+    await dialog.getByRole("button", { name: "Reset" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(main.getByRole("status")).toHaveText("Removed 23 feedback entries, 6 category counters, 1 remembered rule.");
+    expect(resetRequests).toEqual([`/api/repos/${repoApi}/learning?scope=all`]);
   });
 
   test("vote buttons explain what they teach, and learned rules are labelled", async ({ page }) => {

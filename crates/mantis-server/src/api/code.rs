@@ -193,6 +193,40 @@ pub async fn delete_repo(State(state): State<AppState>, auth: Auth, Path(id): Pa
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[derive(Deserialize, Default, Validate)]
+pub struct ResetLearningQuery {
+    /// `feedback` (default): votes, replies and category counters. `rules`: rules added
+    /// with `@mantis remember`. `all`: both.
+    #[validate(custom(function = "crate::validation::learning_reset_scope"))]
+    scope: Option<String>,
+}
+
+/// Forget what MANTIS learned from this repository's feedback. Admin only.
+pub async fn reset_learning(
+    State(state): State<AppState>,
+    auth: Auth,
+    Path(id): Path<Uuid>,
+    Q(q): Q<ResetLearningQuery>,
+) -> ApiResult<Json<Value>> {
+    auth.require(Role::Admin)?;
+    let repo = repo_for(&state, &auth, id).await?;
+    let scope_name = q.scope.as_deref().unwrap_or("feedback");
+    let scope = mantis_db::findings::LearningResetScope::parse(scope_name)
+        .ok_or_else(|| ApiError::invalid("scope must be 'feedback', 'rules' or 'all'"))?;
+    let removed = state.db.reset_learning(id, scope).await?;
+    state
+        .db
+        .audit(
+            Some(auth.org_id()),
+            Some(auth.user.id),
+            "repo.learning_reset",
+            Some(&repo.full_name()),
+            Some(json!({"scope": scope_name, "removed": removed})),
+        )
+        .await?;
+    Ok(Json(json!({"scope": scope_name, "removed": removed})))
+}
+
 pub async fn patch_repo_settings(
     State(state): State<AppState>,
     auth: Auth,
