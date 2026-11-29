@@ -7,7 +7,7 @@ pub mod render;
 pub mod stubs;
 pub mod webhook;
 
-pub use github::{GitHubApp, GitHubConfig, GitHubOAuth, GitHubProvider, RetryPolicy};
+pub use github::{GitHubApp, GitHubConfig, GitHubOAuth, GitHubProvider, OpenPull, RetryPolicy};
 pub use stubs::{BitbucketProvider, GitLabProvider};
 
 use async_trait::async_trait;

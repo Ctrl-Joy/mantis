@@ -1,0 +1,59 @@
+# Render Blueprint — MANTIS backend on Render's free web-service plan.
+# Database: Neon (free, pgvector). Redis: Upstash (free, optional). Frontend: Vercel (web/vercel.json).
+# Step-by-step guide: docs/deploy-free.md.
+#
+# Free-plan limits that matter: the service sleeps after ~15 min without traffic (keep it awake
+# with an uptime ping on /api/health; missed webhooks are also caught up every 5 min), there is no
+# Docker daemon (runtime test sandbox off: those checks report "blocked", never "passed"), no
+# persistent disk (clones and the search index are rebuilt from Postgres after restarts), ~512 MB RAM.
+services:
+  - type: web
+    name: mantis
+    runtime: docker
+    plan: free
+    dockerfilePath: ./deploy/Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: PORT
+        value: "8080"
+      - key: MANTIS_SECRET_KEY
+        generateValue: true
+      # Neon: the *direct* (non-pooled) connection string, with sslmode=require.
+      - key: DATABASE_URL
+        sync: false
+      # Upstash: the rediss:// URL (optional; leave empty to run without Redis).
+      - key: REDIS_URL
+        sync: false
+      # https://<your-app>.vercel.app (the Vercel frontend proxies /api to this service).
+      - key: MANTIS_PUBLIC_URL
+        sync: false
+      - key: MANTIS_WEB_ORIGIN
+        sync: false
+      - key: MANTIS_AUTH_MODE
+        value: github
+      - key: MANTIS_SANDBOX_ENABLED
+        value: "false"
+      - key: MANTIS_WORKER_CONCURRENCY
+        value: "1"
+      - key: MANTIS_DB_MAX_CONNECTIONS
+        value: "5"
+      - key: MANTIS_AI_ROUTING
+        value: /app/config/ai-routing.toml
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      # GitHub App (docs/deploy-free.md, step 4). Upload the private key as a Render
+      # Secret File named github-app.pem; Render mounts it at /etc/secrets/github-app.pem.
+      - key: GITHUB_APP_ID
+        sync: false
+      - key: GITHUB_APP_SLUG
+        sync: false
+      - key: GITHUB_APP_PRIVATE_KEY_PATH
+        value: /etc/secrets/github-app.pem
+      - key: GITHUB_WEBHOOK_SECRET
+        sync: false
+      - key: GITHUB_CLIENT_ID
+        sync: false
+      - key: GITHUB_CLIENT_SECRET
+        sync: false

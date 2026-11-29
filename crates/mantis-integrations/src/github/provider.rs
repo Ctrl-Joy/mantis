@@ -173,6 +173,22 @@ impl GitHubProvider {
         Ok(out)
     }
 
+    /// Open pull requests: `(number, head sha, draft)`.
+    pub async fn list_open_pulls(&self, repo: &RepoRef) -> Result<Vec<OpenPull>> {
+        #[derive(Deserialize)]
+        struct P {
+            number: u64,
+            draft: Option<bool>,
+            head: H,
+        }
+        #[derive(Deserialize)]
+        struct H {
+            sha: String,
+        }
+        let items: Vec<P> = self.paginate(&format!("{}/pulls?state=open", Self::repo_path(repo))).await?;
+        Ok(items.into_iter().map(|p| OpenPull { number: p.number, head_sha: p.head.sha, draft: p.draft.unwrap_or(false) }).collect())
+    }
+
     fn repo_path(repo: &RepoRef) -> String {
         format!("/repos/{}/{}", super::urlencode(&repo.owner), super::urlencode(&repo.name))
     }
@@ -189,6 +205,14 @@ impl GitHubProvider {
 }
 
 /// Pull the fingerprint out of `<!-- mantis:finding:<fp> -->`.
+/// An open pull request (catch-up reconciliation).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenPull {
+    pub number: u64,
+    pub head_sha: String,
+    pub draft: bool,
+}
+
 /// A pull-request review thread (GraphQL).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewThread {
