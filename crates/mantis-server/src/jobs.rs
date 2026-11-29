@@ -19,8 +19,9 @@ pub const AUTOFIX: &str = "autofix";
 /// Reconcile open PRs with reviews (catches webhooks missed while asleep/down).
 pub const CATCH_UP: &str = "catch_up_reviews";
 
-pub const ALL_KINDS: [&str; 8] =
-    [INDEX_REPO, REVIEW_PR, POST_REVIEW, SYNC_INSTALLATION, REBUILD_KNOWLEDGE, POLL_REACTIONS, REPLY_COMMAND, CATCH_UP];
+/// Every kind a worker claims. A kind missing here is enqueued but never run.
+pub const ALL_KINDS: [&str; 9] =
+    [INDEX_REPO, REVIEW_PR, POST_REVIEW, SYNC_INSTALLATION, REBUILD_KNOWLEDGE, POLL_REACTIONS, REPLY_COMMAND, AUTOFIX, CATCH_UP];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IndexPayload {
@@ -174,4 +175,18 @@ pub async fn enqueue_autofix(state: &AppState, p: AutofixPayload) -> Result<(Job
 
 pub async fn enqueue_reply(state: &AppState, p: ReplyPayload) -> Result<(Job, bool)> {
     enqueue(state, &NewJob::new(REPLY_COMMAND, serde_json::to_value(p).expect("json")).priority(7)).await
+}
+
+#[cfg(test)]
+mod kind_tests {
+    use super::*;
+
+    #[test]
+    fn workers_claim_every_job_kind() {
+        for k in
+            [INDEX_REPO, REVIEW_PR, POST_REVIEW, SYNC_INSTALLATION, REBUILD_KNOWLEDGE, POLL_REACTIONS, REPLY_COMMAND, AUTOFIX, CATCH_UP]
+        {
+            assert!(ALL_KINDS.contains(&k), "{k} is not claimed by workers");
+        }
+    }
 }
