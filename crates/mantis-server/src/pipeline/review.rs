@@ -161,7 +161,7 @@ pub async fn prepare(state: &AppState, review_id: Uuid, cancel: &CancellationTok
 }
 
 /// Persist an outcome: findings (rejected kept with status `rejected`), resolution of
-/// previous fingerprints, the review row, then enqueue posting for GitHub repos.
+/// previous fingerprints, the review row, then enqueue posting for SCM-backed repos.
 pub async fn persist(state: &AppState, p: &Prepared, outcome: &ReviewOutcome, providers: &[String]) -> Result<()> {
     let mut all = outcome.findings.clone();
     for f in &outcome.rejected {
@@ -176,7 +176,7 @@ pub async fn persist(state: &AppState, p: &Prepared, outcome: &ReviewOutcome, pr
     let present: Vec<String> = outcome.findings.iter().map(|f| f.fingerprint.clone()).collect();
     state.db.resolve_missing_fingerprints(p.pr.id, p.review.id, &present).await?;
     state.db.complete_review(p.review.id, outcome, providers).await?;
-    if p.repo.provider == "github" && state.github_app.is_some() && p.pr.number > 0 {
+    if repo_access::can_post(state, &p.repo) && p.pr.number > 0 {
         jobs::enqueue_post(state, p.review.id).await?;
     }
     Ok(())

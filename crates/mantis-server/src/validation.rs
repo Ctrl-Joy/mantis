@@ -18,6 +18,47 @@ pub fn provider(v: &str) -> Result<(), ValidationError> {
     one_of(v, &["local", "github", "gitlab", "bitbucket"], "provider")
 }
 
+fn invalid(code: &'static str, message: &str) -> ValidationError {
+    let mut e = ValidationError::new(code);
+    e.message = Some(message.to_string().into());
+    e
+}
+
+/// A repository owner / namespace: GitHub owner, Bitbucket workspace, or GitLab
+/// group path (`/`-separated subgroups allowed). Letters, digits, `.`, `_`, `-`.
+pub fn scm_owner(v: &str) -> Result<(), ValidationError> {
+    let ok = !v.is_empty()
+        && v.split('/').all(|seg| {
+            !seg.is_empty()
+                && !seg.starts_with(['.', '-'])
+                && seg != ".."
+                && seg.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        });
+    if ok {
+        Ok(())
+    } else {
+        Err(invalid("scm_owner", "must be a namespace path (letters, digits, '.', '_', '-', '/' between groups)"))
+    }
+}
+
+/// A repository name / slug (no `/`).
+pub fn scm_name(v: &str) -> Result<(), ValidationError> {
+    if !v.contains('/') && scm_owner(v).is_ok() {
+        Ok(())
+    } else {
+        Err(invalid("scm_name", "must be a repository name (letters, digits, '.', '_', '-')"))
+    }
+}
+
+/// An access token: printable ASCII, no whitespace (it goes into HTTP headers).
+pub fn access_token(v: &str) -> Result<(), ValidationError> {
+    if !v.is_empty() && v.bytes().all(|b| b.is_ascii_graphic()) {
+        Ok(())
+    } else {
+        Err(invalid("access_token", "must be a single token of printable characters"))
+    }
+}
+
 pub fn index_mode(v: &str) -> Result<(), ValidationError> {
     one_of(v, &["full", "incremental"], "index_mode")
 }

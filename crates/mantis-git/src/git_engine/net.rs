@@ -19,7 +19,7 @@ use tokio::process::Command;
 const NET_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 fn auth_header(auth: &GitAuth) -> String {
-    let raw = format!("x-access-token:{}", auth.token);
+    let raw = format!("{}:{}", auth.username.as_deref().unwrap_or("x-access-token"), auth.token);
     format!("Authorization: Basic {}", base64::engine::general_purpose::STANDARD.encode(raw))
 }
 
@@ -108,8 +108,10 @@ async fn fetch_all(repo: &GitRepo, url: &str, auth: Option<&GitAuth>) -> Result<
         .args(["fetch", "--prune", "--no-tags", "--quiet", "--"])
         .arg(url)
         .arg(heads)
-        // Glob refspecs that match nothing are not an error, so this is safe on non-GitHub remotes.
-        .arg("+refs/pull/*/head:refs/pull/*/head");
+        // Glob refspecs that match nothing are not an error, so both are safe on any remote:
+        // GitHub PR heads, and GitLab MR heads (fork merge requests live only there).
+        .arg("+refs/pull/*/head:refs/pull/*/head")
+        .arg("+refs/merge-requests/*/head:refs/merge-requests/*/head");
     run(cmd, "git fetch", auth).await
 }
 
@@ -157,13 +159,16 @@ mod tests {
 
     #[test]
     fn header_is_basic_x_access_token() {
-        let h = auth_header(&GitAuth { token: "abc".into() });
+        let h = auth_header(&GitAuth { token: "abc".into(), username: None });
         assert_eq!(h, "Authorization: Basic eC1hY2Nlc3MtdG9rZW46YWJj");
+        // x-token-auth:abc (Bitbucket access tokens)
+        assert_eq!(auth_header(&GitAuth::basic("x-token-auth", "abc")), "Authorization: Basic eC10b2tlbi1hdXRoOmFiYw==");
+        assert_eq!(format!("{:?}", GitAuth::basic("oauth2", "glpat-x")), "GitAuth { token: \"***\" }");
     }
 
     #[test]
     fn redacts_tokens_and_userinfo() {
-        let a = GitAuth { token: "s3cret".into() };
+        let a = GitAuth { token: "s3cret".into(), username: None };
         let r = redact("fatal: https://user:s3cret@github.com/x denied s3cret", Some(&a));
         assert!(!r.contains("s3cret"), "{r}");
         assert!(r.contains("https://***@github.com/x"), "{r}");

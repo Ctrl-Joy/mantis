@@ -297,6 +297,49 @@ impl Db {
         .map_err(db_err)
     }
 
+    /// Replace the (single) encrypted token of an integration (GitLab / Bitbucket repo tokens).
+    pub async fn put_integration_credential(
+        &self,
+        integration_id: Uuid,
+        org_id: Uuid,
+        provider: &str,
+        ciphertext: &[u8],
+        nonce: &[u8],
+    ) -> Result<Uuid> {
+        let mut tx = self.pool.begin().await.map_err(db_err)?;
+        sqlx::query("DELETE FROM credentials WHERE integration_id=$1").bind(integration_id).execute(&mut *tx).await.map_err(db_err)?;
+        let id = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO credentials (id, org_id, user_id, provider, ciphertext, nonce, integration_id)
+             VALUES ($1,$2,NULL,$3,$4,$5,$6)",
+        )
+        .bind(id)
+        .bind(org_id)
+        .bind(provider)
+        .bind(ciphertext)
+        .bind(nonce)
+        .bind(integration_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?;
+        tx.commit().await.map_err(db_err)?;
+        Ok(id)
+    }
+
+    pub async fn get_integration_credential(&self, integration_id: Uuid) -> Result<Option<CredentialRow>> {
+        sqlx::query_as::<_, CredentialRow>("SELECT * FROM credentials WHERE integration_id=$1 ORDER BY created_at DESC LIMIT 1")
+            .bind(integration_id)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(db_err)
+    }
+
+    /// Delete an integration; its linked credentials go with it (ON DELETE CASCADE).
+    pub async fn delete_integration(&self, id: Uuid) -> Result<()> {
+        sqlx::query("DELETE FROM integrations WHERE id=$1").bind(id).execute(&self.pool).await.map_err(db_err)?;
+        Ok(())
+    }
+
     // ───── integrations ─────
     pub async fn upsert_integration(
         &self,

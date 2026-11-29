@@ -174,7 +174,7 @@ async fn clone_then_fetch_from_local_remote() {
     let work = tempfile::tempdir().unwrap();
     let dest = work.path().join("mirror.git");
     let url = src.path().to_string_lossy().to_string();
-    let auth = GitAuth { token: "dummy-token".into() };
+    let auth = GitAuth { token: "dummy-token".into(), username: None };
     let repo = GitRepo::clone_or_fetch(&url, &dest, Some(&auth)).await.unwrap();
     assert_eq!(repo.resolve("main").unwrap(), c2);
     assert_eq!(repo.default_branch().unwrap(), "main");

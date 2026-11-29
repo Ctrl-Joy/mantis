@@ -88,9 +88,7 @@ async fn maintenance(state: AppState, shutdown: CancellationToken) {
         }
         if n.is_multiple_of(15) {
             let _ = state.db.purge_expired_sessions().await;
-            if state.github_app.is_some() {
-                github::schedule_reaction_polls(&state).await;
-            }
+            github::schedule_reaction_polls(&state).await;
         }
         n += 1;
     }

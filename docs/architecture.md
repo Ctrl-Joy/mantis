@@ -47,7 +47,7 @@ Two binaries from one crate (`mantis-server`): `mantis` (API + webhooks + SSE) a
 | `mantis-agents` | `orchestrator/ agents/ review_engine/ bug_detection/ security/ testing (coordination)` | Orchestrator, 7 agents, static analyzers, aggregation/dedup/conflict resolution/validation, summary + merge score + diagram. |
 | `mantis-sandbox` | `testing/ (execution)` | `DockerExecutor: TestExecutor` — no network, memory/CPU/pids limits, read-only base, timeout, output caps. |
 | `mantis-db` | `database/` | Pool, migrations, row models, queries, job queue (claim/complete/retry), Postgres `SearchBackend`. |
-| `mantis-integrations` | `integrations/ repositories/ (SCM)` | `ScmProvider` trait; GitHub App (JWT RS256 → installation token), webhook HMAC verification, PR/diff/files fetch, review + inline comments + check runs + reactions; GitLab/Bitbucket stubs behind the trait. |
+| `mantis-integrations` | `integrations/ repositories/ (SCM)` | `ScmProvider` trait; GitHub App (JWT RS256 → installation token), webhook HMAC verification, PR/diff/files fetch, review + inline comments + check runs + reactions; GitLab (REST v4: MR notes/discussions, commit statuses, award emoji) and Bitbucket Cloud (REST 2.0: PR comments, build statuses) behind the same trait, all through the shared rate-limit module. |
 | `mantis-server` | `api/ auth/ workers/ analytics/ config/` | Axum routes, auth (GitHub OAuth + dev login), RBAC, SSE, worker loop + job handlers, analytics queries, env config. |
 | `web/` | frontend | React + TS + Vite + Tailwind design system and all screens. |
 
@@ -86,7 +86,7 @@ Contracts: input `AgentInput { task, request: Arc<ReviewRequest>, ctx: Arc<dyn C
 
 ## 6. Configuration
 
-Env (`.env.example`): `DATABASE_URL`, `REDIS_URL`, `MANTIS_BIND`, `MANTIS_PUBLIC_URL`, `MANTIS_DATA_DIR`, `MANTIS_SECRET_KEY`, `MANTIS_AUTH_MODE=dev|github`, `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY_PATH`, `GITHUB_WEBHOOK_SECRET`, `GITHUB_CLIENT_ID/SECRET`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `MANTIS_AI_ROUTING` (path to `ai-routing.toml`), `MANTIS_EMBEDDINGS` (`hashing` | `gemini` | `off`), `MANTIS_EMBEDDING_MODEL`, worker concurrency and sandbox limits.
+Env (`.env.example`): `DATABASE_URL`, `REDIS_URL`, `MANTIS_BIND`, `MANTIS_PUBLIC_URL`, `MANTIS_DATA_DIR`, `MANTIS_SECRET_KEY`, `MANTIS_AUTH_MODE=dev|github`, `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY_PATH`, `GITHUB_WEBHOOK_SECRET`, `GITHUB_CLIENT_ID/SECRET`, `GITLAB_URL`, `GITLAB_WEBHOOK_SECRET`, `BITBUCKET_API_URL`, `BITBUCKET_WEBHOOK_SECRET`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `MANTIS_AI_ROUTING` (path to `ai-routing.toml`), `MANTIS_EMBEDDINGS` (`hashing` | `gemini` | `off`), `MANTIS_EMBEDDING_MODEL`, worker concurrency and sandbox limits.
 
 AI routing (`config/ai-routing.toml`): roles → ordered provider/model list; unknown or unconfigured provider ⇒ falls back to mock with a logged warning and the review marked mock.
 
@@ -98,7 +98,7 @@ Repo config: `mantis.json` or `.mantis/config.json` (camelCase `ReviewConfig` fi
 GET  /health                                  liveness + db/redis/docker status
 GET  /auth/me | POST /auth/dev-login | POST /auth/logout | GET /auth/github/login | GET /auth/github/callback
 GET  /org | PATCH /org | GET /org/members | POST /org/members | PATCH|DELETE /org/members/:user_id
-GET  /repos | POST /repos {provider:"local",path} | {provider:"github",owner,name}
+GET  /repos | POST /repos {provider:"local",path} | {provider:"github",owner,name} | {provider:"gitlab"|"bitbucket",owner,name,token}
 GET  /repos/:id | DELETE /repos/:id | PATCH /repos/:id/settings
 POST /repos/:id/index {mode?} | GET /repos/:id/index-runs
 GET  /repos/:id/tree | /repos/:id/file?path= | /repos/:id/symbols?q=&path= | /repos/:id/graph?path=|symbol=&depth= | /repos/:id/search?q=
@@ -113,6 +113,8 @@ GET  /analytics/overview?repo=&days= | GET /analytics/timeseries?metric=&repo=&d
 GET  /integrations | GET /settings | PATCH /settings | GET /settings/ai   (provider status; never keys)
 GET  /jobs?status= | GET /events (SSE: global progress)
 POST /webhooks/github                          (HMAC verified, idempotent on X-GitHub-Delivery)
+POST /webhooks/gitlab                          (X-Gitlab-Token, idempotent on X-Gitlab-Event-UUID)
+POST /webhooks/bitbucket                       (X-Hub-Signature HMAC when configured, idempotent on X-Request-UUID)
 ```
 DTOs serialize the `mantis-core` types directly (snake_case enums). The TypeScript mirror lives in `web/src/api/types.ts`.
 
