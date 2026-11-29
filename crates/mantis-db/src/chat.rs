@@ -102,12 +102,17 @@ impl Db {
     /// Used to clean up after a refused question without touching a conversation
     /// another request has written to in the meantime.
     pub async fn delete_empty_chat_thread(&self, id: Uuid) -> Result<bool> {
+        let mut tx = self.pool.begin().await.map_err(db_err)?;
+        // Take the admission lock first, so an admission in flight commits before the
+        // emptiness check below takes its snapshot.
+        sqlx::query("SELECT pg_advisory_xact_lock(7340811)").execute(&mut *tx).await.map_err(db_err)?;
         let r =
             sqlx::query("DELETE FROM chat_threads t WHERE t.id=$1 AND NOT EXISTS (SELECT 1 FROM chat_messages m WHERE m.thread_id=t.id)")
                 .bind(id)
-                .execute(&self.pool)
+                .execute(&mut *tx)
                 .await
                 .map_err(db_err)?;
+        tx.commit().await.map_err(db_err)?;
         Ok(r.rows_affected() > 0)
     }
 
