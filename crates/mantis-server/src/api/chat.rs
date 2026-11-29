@@ -90,7 +90,11 @@ pub async fn ask(
             return Err(ApiError::forbidden(reason));
         }
     };
-    tokio::spawn(fill_answer(state.clone(), repo, pr, question, history, pending.id));
+    let asker = chat::Asker {
+        name: Some(auth.user.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| auth.user.login.clone())),
+        surface: "the MANTIS dashboard",
+    };
+    tokio::spawn(fill_answer(state.clone(), repo, pr, question, history, asker, pending.id));
     Ok((StatusCode::ACCEPTED, Json(json!({"thread_id": thread.id, "question_id": user_msg.id, "answer_id": pending.id}))))
 }
 
@@ -101,9 +105,10 @@ pub(crate) async fn fill_answer(
     pr: Option<PullRequestRow>,
     question: String,
     history: Vec<mantis_db::chat::ChatMessageRow>,
+    asker: chat::Asker,
     message_id: Uuid,
 ) {
-    let res = chat::answer(&state, &repo, pr.as_ref(), &question, &history).await;
+    let res = chat::answer(&state, &repo, pr.as_ref(), &question, &history, &asker).await;
     let stored = match res {
         Ok(a) => {
             state
