@@ -2797,6 +2797,7 @@ dependencies = [
  "mantis-core",
  "mantis-db",
  "mantis-server",
+ "reqwest",
  "serde",
  "serde_json",
  "sha2",
