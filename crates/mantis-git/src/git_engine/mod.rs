@@ -1,14 +1,16 @@
 //! `GitRepo`: a `Send + Sync` handle on a local repository (bare or normal).
 //!
-//! The handle only stores the path; a fresh `git2::Repository` is opened per
-//! operation (cheap, and avoids `git2::Repository: !Sync`).
+//! Local operations use gitoxide (`gix`, pure Rust). The handle keeps a
+//! `gix::ThreadSafeRepository` and hands out a cheap thread-local
+//! `gix::Repository` per operation. Objects written by an external `git fetch`
+//! are picked up automatically (the object database refreshes packs on miss).
 
 mod diff;
 mod net;
 
-use git2::{BranchType, ObjectType, Oid, Repository, RepositoryOpenFlags, Sort, TreeWalkMode, TreeWalkResult};
+use gix::bstr::ByteSlice;
+use gix::ObjectId;
 use mantis_core::{FileChangeKind, MantisError, Result};
-use std::ffi::OsStr;
 use std::fmt::Display;
 use std::path::{Component, Path, PathBuf};
 
@@ -57,36 +59,53 @@ pub struct ChangedPath {
     pub change: FileChangeKind,
 }
 
-const MODE_LINK: i32 = 0o120000;
-const MODE_COMMIT: i32 = 0o160000;
-const MODE_EXEC: i32 = 0o100755;
-
 pub(crate) fn git_err(e: impl Display) -> MantisError {
     MantisError::Git(e.to_string())
 }
 
 /// A local git repository. Cloneable and shareable across threads.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct GitRepo {
     path: PathBuf,
+    inner: gix::ThreadSafeRepository,
+}
+
+impl std::fmt::Debug for GitRepo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GitRepo").field("path", &self.path).finish()
+    }
+}
+
+/// A regular file entry of a tree walk.
+pub(crate) struct BlobEntry {
+    pub path: String,
+    pub id: ObjectId,
+    pub executable: bool,
 }
 
 impl GitRepo {
     /// Open an existing repository (bare or with a work tree) at exactly `path`
-    /// (parent directories are not searched).
+    /// (parent directories are not searched). Global and system git config are
+    /// ignored so behaviour does not depend on the host.
     pub fn open(path: &Path) -> Result<Self> {
-        let repo = GitRepo { path: path.to_path_buf() };
-        repo.repo()?;
-        Ok(repo)
+        let inner = gix::open_opts(path, gix::open::Options::isolated())
+            .map_err(|e| MantisError::Git(format!("open {}: {e}", path.display())))?;
+        Ok(GitRepo { path: path.to_path_buf(), inner: inner.into() })
     }
 
     pub fn path(&self) -> &Path {
         &self.path
     }
 
-    pub(crate) fn repo(&self) -> Result<Repository> {
-        Repository::open_ext(&self.path, RepositoryOpenFlags::NO_SEARCH, std::iter::empty::<&OsStr>())
-            .map_err(|e| MantisError::Git(format!("open {}: {}", self.path.display(), e.message())))
+    pub(crate) fn repo(&self) -> gix::Repository {
+        let mut repo = self.inner.to_thread_local();
+        // Large blobs are read once; keep memory bounded.
+        repo.object_cache_size_if_unset(4 * 1024 * 1024);
+        repo
+    }
+
+    pub(crate) fn is_bare(&self) -> bool {
+        self.repo().is_bare()
     }
 
     /// Clone `url` into `dest` (bare) or, when `dest` already holds a
@@ -100,28 +119,36 @@ impl GitRepo {
         net::fetch_ref(self, refspec, auth).await
     }
 
-    fn commit_oid(repo: &Repository, rev: &str) -> Result<Oid> {
+    pub(crate) fn commit_oid(repo: &gix::Repository, rev: &str) -> Result<ObjectId> {
         if rev.is_empty() {
             return Err(MantisError::Invalid("empty revision".into()));
         }
-        let obj = repo.revparse_single(rev).map_err(|e| MantisError::Git(format!("resolve {rev}: {}", e.message())))?;
-        let commit = obj.peel_to_commit().map_err(|e| MantisError::Git(format!("{rev} is not a commit: {}", e.message())))?;
-        Ok(commit.id())
+        let id = repo.rev_parse_single(rev).map_err(|e| MantisError::Git(format!("resolve {rev}: {e}")))?;
+        let commit = id
+            .object()
+            .map_err(git_err)?
+            .peel_to_commit()
+            .map_err(|e| MantisError::Git(format!("{rev} is not a commit: {e}")))?;
+        Ok(commit.id)
+    }
+
+    pub(crate) fn tree_of<'r>(repo: &'r gix::Repository, rev: &str) -> Result<gix::Tree<'r>> {
+        let oid = Self::commit_oid(repo, rev)?;
+        repo.find_commit(oid).map_err(git_err)?.tree().map_err(git_err)
     }
 
     /// Resolve any revision expression to a full commit sha.
     pub fn resolve(&self, rev: &str) -> Result<String> {
-        let repo = self.repo()?;
-        Ok(Self::commit_oid(&repo, rev)?.to_string())
+        Ok(Self::commit_oid(&self.repo(), rev)?.to_string())
     }
 
     /// Name of the default branch (`main`, `master`, ...).
     pub fn default_branch(&self) -> Result<String> {
-        let repo = self.repo()?;
+        let repo = self.repo();
         for (reference, prefix) in [("refs/remotes/origin/HEAD", "refs/remotes/origin/"), ("HEAD", "refs/heads/")] {
-            if let Ok(r) = repo.find_reference(reference) {
-                if let Some(target) = r.symbolic_target() {
-                    if let Some(name) = target.strip_prefix(prefix) {
+            if let Ok(Some(r)) = repo.try_find_reference(reference) {
+                if let gix::refs::TargetRef::Symbolic(target) = r.target() {
+                    if let Some(name) = target.as_bstr().to_str().ok().and_then(|t| t.strip_prefix(prefix)) {
                         return Ok(name.to_string());
                     }
                 }
@@ -129,7 +156,7 @@ impl GitRepo {
         }
         // Detached HEAD: fall back to the conventional names if present.
         for name in ["main", "master"] {
-            if repo.find_branch(name, BranchType::Local).is_ok() {
+            if matches!(repo.try_find_reference(format!("refs/heads/{name}").as_str()), Ok(Some(_))) {
                 return Ok(name.to_string());
             }
         }
@@ -139,95 +166,93 @@ impl GitRepo {
     /// Local branches, plus remote-tracking `origin/*` branches that have no
     /// local counterpart (reported without the `origin/` prefix).
     pub fn branches(&self) -> Result<Vec<BranchInfo>> {
-        let repo = self.repo()?;
+        let repo = self.repo();
         let head_name = repo
-            .find_reference("HEAD")
+            .head_name()
             .ok()
-            .and_then(|r| r.symbolic_target().map(|t| t.trim_start_matches("refs/heads/").to_string()));
+            .flatten()
+            .and_then(|n| n.as_bstr().to_str().ok().and_then(|s| s.strip_prefix("refs/heads/")).map(str::to_string));
+        let platform = repo.references().map_err(git_err)?;
         let mut out: Vec<BranchInfo> = Vec::new();
-        for kind in [BranchType::Local, BranchType::Remote] {
-            for item in repo.branches(Some(kind)).map_err(git_err)? {
-                let (branch, _) = item.map_err(git_err)?;
-                let Some(raw) = branch.name().ok().flatten() else { continue };
-                let name = match kind {
-                    BranchType::Local => raw.to_string(),
-                    BranchType::Remote => match raw.strip_prefix("origin/") {
+        for (local, iter) in [(true, platform.local_branches().map_err(git_err)?), (false, platform.remote_branches().map_err(git_err)?)] {
+            for item in iter {
+                let mut reference = item.map_err(git_err)?;
+                let Ok(full) = reference.name().as_bstr().to_str().map(str::to_string) else { continue };
+                let name = if local {
+                    match full.strip_prefix("refs/heads/") {
+                        Some(n) => n.to_string(),
+                        None => continue,
+                    }
+                } else {
+                    match full.strip_prefix("refs/remotes/origin/") {
                         Some(n) if n != "HEAD" => n.to_string(),
                         _ => continue,
-                    },
+                    }
                 };
                 if out.iter().any(|b| b.name == name) {
                     continue;
                 }
-                let Some(oid) = branch.get().peel_to_commit().ok().map(|c| c.id()) else { continue };
-                out.push(BranchInfo {
-                    is_head: kind == BranchType::Local && head_name.as_deref() == Some(name.as_str()),
-                    name,
-                    sha: oid.to_string(),
-                });
+                let Ok(commit) = reference.peel_to_commit() else { continue };
+                out.push(BranchInfo { is_head: local && head_name.as_deref() == Some(name.as_str()), name, sha: commit.id.to_string() });
             }
         }
         out.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(out)
     }
 
-    fn walk_blobs(repo: &Repository, sha: &str, mut f: impl FnMut(String, Oid, i32)) -> Result<()> {
-        let commit = repo.find_commit(Self::commit_oid(repo, sha)?).map_err(git_err)?;
-        let tree = commit.tree().map_err(git_err)?;
-        tree.walk(TreeWalkMode::PreOrder, |root, entry| {
-            let mode = entry.filemode();
-            if entry.kind() == Some(ObjectType::Blob) && mode != MODE_LINK && mode != MODE_COMMIT {
-                if let Some(name) = entry.name() {
-                    f(format!("{root}{name}"), entry.id(), mode);
-                }
-            }
-            TreeWalkResult::Ok
-        })
-        .map_err(git_err)
+    /// All regular-file entries (blobs; no symlinks or submodules) of a tree.
+    pub(crate) fn walk_blobs(tree: &gix::Tree<'_>) -> Result<Vec<BlobEntry>> {
+        let mut recorder = gix::traverse::tree::Recorder::default();
+        tree.traverse().breadthfirst(&mut recorder).map_err(git_err)?;
+        Ok(recorder
+            .records
+            .into_iter()
+            .filter(|e| e.mode.is_blob())
+            .map(|e| BlobEntry {
+                path: e.filepath.to_str_lossy().into_owned(),
+                id: e.oid,
+                executable: e.mode.is_executable(),
+            })
+            .collect())
     }
 
     /// All regular files (blobs) of a commit. Submodules and symlinks are skipped.
     pub fn list_files(&self, sha: &str) -> Result<Vec<TreeEntry>> {
-        let repo = self.repo()?;
-        let odb = repo.odb().map_err(git_err)?;
+        let repo = self.repo();
+        let tree = Self::tree_of(&repo, sha)?;
         let mut out = Vec::new();
-        let mut err = None;
-        Self::walk_blobs(&repo, sha, |path, oid, _| match odb.read_header(oid) {
-            Ok((size, _)) => out.push(TreeEntry { path, size: size as u64 }),
-            Err(e) => err = Some(git_err(e)),
-        })?;
-        if let Some(e) = err {
-            return Err(e);
+        for entry in Self::walk_blobs(&tree)? {
+            let header = repo.find_header(entry.id).map_err(git_err)?;
+            out.push(TreeEntry { path: entry.path, size: header.size() });
         }
         out.sort_by(|a, b| a.path.cmp(&b.path));
         Ok(out)
     }
 
-    fn read_in(repo: &Repository, tree: &git2::Tree<'_>, path: &str) -> Result<Option<Vec<u8>>> {
-        let entry = match tree.get_path(Path::new(path)) {
-            Ok(e) => e,
-            Err(e) if e.code() == git2::ErrorCode::NotFound => return Ok(None),
-            Err(e) => return Err(git_err(e)),
-        };
-        if entry.kind() != Some(ObjectType::Blob) {
+    fn read_in(tree: &gix::Tree<'_>, path: &str) -> Result<Option<Vec<u8>>> {
+        if path.is_empty() {
             return Ok(None);
         }
-        let blob = repo.find_blob(entry.id()).map_err(git_err)?;
-        Ok(Some(blob.content().to_vec()))
+        let Some(entry) = tree.lookup_entry_by_path(path).map_err(git_err)? else { return Ok(None) };
+        if !(entry.mode().is_blob() || entry.mode().is_link()) {
+            return Ok(None);
+        }
+        let object = entry.object().map_err(git_err)?;
+        Ok(Some(object.detach().data))
     }
 
     /// File contents at a commit, or `None` if the path is not a file there.
     pub fn read_file(&self, sha: &str, path: &str) -> Result<Option<Vec<u8>>> {
-        let repo = self.repo()?;
-        let tree = repo.find_commit(Self::commit_oid(&repo, sha)?).and_then(|c| c.tree()).map_err(git_err)?;
-        Self::read_in(&repo, &tree, path)
+        let repo = self.repo();
+        let tree = Self::tree_of(&repo, sha)?;
+        Self::read_in(&tree, path)
     }
 
-    /// Batch variant of [`read_file`](Self::read_file) that opens the repository once.
+    /// Batch variant of [`read_file`](Self::read_file) that resolves the tree once.
     pub fn read_files(&self, sha: &str, paths: &[String]) -> Result<Vec<Option<Vec<u8>>>> {
-        let repo = self.repo()?;
-        let tree = repo.find_commit(Self::commit_oid(&repo, sha)?).and_then(|c| c.tree()).map_err(git_err)?;
-        paths.iter().map(|p| Self::read_in(&repo, &tree, p)).collect()
+        let repo = self.repo();
+        let tree = Self::tree_of(&repo, sha)?;
+        paths.iter().map(|p| Self::read_in(&tree, p)).collect()
     }
 
     /// Full diff `base..head` with hunks, line numbers, rename detection and binary flags.
@@ -241,27 +266,33 @@ impl GitRepo {
     }
 
     pub fn merge_base(&self, a: &str, b: &str) -> Result<String> {
-        let repo = self.repo()?;
+        let repo = self.repo();
         let (oa, ob) = (Self::commit_oid(&repo, a)?, Self::commit_oid(&repo, b)?);
-        Ok(repo.merge_base(oa, ob).map_err(git_err)?.to_string())
+        repo.merge_base(oa, ob)
+            .map_err(git_err)?
+            .map(|id| id.to_string())
+            .ok_or_else(|| MantisError::Git(format!("no merge base between {a} and {b}")))
     }
 
     /// Up to `limit` commits reachable from `rev`, newest first.
     pub fn commits(&self, rev: &str, limit: usize) -> Result<Vec<CommitInfo>> {
-        let repo = self.repo()?;
+        let repo = self.repo();
         let start = Self::commit_oid(&repo, rev)?;
-        let mut walk = repo.revwalk().map_err(git_err)?;
-        walk.set_sorting(Sort::TOPOLOGICAL | Sort::TIME).map_err(git_err)?;
-        walk.push(start).map_err(git_err)?;
+        let walk = repo
+            .rev_walk([start])
+            .sorting(gix::revision::walk::Sorting::ByCommitTime(Default::default()))
+            .all()
+            .map_err(git_err)?;
         let mut out = Vec::new();
-        for oid in walk.take(limit) {
-            let commit = repo.find_commit(oid.map_err(git_err)?).map_err(git_err)?;
-            out.push(CommitInfo {
-                sha: commit.id().to_string(),
-                summary: String::from_utf8_lossy(commit.summary_bytes().unwrap_or_default()).into_owned(),
-                author: String::from_utf8_lossy(commit.author().name_bytes()).into_owned(),
-                time: commit.time().seconds(),
-            });
+        for info in walk.take(limit) {
+            let info = info.map_err(git_err)?;
+            let commit = repo.find_commit(info.id).map_err(git_err)?;
+            let summary = commit.message().map(|m| m.summary().to_str_lossy().into_owned()).unwrap_or_default();
+            let (author, time) = match commit.author() {
+                Ok(sig) => (sig.name.to_str_lossy().into_owned(), sig.time().map(|t| t.seconds).unwrap_or(0)),
+                Err(_) => (String::new(), 0),
+            };
+            out.push(CommitInfo { sha: info.id.to_string(), summary, author, time });
         }
         Ok(out)
     }
@@ -277,24 +308,22 @@ impl GitRepo {
             }
         }
         std::fs::create_dir_all(dest).map_err(|e| MantisError::Git(format!("create {}: {e}", dest.display())))?;
-        let repo = self.repo()?;
-        let mut files = Vec::new();
-        Self::walk_blobs(&repo, sha, |path, oid, mode| files.push((path, oid, mode)))?;
-        for (path, oid, mode) in files {
-            let rel = safe_relative(&path).ok_or_else(|| MantisError::Invalid(format!("refusing unsafe path in tree: {path:?}")))?;
+        let repo = self.repo();
+        let tree = Self::tree_of(&repo, sha)?;
+        for entry in Self::walk_blobs(&tree)? {
+            let rel = safe_relative(&entry.path)
+                .ok_or_else(|| MantisError::Invalid(format!("refusing unsafe path in tree: {:?}", entry.path)))?;
             let target = dest.join(rel);
             if let Some(parent) = target.parent() {
                 std::fs::create_dir_all(parent).map_err(|e| MantisError::Git(format!("create {}: {e}", parent.display())))?;
             }
-            let blob = repo.find_blob(oid).map_err(git_err)?;
-            std::fs::write(&target, blob.content()).map_err(|e| MantisError::Git(format!("write {}: {e}", target.display())))?;
+            let blob = repo.find_object(entry.id).map_err(git_err)?;
+            std::fs::write(&target, &blob.data).map_err(|e| MantisError::Git(format!("write {}: {e}", target.display())))?;
             #[cfg(unix)]
-            if mode == MODE_EXEC {
+            if entry.executable {
                 use std::os::unix::fs::PermissionsExt;
                 let _ = std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755));
             }
-            #[cfg(not(unix))]
-            let _ = mode;
         }
         Ok(())
     }
