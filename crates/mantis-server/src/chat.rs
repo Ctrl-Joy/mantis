@@ -333,7 +333,8 @@ pub async fn answer(
         resp = client.complete(req).await?;
     }
     let text = resp.text.trim().to_string();
-    let text = if search_requests(&text).is_empty() {
+    // A reply that is still only a search request (even an empty one) is not an answer.
+    let text = if !is_search_only(&text) {
         drop_unsupported_citations(&text, &ctx.hits)
     } else {
         "MANTIS could not find enough code to answer this. Try naming a function, file or error message.".to_string()
@@ -346,12 +347,18 @@ pub async fn answer(
     })
 }
 
+/// The reply is only `SEARCH:` lines (possibly with nothing after them), not an answer.
+pub fn is_search_only(text: &str) -> bool {
+    let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty()).peekable();
+    lines.peek().is_some() && lines.all(|l| l.to_ascii_uppercase().starts_with("SEARCH:"))
+}
+
 /// `SEARCH: …` lines when a reply is only a request for more code.
 pub fn search_requests(text: &str) -> Vec<String> {
-    let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
-    if lines.is_empty() || !lines.iter().all(|l| l.to_ascii_uppercase().starts_with("SEARCH:")) {
+    if !is_search_only(text) {
         return Vec::new();
     }
+    let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
     lines.iter().take(3).map(|l| l[7..].trim().trim_matches('`').to_string()).filter(|q| !q.is_empty()).collect()
 }
 
@@ -608,6 +615,11 @@ mod tests {
     fn search_requests_only_when_the_whole_reply_asks() {
         assert_eq!(search_requests("SEARCH: skipped:limit\nsearch: `skip_for_limits`"), vec!["skipped:limit", "skip_for_limits"]);
         assert!(search_requests("The answer is X.\nSEARCH: y").is_empty());
+        // An empty search request is still not an answer.
+        assert!(search_requests("SEARCH:\nSEARCH: ``").is_empty());
+        assert!(is_search_only("SEARCH:\nSEARCH: ``"));
+        assert!(!is_search_only("The answer is X.\nSEARCH: y"));
+        assert!(!is_search_only("  \n"));
         assert!(search_requests("").is_empty());
     }
 

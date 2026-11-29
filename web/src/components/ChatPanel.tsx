@@ -202,7 +202,8 @@ export function ChatPanel({ repoId, repoName, prId }: { repoId: string; repoName
       .then(() => {
         if (activeRef.current === id) setActive(null);
       })
-      .catch(() => {});
+      // The failure is kept in `del.error` and shown under the composer.
+      .catch(() => undefined);
   };
   const suggestions = prId ? PR_SUGGESTIONS : REPO_SUGGESTIONS;
 
@@ -240,7 +241,7 @@ export function ChatPanel({ repoId, repoName, prId }: { repoId: string; repoName
           placeholder={active ? "Ask a follow-up…" : prId ? "Ask about this pull request…" : "Ask about this repository…"}
           busy={pending}
           sending={ask.isPending}
-          error={ask.error}
+          error={ask.error ?? del.error}
           onSend={() => send(draft)}
         />
       </section>
