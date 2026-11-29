@@ -1,6 +1,6 @@
-# Planted-bug benchmark — mantis-claude-v1.1-2026-11-29
+# Planted-bug benchmark — mantis-anthropic-v1.1-2026-11-29
 
-Tool `mantis` · 60 cases (digest `79273f1b362190a0bb9e160d`) · started 2026-11-29T11:19:27.420129625+00:00 · providers: anthropic:claude-opus-5-5, anthropic:claude-sonnet-5-5, anthropic:claude-sonnet-5-5,anthropic:claude-opus-5-5 · MANTIS commit bcb55b7
+Tool `mantis` · 60 cases (digest `79273f1b362190a0bb9e160d`) · started 2026-11-29T11:19:27.420129625+00:00 · providers: anthropic:opus-5-5, anthropic:sonnet-5-5, anthropic:sonnet-5-5,anthropic:opus-5-5 · MANTIS commit bcb55b7
 
 | Metric | All findings | Medium+ only |
 |---|---|---|

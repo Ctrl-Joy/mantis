@@ -19,13 +19,13 @@ Case digest `9667ccfa`. MANTIS default settings, no tuning on these cases. Full 
 
 | Run | View | Recall | Precision | F1 | Clean PRs flagged | Findings / PR |
 |---|---|---|---|---|---|---|
-| Claude (Opus 5.5 + Sonnet 5.5), 2026-11-29 | all findings | 98.0% (49/50) | 36.6% (53/145) | 0.532 | 8/10 | 2.42 |
+| Anthropic models, 2026-11-29 | all findings | 98.0% (49/50) | 36.6% (53/145) | 0.532 | 8/10 | 2.42 |
 | | **Medium+ (posted inline)** | **98.0% (49/50)** | **73.6% (53/72)** | **0.841** | **1/10** | 1.20 |
 | Mock provider (static analyzers only), 2026-11-29 | all findings | 14.0% (7/50) | 9.3% (7/75) | 0.112 | 8/10 | 1.25 |
 | | Medium+ (posted inline) | 12.0% (6/50) | 100% (6/6) | 0.214 | 0/10 | 0.10 |
 | Mock provider, **v1.1** (after the fixes in the changelog) | all findings | 16.0% (8/50) | 57.1% (8/14) | 0.250 | 2/10 | 0.23 |
 | | Medium+ (posted inline) | 14.0% (7/50) | 100.0% (7/7) | 0.246 | 0/10 | 0.12 |
-| Claude (Opus 5.5 + Sonnet 5.5), **v1.1** | all findings | 100.0% (50/50) | 63.1% (53/84) | 0.774 | 3/10 | 1.40 |
+| Anthropic models, **v1.1** | all findings | 100.0% (50/50) | 63.1% (53/84) | 0.774 | 3/10 | 1.40 |
 | | **Medium+ (posted inline)** | **100.0% (50/50)** | **73.6% (53/72)** | **0.848** | **2/10** | 1.20 |
 
 v1.0 rows use case digest `9667ccfa`; v1.1 rows use `79273f1b`. The v1.1 changes were *informed by the v1.0 run*:
@@ -38,18 +38,18 @@ written after the fixes are the way to check for overfitting.
 
 | Run | View | Recall | Precision | F1 | Clean PRs flagged | Findings / PR |
 |---|---|---|---|---|---|---|
-| Claude, v1.1 | all findings | 100.0% (20/20) | 74.2% (23/31) | 0.852 | 1/4 | 1.29 |
+| Anthropic models, v1.1 | all findings | 100.0% (20/20) | 74.2% (23/31) | 0.852 | 1/4 | 1.29 |
 | | **Medium+ (posted inline)** | **100.0% (20/20)** | **79.3% (23/29)** | **0.885** | **1/4** | 1.21 |
 | Mock provider, v1.1 | all findings | 10.0% (2/20) | 33.3% (2/6) | 0.154 | 2/4 | 0.25 |
 | | Medium+ (posted inline) | 10.0% (2/20) | 50.0% (2/4) | 0.167 | 1/4 | 0.17 |
 
-On the main set, v1.1 with Claude closed the one v1.0 miss, `py-api-contract-001`. It is now flagged twice: by the
+On the main set, v1.1 with the Anthropic models closed the one v1.0 miss, `py-api-contract-001`. It is now flagged twice: by the
 model as a logic error (a category v1.1 accepts for this case, see the changelog) and by the new renamed-parameter
 check as an API-contract break. v1.1 also cut all-findings noise from 145 to 84 findings, mostly because missing-tests notes
 became one summary line. Medium+ precision is unchanged at 73.6%; one more clean PR gets a Medium+ finding (2/10
 vs 1/10). The held-out results are in line with the main set, so the v1.1 changes do not look overfitted.
 
-The v1.0 Claude run made 202 model calls (none failed), using 401k input and 89k output tokens, about $3 at list
+The v1.0 Anthropic run made 202 model calls (none failed), using 401k input and 89k output tokens, about $3 at list
 prices. The one miss is `py-api-contract-001`, a cross-file API-contract break. Most "all findings" noise is
 low-severity missing-tests notes (62 of 145), which the default profile collapses rather than posting inline.
 
@@ -96,11 +96,11 @@ the providers used. For Anthropic-only runs (no Gemini fallback) use the routing
 
 ```bash
 ANTHROPIC_API_KEY=... MANTIS_AI_ROUTING=bench/routing/anthropic-only.toml \
-  ./target/release/mantis-bench run --models env --label mantis-claude
+  ./target/release/mantis-bench run --models env --label mantis-anthropic
 ```
 
-A 3-case pilot (`--only py-sqli-001,js-missing-await-001,go-map-race-001`) cost about $0.11 at Claude Opus 5.5 /
-Sonnet 5.5 list prices (9 calls, 14.7k input and 3.4k output tokens), so a full run is roughly $2–5. `--only id1,id2` runs a subset. Results go to
+A 3-case pilot (`--only py-sqli-001,js-missing-await-001,go-map-race-001`) cost about $0.11 at Anthropic
+list prices (9 calls, 14.7k input and 3.4k output tokens), so a full run is roughly $2–5. `--only id1,id2` runs a subset. Results go to
 `bench/results/<label>.json` (every finding, exactly as scored) and `<label>.md`.
 
 ## Run it on another reviewer
@@ -117,7 +117,7 @@ Sonnet 5.5 list prices (9 calls, 14.7k input and 3.4k output tokens), so a full 
    ```bash
    bench/scripts/publish-prs.sh /tmp/mantis-bench-repos <owner>/<repo>   # needs git + gh, pushes 60 branch pairs
    ```
-   Then let the reviewer (CodeRabbit, Greptile, Cursor Bugbot, Graphite, …) review every PR with its
+   Then let the reviewer under test review every PR with its
    default settings. Record which settings you used.
 3. Convert its comments to the findings format and score them:
    ```json
@@ -130,7 +130,7 @@ Sonnet 5.5 list prices (9 calls, 14.7k input and 3.4k output tokens), so a full 
    Keys may be case ids or the opaque repository names. `category` and `severity` are optional. Leave `category` null unless you map the tool's labels onto the
    benchmark's categories, and publish that mapping if you do.
    ```bash
-   ./target/release/mantis-bench score --findings coderabbit.json --tool coderabbit --label coderabbit-2026-11
+   ./target/release/mantis-bench score --findings other.json --tool other-reviewer --label other-reviewer-2026-11
    ```
 
 ## Changelog

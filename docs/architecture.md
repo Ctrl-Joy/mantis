@@ -3,7 +3,6 @@
 > Multi-Agent Navigation, Testing & Inspection System.
 > Understand the code. Investigate the change. Catch what others miss.
 
-Product research that informs this design: `docs/research/greptile-analysis.md`.
 
 ## 1. Shape of the system
 
@@ -16,7 +15,7 @@ GitHub ──webhook──▶ mantis-server (Axum)  ──┐            React a
                      │                              ├─ index_repo   → mantis-git → mantis-intel → mantis-db
                      │                              ├─ review_pr    → mantis-agents::Orchestrator
                      │                              │                    ├─ 7 agents (parallel, bounded)
-                     │                              │                    ├─ mantis-ai ProviderRouter (mock | claude | gemini)
+                     │                              │                    ├─ mantis-ai ProviderRouter (mock | anthropic | gemini)
                      │                              │                    └─ mantis-sandbox (Docker) for runtime validation
                      │                              └─ post_review  → mantis-integrations (GitHub REST + GraphQL)
                      └── Redis: pub/sub (progress → SSE, job wake-ups), cache, cross-process leases
@@ -90,7 +89,7 @@ Env (`.env.example`): `DATABASE_URL`, `REDIS_URL`, `MANTIS_BIND`, `MANTIS_PUBLIC
 
 AI routing (`config/ai-routing.toml`): roles → ordered provider/model list; unknown or unconfigured provider ⇒ falls back to mock with a logged warning and the review marked mock.
 
-Repo config: `mantis.json` or `.mantis/config.json` (camelCase `ReviewConfig` fields + `rules`), cascading per directory like `.greptile/`; instruction files AGENTS.md, CLAUDE.md, `.cursorrules`, `.cursor/rules/*`, `.github/copilot-instructions.md` are read into the knowledge base and as rules context.
+Repo config: `mantis.json` or `.mantis/config.json` (camelCase `ReviewConfig` fields + `rules`), cascading per directory; instruction files AGENTS.md, `.cursorrules`, `.cursor/rules/*`, `.github/copilot-instructions.md` are read into the knowledge base and as rules context.
 
 ## 7. HTTP API (v1, JSON, cookie session; all under `/api`)
 

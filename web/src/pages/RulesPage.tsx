@@ -12,7 +12,7 @@ import { formatNumber } from "@/lib/format";
 const ORIGIN_TIP: Record<string, string> = {
   user: "Created in the dashboard",
   config_file: "From mantis.json / .mantis/config.json in the repository",
-  instruction_file: "Extracted from an instruction file (AGENTS.md, CLAUDE.md, …)",
+  instruction_file: "Extracted from an instruction file (AGENTS.md, CONTRIBUTING.md, …)",
   learned: "Learned: recorded from an “@mantis remember …” comment on a pull request",
 };
 

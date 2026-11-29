@@ -5,7 +5,7 @@ It indexes a repository into a code graph, reviews pull requests with seven spec
 (logic, security, performance, architecture, testing, regression, quality), validates findings
 against real code (and optionally a Docker sandbox), and posts a summary + inline comments to GitHub.
 
-Architecture: [`docs/architecture.md`](docs/architecture.md) · product research: [`docs/research/greptile-analysis.md`](docs/research/greptile-analysis.md).
+Architecture: [`docs/architecture.md`](docs/architecture.md).
 
 ## Mock vs. real AI — read this first
 
@@ -71,7 +71,7 @@ comment saying why; `@mantis review` runs it once the limit allows. Repositories
 not cloned or indexed. Someone who installs the App before logging in to the dashboard joins the installation's
 organization on their first login.
 
-**Connecting repositories (Greptile-style).** After signing in with GitHub, *Connect repository → Your repositories*
+**Connecting repositories.** After signing in with GitHub, *Connect repository → Your repositories*
 lists your repositories and those of your public organizations. **Install app** opens GitHub with that repository
 preselected (reviews then run on every pull request and are posted on GitHub); **Add read-only** indexes a public
 repository right away without installing anything, and *Any public repository* takes any `owner/name` or GitHub link.
@@ -103,31 +103,29 @@ for scopes and limitations (no reactions on Bitbucket).
 
 ## How reviews stay useful
 
-Borrowed, deliberately, from the best reviewers (sources in `docs/research/competitor-features.md`):
-
-- **Low noise by default (CodeRabbit).** `profile` decides what is posted inline: `quiet` (P0/P1 only),
+- **Low noise by default.** `profile` decides what is posted inline: `quiet` (P0/P1 only),
   `chill` (default; P0–P2) or `assertive` (everything). At most `maxComments` (20) inline comments,
   highest-value first. Everything else goes to a collapsed *Minor notes* section of the summary. The same
   issue in several places becomes one comment listing the other locations. Lock files, generated code
   (including `linguist-generated` paths in `.gitattributes`) and minified files are skipped. Threads of
   findings fixed by a later push are resolved automatically.
-- **Learns from 👍/👎 (Greptile).** React on GitHub or vote in the UI. A comment similar to one your team 👎'd is
+- **Learns from 👍/👎.** React on GitHub or vote in the UI. A comment similar to one your team 👎'd is
   not raised again. Reply to say why, and the reason is shown to the agents. 👍'd kinds of comment get a
   lower confidence bar. A category that is ignored 3+ times or net-downvoted is muted. Critical findings and
   logic/security issues always surface. Each summary says how many comments feedback hid, and the repo page
   shows what MANTIS learned. `@mantis remember <rule>` adds a team rule. Admins can reset what was learned
   from the repo's Learning tab (or `DELETE /api/repos/:id/learning`), optionally including remembered rules.
-- **One click from comment to fix (Cursor Bugbot).** Every comment has *Fix in Cursor* (a prompt deeplink;
-  Cursor asks before running it) and *Fix with your agent* (MANTIS page: copy the prompt or a
-  `claude '<prompt>'` command, or download a `git apply`-able patch). The summary has *Fix all in Cursor*.
+- **One click from comment to fix.** Every comment has *Fix in Cursor* (a prompt deeplink; Cursor asks before
+  running it) and *Fix with your agent* (MANTIS page: copy the prompt, or download a `git apply`-able patch).
+  The summary has *Fix all in Cursor*.
   On GitHub, reply `@mantis fix` on a comment (or comment `@mantis fix all`) and MANTIS commits the fix to the
   PR branch: the finding's own suggestion, or a small model-written change inside that finding's file. It only
   does this for people with write access, on branches in the same repository (never forks or the default
   branch), when the branch is still at the reviewed commit, and it never force-pushes. Turn it off with
   `autofix: false`. It needs the GitHub App permission *Contents: Read and write*.
-- **Small PRs (Graphite).** Every review records the PR's size (XS ≤ 50, S ≤ 200, M ≤ 500, L ≤ 1000,
+- **Small PRs.** Every review records the PR's size (XS ≤ 50, S ≤ 200, M ≤ 500, L ≤ 1000,
   XL more). Above `largePrLines` (500) or `largePrFiles` (10), the summary suggests a split into a stack of
-  smaller PRs, ordered by the import graph, with `gt split --by-file` commands. `skipReviewAboveLines`
+  smaller PRs, ordered by the import graph, with the files that belong in each part. `skipReviewAboveLines`
   (off by default) skips oversized PRs and asks for a split instead.
 
 ## Screenshots
@@ -172,7 +170,7 @@ need the `alpine:3.20` image (`docker pull alpine:3.20`). CI (`.github/workflows
 | Backend | Rust: Axum, Tokio, Tower / tower-http, Serde, SQLx, Reqwest, Tracing, validator |
 | Code intelligence | Tree-sitter, gitoxide (`gix`), petgraph, Tantivy, pgvector, Postgres FTS + pg_trgm |
 | Data / infra | PostgreSQL (source of truth, job queue), Redis (cache, locks, pub/sub), Docker sandbox, Docker Compose |
-| AI | Claude + Gemini behind Rust traits; configurable routing with retries, timeouts, fallback, JSON schemas; deterministic mock provider and local embedder |
+| AI | Anthropic and Gemini models behind Rust traits; configurable routing with retries, timeouts, fallback, JSON schemas; deterministic mock provider and local embedder |
 | Integrations | REST + SSE, GitHub REST, GitHub GraphQL (review-thread resolution), signed webhooks |
 | Quality | cargo test, tokio::test, mockall, Testcontainers, Playwright, Vitest, Clippy, rustfmt, GitHub Actions |
 | Deploy | Docker / Compose, Vercel (frontend), any Docker host for the backend; env config, JSON logs, `/api/health` |

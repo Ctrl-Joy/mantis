@@ -1,5 +1,4 @@
-//! One-click fix hand-off (Cursor Bugbot "Fix in Cursor", Greptile "Fix with
-//! your Agent"): an agent-ready prompt for a finding, the documented Cursor
+//! One-click fix hand-off ("Fix in Cursor", "Fix with your agent"): an agent-ready prompt for a finding, the documented Cursor
 //! prompt deeplinks, and a `git apply`-able patch for concrete replacements.
 //!
 //! Cursor deeplinks (cursor.com/docs/reference/deeplinks):
@@ -94,11 +93,6 @@ pub fn cursor_app_link(prompt: &str) -> String {
     format!("cursor://anysphere.cursor-deeplink/prompt?text={}", url_encode(&cut(prompt, LINK_PROMPT_MAX)))
 }
 
-/// Shell command that starts Claude Code with the prompt (single-quoted for POSIX shells).
-pub fn claude_code_command(prompt: &str) -> String {
-    format!("claude '{}'", prompt.replace('\'', "'\\''"))
-}
-
 /// Unified diff replacing lines `start..=end` (1-based) of `original` with
 /// `replacement`, with 3 lines of context. `None` if the range is invalid or
 /// nothing changes.
@@ -160,7 +154,6 @@ mod tests {
         assert_eq!(l, "https://cursor.com/link/prompt?text=Fix%20it");
         assert!(cursor_app_link("x").starts_with("cursor://anysphere.cursor-deeplink/prompt?text="));
         assert!(cursor_web_link(&"y".repeat(10_000)).len() < 3 * LINK_PROMPT_MAX + 64);
-        assert_eq!(claude_code_command("it's"), "claude 'it'\\''s'");
     }
 
     #[test]

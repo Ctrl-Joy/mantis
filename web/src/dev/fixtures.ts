@@ -81,7 +81,7 @@ export const aiSettings: AiSettings = {
   ],
   roles: ["logic", "security", "performance", "architecture", "testing", "regression", "quality", "summary"].map((role) => ({
     role,
-    chain: [{ provider: "anthropic", model: "claude-model" }],
+    chain: [{ provider: "anthropic", model: "model-a" }],
     effective_provider: "mock",
     effective_model: "deterministic",
   })),
@@ -760,7 +760,6 @@ export function findingFix(id: string): FindingFix | null {
     prompt,
     cursor_url: `cursor://anysphere.cursor-deeplink/prompt?text=${urlEncode(prompt)}`,
     cursor_web_url: `https://cursor.com/link/prompt?text=${urlEncode(prompt)}`,
-    claude_code_command: `claude '${prompt.replace(/'/g, "'\\''")}'`,
     patch: PATCHES[id] ?? null,
     patch_filename: `mantis-fix-${id.replace(/-/g, "").slice(0, 8)}.patch`,
     branch: pulls[0]!.head_ref,

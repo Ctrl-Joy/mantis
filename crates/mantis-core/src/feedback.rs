@@ -1,5 +1,5 @@
 //! Feedback tuning: what the team's 👍/👎 votes teach the next review
-//! (Greptile-style "make more like this" / "stop making these").
+//! ("make more like this" / "stop making these").
 //!
 //! Built by the server from stored votes, carried in `ReviewRequest::tuning`, and
 //! applied by the validator (suppress findings similar to rejected ones, lower

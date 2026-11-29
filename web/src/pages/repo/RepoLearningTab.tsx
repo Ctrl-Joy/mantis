@@ -88,7 +88,7 @@ export function ResetLearningPanel({ repo }: { repo: Pick<RepositoryDetail, "id"
   );
 }
 
-/** Greptile-style transparency: what 👍/👎 and addressed/ignored comments taught MANTIS for this repository. */
+/** Transparency: what 👍/👎 and addressed/ignored comments taught MANTIS for this repository. */
 export function RepoLearningTab({ repo }: { repo: RepositoryDetail }) {
   const stats: LearningStat[] = [...(repo.learning ?? [])].sort((a, b) => b.made - a.made);
   const suppressed = new Set<string>(repo.suppressed_categories ?? []);

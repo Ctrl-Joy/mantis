@@ -13,7 +13,7 @@ export function KnowledgePage() {
     <>
       <PageHeader
         title="Knowledge Base"
-        subtitle="Living documentation built from the code graph and instruction files (AGENTS.md, CLAUDE.md, .cursorrules…). Agents read it as context."
+        subtitle="Living documentation built from the code graph and instruction files (AGENTS.md, .cursorrules…). Agents read it as context."
         actions={
           repos.data && repos.data.length > 0 ? (
             <Select aria-label="Repository" className="w-64" value={repoId} onChange={(e) => setParams({ repo: e.target.value }, { replace: true })}>

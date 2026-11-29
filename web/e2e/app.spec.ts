@@ -242,12 +242,6 @@ test.describe("fix hand-off", () => {
     await expect(page.getByRole("menu")).toHaveCount(0);
 
     await thread.getByRole("button", { name: "Fix", exact: true }).click();
-    await page.getByRole("menuitem", { name: "Copy Claude Code command" }).click();
-    await expect(thread.getByRole("status")).toHaveText("Command copied");
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(fix.claude_code_command);
-    await expect(page.getByRole("menu")).toHaveCount(0); // let the close animation finish before reopening
-
-    await thread.getByRole("button", { name: "Fix", exact: true }).click();
     const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("menuitem", { name: /Download patch/ }).click()]);
     expect(download.suggestedFilename()).toBe(fix.patch_filename);
     expect(await readFile((await download.path())!, "utf8")).toBe(fix.patch);

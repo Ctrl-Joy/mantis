@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Publish the benchmark repositories as pull requests in ONE GitHub repository,
-# so hosted reviewers (CodeRabbit, Greptile, Cursor Bugbot, Graphite, ...) can
+# so hosted reviewers (any AI code reviewer) can
 # review every case. Repositories have opaque names (case-<hash>) so nothing
 # reveals the planted defect; for each, branch `bench/<name>/base` holds the base
 # and `bench/<name>/pr` the change, and a PR is opened from pr into base.
