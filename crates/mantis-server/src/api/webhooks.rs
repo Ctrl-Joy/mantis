@@ -345,20 +345,24 @@ async fn sqlx_free_lookup(state: &AppState, github_id: i64) -> ApiResult<Option<
 
 /// `@mantis remember <rule>`: store a learned repository rule (Bugbot-style
 /// "remember"); it is applied to every later review of the repository.
+/// Store a `@mantis remember` rule. Inside a webhook delivery the rule is
+/// recorded as one of the delivery's effects, so a redelivery after a later
+/// failure reuses the rule (and its confirmation) instead of adding another.
 pub(super) async fn remember(state: &AppState, repo: &mantis_db::RepoRow, text: &str) -> mantis_core::Result<String> {
-    let rule = state
-        .db
-        .create_rule(&mantis_db::rules::NewRule {
-            org_id: repo.org_id,
-            repo_id: Some(repo.id),
-            text: text.to_string(),
-            scope: vec![],
-            severity: mantis_core::Severity::Medium,
-            enabled: true,
-            origin: "learned".into(),
-            created_by: None,
-        })
-        .await?;
+    let new_rule = mantis_db::rules::NewRule {
+        org_id: repo.org_id,
+        repo_id: Some(repo.id),
+        text: text.to_string(),
+        scope: vec![],
+        severity: mantis_core::Severity::Medium,
+        enabled: true,
+        origin: "learned".into(),
+        created_by: None,
+    };
+    let rule = match crate::jobs::delivery_step("rule") {
+        Some((delivery, effect)) => state.db.create_rule_for_delivery(&delivery, &effect, &new_rule).await?.0,
+        None => state.db.create_rule(&new_rule).await?,
+    };
     Ok(format!(
         "Got it — I'll remember this for future reviews of this repository:\n\n> {}\n\n<sub>Rule `{}` · manage rules in MANTIS settings.</sub>",
         text.replace('\n', "\n> "),
