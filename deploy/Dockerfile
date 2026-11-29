@@ -39,8 +39,14 @@ FROM ${DOCKER_CLI_IMAGE} AS dockercli
 
 # ── runtime ───────────────────────────────────────────────────────────────
 FROM ${RUNTIME_IMAGE}
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git openssl curl \
-    && rm -rf /var/lib/apt/lists/* \
+# APT_HTTPS=1: fetch Debian packages over HTTPS (for builders behind an HTTPS-only proxy;
+# combine with the extra_ca secret when that proxy inspects TLS). Off by default.
+ARG APT_HTTPS=0
+RUN --mount=type=secret,id=extra_ca,required=false \
+    if [ "$APT_HTTPS" = "1" ]; then sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources; fi \
+    && if [ -s /run/secrets/extra_ca ]; then echo 'Acquire::https::CAInfo "/run/secrets/extra_ca";' > /etc/apt/apt.conf.d/99extra-ca; fi \
+    && apt-get update && apt-get install -y --no-install-recommends ca-certificates git openssl curl \
+    && rm -rf /var/lib/apt/lists/* /etc/apt/apt.conf.d/99extra-ca \
     && useradd --uid 1000 --home /data mantis && mkdir -p /data && chown mantis /data
 COPY --from=dockercli /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=build /usr/local/bin/mantis /usr/local/bin/mantis
