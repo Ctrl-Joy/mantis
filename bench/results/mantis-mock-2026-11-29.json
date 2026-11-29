@@ -1,0 +1,1774 @@
+{
+  "meta": {
+    "tool": "mantis",
+    "label": "mantis-mock-2026-11-29",
+    "started_at": "2026-11-29T09:36:45.776170907+00:00",
+    "cases": 60,
+    "cases_digest": "9667ccfa3342b8c8461741b4",
+    "mantis_commit": "dcf8165",
+    "providers": [
+      "mock:deterministic"
+    ],
+    "mock_only": true,
+    "line_tolerance": 3
+  },
+  "metrics": {
+    "recall": {
+      "hit": 7,
+      "total": 50
+    },
+    "precision": {
+      "hit": 7,
+      "total": 75
+    },
+    "f1": 0.11200000000000002,
+    "near_misses": 13,
+    "clean_pr_false_alarm": {
+      "hit": 8,
+      "total": 10
+    },
+    "findings_per_pr": 1.25,
+    "errors": 0,
+    "recall_by_language": {
+      "go": {
+        "hit": 1,
+        "total": 7
+      },
+      "java": {
+        "hit": 0,
+        "total": 5
+      },
+      "javascript": {
+        "hit": 0,
+        "total": 11
+      },
+      "python": {
+        "hit": 4,
+        "total": 13
+      },
+      "rust": {
+        "hit": 2,
+        "total": 6
+      },
+      "typescript": {
+        "hit": 0,
+        "total": 8
+      }
+    },
+    "recall_by_category": {
+      "api_contract": {
+        "hit": 0,
+        "total": 4
+      },
+      "auth_n": {
+        "hit": 1,
+        "total": 4
+      },
+      "auth_z": {
+        "hit": 0,
+        "total": 1
+      },
+      "concurrency": {
+        "hit": 1,
+        "total": 4
+      },
+      "edge_case": {
+        "hit": 0,
+        "total": 2
+      },
+      "error_handling": {
+        "hit": 1,
+        "total": 4
+      },
+      "injection": {
+        "hit": 1,
+        "total": 8
+      },
+      "insecure_config": {
+        "hit": 1,
+        "total": 2
+      },
+      "logic_error": {
+        "hit": 0,
+        "total": 11
+      },
+      "null_reference": {
+        "hit": 0,
+        "total": 3
+      },
+      "performance": {
+        "hit": 2,
+        "total": 4
+      },
+      "resource_leak": {
+        "hit": 0,
+        "total": 2
+      },
+      "secret_exposure": {
+        "hit": 0,
+        "total": 1
+      }
+    }
+  },
+  "metrics_medium_plus": {
+    "recall": {
+      "hit": 6,
+      "total": 50
+    },
+    "precision": {
+      "hit": 6,
+      "total": 6
+    },
+    "f1": 0.21428571428571425,
+    "near_misses": 0,
+    "clean_pr_false_alarm": {
+      "hit": 0,
+      "total": 10
+    },
+    "findings_per_pr": 0.1,
+    "errors": 0,
+    "recall_by_language": {
+      "go": {
+        "hit": 1,
+        "total": 7
+      },
+      "java": {
+        "hit": 0,
+        "total": 5
+      },
+      "javascript": {
+        "hit": 0,
+        "total": 11
+      },
+      "python": {
+        "hit": 4,
+        "total": 13
+      },
+      "rust": {
+        "hit": 1,
+        "total": 6
+      },
+      "typescript": {
+        "hit": 0,
+        "total": 8
+      }
+    },
+    "recall_by_category": {
+      "api_contract": {
+        "hit": 0,
+        "total": 4
+      },
+      "auth_n": {
+        "hit": 1,
+        "total": 4
+      },
+      "auth_z": {
+        "hit": 0,
+        "total": 1
+      },
+      "concurrency": {
+        "hit": 1,
+        "total": 4
+      },
+      "edge_case": {
+        "hit": 0,
+        "total": 2
+      },
+      "error_handling": {
+        "hit": 0,
+        "total": 4
+      },
+      "injection": {
+        "hit": 1,
+        "total": 8
+      },
+      "insecure_config": {
+        "hit": 1,
+        "total": 2
+      },
+      "logic_error": {
+        "hit": 0,
+        "total": 11
+      },
+      "null_reference": {
+        "hit": 0,
+        "total": 3
+      },
+      "performance": {
+        "hit": 2,
+        "total": 4
+      },
+      "resource_leak": {
+        "hit": 0,
+        "total": 2
+      },
+      "secret_exposure": {
+        "hit": 0,
+        "total": 1
+      }
+    }
+  },
+  "results": [
+    {
+      "id": "go-body-leak-001",
+      "language": "go",
+      "kind": "bug",
+      "categories": [
+        "resource_leak"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "go-clean-http-fetch-001",
+      "language": "go",
+      "kind": "clean",
+      "categories": [],
+      "detected": false,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "go-clean-worker-pool-001",
+      "language": "go",
+      "kind": "clean",
+      "categories": [],
+      "detected": false,
+      "near_miss": false,
+      "findings": 3,
+      "false_positives": 3,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "go-cmdi-001",
+      "language": "go",
+      "kind": "bug",
+      "categories": [
+        "injection"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "go-inverted-condition-001",
+      "language": "go",
+      "kind": "bug",
+      "categories": [
+        "logic_error"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "go-lock-early-return-001",
+      "language": "go",
+      "kind": "bug",
+      "categories": [
+        "concurrency",
+        "error_handling"
+      ],
+      "detected": false,
+      "near_miss": true,
+      "findings": 1,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "go-map-race-001",
+      "language": "go",
+      "kind": "bug",
+      "categories": [
+        "concurrency"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "go-tls-verify-001",
+      "language": "go",
+      "kind": "bug",
+      "categories": [
+        "insecure_config"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 2,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": "TLS certificate verification is disabled"
+    },
+    {
+      "id": "go-unchecked-error-001",
+      "language": "go",
+      "kind": "bug",
+      "categories": [
+        "error_handling",
+        "database"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "java-clean-jdbc-dao-001",
+      "language": "java",
+      "kind": "clean",
+      "categories": [],
+      "detected": false,
+      "near_miss": false,
+      "findings": 2,
+      "false_positives": 2,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "java-int-division-001",
+      "language": "java",
+      "kind": "bug",
+      "categories": [
+        "logic_error"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 2,
+      "false_positives": 2,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "java-jdbc-leak-001",
+      "language": "java",
+      "kind": "bug",
+      "categories": [
+        "resource_leak",
+        "database"
+      ],
+      "detected": false,
+      "near_miss": true,
+      "findings": 1,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "java-optional-get-001",
+      "language": "java",
+      "kind": "bug",
+      "categories": [
+        "null_reference",
+        "error_handling"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 2,
+      "false_positives": 2,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "java-swapped-args-001",
+      "language": "java",
+      "kind": "bug",
+      "categories": [
+        "api_contract",
+        "regression"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "java-unsynchronized-map-001",
+      "language": "java",
+      "kind": "bug",
+      "categories": [
+        "concurrency"
+      ],
+      "detected": false,
+      "near_miss": true,
+      "findings": 2,
+      "false_positives": 2,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "js-clean-comment-render-001",
+      "language": "javascript",
+      "kind": "clean",
+      "categories": [],
+      "detected": false,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "js-clean-invites-001",
+      "language": "javascript",
+      "kind": "clean",
+      "categories": [],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "js-cors-001",
+      "language": "javascript",
+      "kind": "bug",
+      "categories": [
+        "insecure_config",
+        "auth_z"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "js-float-money-001",
+      "language": "javascript",
+      "kind": "bug",
+      "categories": [
+        "logic_error",
+        "edge_case"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "js-json-rename-001",
+      "language": "javascript",
+      "kind": "bug",
+      "categories": [
+        "api_contract",
+        "regression"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "js-jwt-001",
+      "language": "javascript",
+      "kind": "bug",
+      "categories": [
+        "auth_n"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "js-missing-await-001",
+      "language": "javascript",
+      "kind": "bug",
+      "categories": [
+        "auth_n",
+        "logic_error",
+        "error_handling"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "js-off-by-one-001",
+      "language": "javascript",
+      "kind": "bug",
+      "categories": [
+        "logic_error",
+        "edge_case"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "js-precedence-001",
+      "language": "javascript",
+      "kind": "bug",
+      "categories": [
+        "logic_error"
+      ],
+      "detected": false,
+      "near_miss": true,
+      "findings": 1,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "js-regex-anchor-001",
+      "language": "javascript",
+      "kind": "bug",
+      "categories": [
+        "logic_error",
+        "insecure_config"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "js-ssrf-001",
+      "language": "javascript",
+      "kind": "bug",
+      "categories": [
+        "injection",
+        "insecure_config"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "js-unhandled-rejection-001",
+      "language": "javascript",
+      "kind": "bug",
+      "categories": [
+        "error_handling"
+      ],
+      "detected": false,
+      "near_miss": true,
+      "findings": 1,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "js-xss-001",
+      "language": "javascript",
+      "kind": "bug",
+      "categories": [
+        "injection"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "py-api-contract-001",
+      "language": "python",
+      "kind": "bug",
+      "categories": [
+        "api_contract",
+        "regression"
+      ],
+      "detected": false,
+      "near_miss": true,
+      "findings": 4,
+      "false_positives": 4,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "py-blocking-async-001",
+      "language": "python",
+      "kind": "bug",
+      "categories": [
+        "performance",
+        "concurrency"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 2,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": "Blocking call `requests.get` inside an async function"
+    },
+    {
+      "id": "py-clean-ffprobe-001",
+      "language": "python",
+      "kind": "clean",
+      "categories": [],
+      "detected": false,
+      "near_miss": false,
+      "findings": 2,
+      "false_positives": 2,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "py-clean-sortable-orders-001",
+      "language": "python",
+      "kind": "clean",
+      "categories": [],
+      "detected": false,
+      "near_miss": false,
+      "findings": 3,
+      "false_positives": 3,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "py-cmdi-001",
+      "language": "python",
+      "kind": "bug",
+      "categories": [
+        "injection"
+      ],
+      "detected": false,
+      "near_miss": true,
+      "findings": 2,
+      "false_positives": 2,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "py-date-month-001",
+      "language": "python",
+      "kind": "bug",
+      "categories": [
+        "edge_case",
+        "logic_error"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "py-money-split-001",
+      "language": "python",
+      "kind": "bug",
+      "categories": [
+        "logic_error",
+        "edge_case"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "py-n-plus-one-001",
+      "language": "python",
+      "kind": "bug",
+      "categories": [
+        "performance",
+        "database"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 2,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": "Database query inside a loop (N+1)"
+    },
+    {
+      "id": "py-none-deref-001",
+      "language": "python",
+      "kind": "bug",
+      "categories": [
+        "null_reference",
+        "error_handling",
+        "api_contract"
+      ],
+      "detected": false,
+      "near_miss": true,
+      "findings": 3,
+      "false_positives": 3,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "py-path-traversal-001",
+      "language": "python",
+      "kind": "bug",
+      "categories": [
+        "injection",
+        "auth_z"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 2,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": "User-controlled value used in a filesystem path (path traversal)"
+    },
+    {
+      "id": "py-pickle-001",
+      "language": "python",
+      "kind": "bug",
+      "categories": [
+        "injection",
+        "insecure_config"
+      ],
+      "detected": false,
+      "near_miss": true,
+      "findings": 1,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "py-random-token-001",
+      "language": "python",
+      "kind": "bug",
+      "categories": [
+        "auth_n",
+        "insecure_config"
+      ],
+      "detected": false,
+      "near_miss": true,
+      "findings": 1,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "py-sqli-001",
+      "language": "python",
+      "kind": "bug",
+      "categories": [
+        "injection",
+        "database"
+      ],
+      "detected": false,
+      "near_miss": true,
+      "findings": 2,
+      "false_positives": 2,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "py-swallowed-exception-001",
+      "language": "python",
+      "kind": "bug",
+      "categories": [
+        "error_handling",
+        "logic_error"
+      ],
+      "detected": false,
+      "near_miss": true,
+      "findings": 1,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "py-weak-hash-001",
+      "language": "python",
+      "kind": "bug",
+      "categories": [
+        "auth_n",
+        "insecure_config"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 3,
+      "false_positives": 2,
+      "error": null,
+      "matched_title": "Password hashed with a fast, broken hash (MD5/SHA-1)"
+    },
+    {
+      "id": "rs-clean-duration-parse-001",
+      "language": "rust",
+      "kind": "clean",
+      "categories": [],
+      "detected": false,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "rs-float-cents-001",
+      "language": "rust",
+      "kind": "bug",
+      "categories": [
+        "logic_error",
+        "edge_case"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 2,
+      "false_positives": 2,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "rs-mutex-await-001",
+      "language": "rust",
+      "kind": "bug",
+      "categories": [
+        "concurrency"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 2,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": "`std` lock guard `guard` held across `.await`"
+    },
+    {
+      "id": "rs-path-traversal-001",
+      "language": "rust",
+      "kind": "bug",
+      "categories": [
+        "injection",
+        "auth_z"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 2,
+      "false_positives": 2,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "rs-quadratic-dedupe-001",
+      "language": "rust",
+      "kind": "bug",
+      "categories": [
+        "performance"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "rs-unwrap-input-001",
+      "language": "rust",
+      "kind": "bug",
+      "categories": [
+        "error_handling",
+        "edge_case"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 2,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": "`unwrap()`/`expect()` on a fallible call can panic"
+    },
+    {
+      "id": "rs-usize-underflow-001",
+      "language": "rust",
+      "kind": "bug",
+      "categories": [
+        "edge_case",
+        "logic_error"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "ts-and-or-001",
+      "language": "typescript",
+      "kind": "bug",
+      "categories": [
+        "logic_error",
+        "edge_case"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "ts-authz-001",
+      "language": "typescript",
+      "kind": "bug",
+      "categories": [
+        "auth_z"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "ts-clean-money-format-001",
+      "language": "typescript",
+      "kind": "clean",
+      "categories": [],
+      "detected": false,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "ts-clean-project-patch-001",
+      "language": "typescript",
+      "kind": "clean",
+      "categories": [],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "ts-early-return-001",
+      "language": "typescript",
+      "kind": "bug",
+      "categories": [
+        "logic_error"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "ts-hardcoded-secret-001",
+      "language": "typescript",
+      "kind": "bug",
+      "categories": [
+        "secret_exposure"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "ts-null-find-001",
+      "language": "typescript",
+      "kind": "bug",
+      "categories": [
+        "null_reference",
+        "error_handling"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "ts-return-units-001",
+      "language": "typescript",
+      "kind": "bug",
+      "categories": [
+        "api_contract",
+        "regression"
+      ],
+      "detected": false,
+      "near_miss": true,
+      "findings": 4,
+      "false_positives": 4,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "ts-unbounded-cache-001",
+      "language": "typescript",
+      "kind": "bug",
+      "categories": [
+        "performance",
+        "resource_leak"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "ts-wrong-variable-001",
+      "language": "typescript",
+      "kind": "bug",
+      "categories": [
+        "logic_error"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 2,
+      "false_positives": 2,
+      "error": null,
+      "matched_title": null
+    }
+  ],
+  "findings": {
+    "go-body-leak-001": [
+      {
+        "path": "internal/plugins/registry.go",
+        "line": 27,
+        "end_line": 27,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "New function `FetchManifest` has no related tests"
+      }
+    ],
+    "go-clean-http-fetch-001": [
+      {
+        "path": "internal/plugins/registry.go",
+        "line": 34,
+        "end_line": 34,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "New function `FetchManifest` has no related tests"
+      }
+    ],
+    "go-clean-worker-pool-001": [
+      {
+        "path": "internal/pricing/fetch.go",
+        "line": 19,
+        "end_line": 19,
+        "category": "api_contract",
+        "severity": "low",
+        "title": "Public API `FetchAll` signature changed"
+      },
+      {
+        "path": "internal/pricing/fetch.go",
+        "line": 19,
+        "end_line": 19,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "Changed function `FetchAll` has no related tests"
+      },
+      {
+        "path": "internal/pricing/handler.go",
+        "line": 18,
+        "end_line": 18,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "Changed function `Handler` has no related tests"
+      }
+    ],
+    "go-cmdi-001": [
+      {
+        "path": "internal/importer/clone.go",
+        "line": 20,
+        "end_line": 20,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "Changed function `Clone` has no related tests"
+      }
+    ],
+    "go-inverted-condition-001": [
+      {
+        "path": "internal/httpx/ratelimit.go",
+        "line": 13,
+        "end_line": 13,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "Changed function `RateLimit` has no related tests"
+      }
+    ],
+    "go-lock-early-return-001": [
+      {
+        "path": "internal/inventory/store.go",
+        "line": 31,
+        "end_line": 31,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "Changed function `Reserve` has no related tests"
+      }
+    ],
+    "go-map-race-001": [
+      {
+        "path": "internal/pricing/fetch.go",
+        "line": 20,
+        "end_line": 20,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "Changed function `FetchAll` has no related tests"
+      }
+    ],
+    "go-tls-verify-001": [
+      {
+        "path": "internal/payments/client.go",
+        "line": 25,
+        "end_line": 25,
+        "category": "insecure_config",
+        "severity": "high",
+        "title": "TLS certificate verification is disabled"
+      },
+      {
+        "path": "internal/payments/client.go",
+        "line": 19,
+        "end_line": 19,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "Changed function `NewClient` has no related tests"
+      }
+    ],
+    "go-unchecked-error-001": [
+      {
+        "path": "internal/ledger/transfer.go",
+        "line": 17,
+        "end_line": 17,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "Changed function `Transfer` has no related tests"
+      }
+    ],
+    "java-clean-jdbc-dao-001": [
+      {
+        "path": "src/main/java/com/acme/billing/InvoiceController.java",
+        "line": 23,
+        "end_line": 23,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "3 changed functions in `InvoiceController.java` have no related tests"
+      },
+      {
+        "path": "src/main/java/com/acme/billing/InvoiceDao.java",
+        "line": 20,
+        "end_line": 20,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "4 changed functions in `InvoiceDao.java` have no related tests"
+      }
+    ],
+    "java-int-division-001": [
+      {
+        "path": "src/main/java/com/acme/onboarding/Checklist.java",
+        "line": 22,
+        "end_line": 22,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "New function `completionPercent` has no related tests"
+      },
+      {
+        "path": "src/main/java/com/acme/onboarding/ChecklistResponse.java",
+        "line": 7,
+        "end_line": 7,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "New function `from` has no related tests"
+      }
+    ],
+    "java-jdbc-leak-001": [
+      {
+        "path": "src/main/java/com/acme/billing/InvoiceDao.java",
+        "line": 33,
+        "end_line": 33,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "New function `findOverdue` has no related tests"
+      }
+    ],
+    "java-optional-get-001": [
+      {
+        "path": "src/main/java/com/acme/profiles/ProfileController.java",
+        "line": 16,
+        "end_line": 16,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "2 changed functions in `ProfileController.java` have no related tests"
+      },
+      {
+        "path": "src/main/java/com/acme/users/UserRepository.java",
+        "line": 13,
+        "end_line": 13,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "New function `findByHandleIgnoreCase` has no related tests"
+      }
+    ],
+    "java-swapped-args-001": [
+      {
+        "path": "src/main/java/com/acme/http/RetryPolicy.java",
+        "line": 10,
+        "end_line": 10,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "2 changed functions in `RetryPolicy.java` have no related tests"
+      }
+    ],
+    "java-unsynchronized-map-001": [
+      {
+        "path": "src/main/java/com/acme/stats/RequestStatsFilter.java",
+        "line": 16,
+        "end_line": 16,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "2 changed functions in `RequestStatsFilter.java` have no related tests"
+      },
+      {
+        "path": "src/main/java/com/acme/stats/RequestStats.java",
+        "line": 13,
+        "end_line": 13,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "2 changed functions in `RequestStats.java` have no related tests"
+      }
+    ],
+    "js-clean-comment-render-001": [
+      {
+        "path": "web/src/comments.js",
+        "line": 4,
+        "end_line": 4,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "3 changed functions in `comments.js` have no related tests"
+      }
+    ],
+    "js-clean-invites-001": [],
+    "js-cors-001": [],
+    "js-float-money-001": [],
+    "js-json-rename-001": [
+      {
+        "path": "web/src/profile.js",
+        "line": 11,
+        "end_line": 11,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "Changed function `renderProfileHeader` has no related tests"
+      }
+    ],
+    "js-jwt-001": [],
+    "js-missing-await-001": [],
+    "js-off-by-one-001": [],
+    "js-precedence-001": [
+      {
+        "path": "shop/checkout/total.js",
+        "line": 15,
+        "end_line": 15,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "2 changed functions in `total.js` have no related tests"
+      }
+    ],
+    "js-regex-anchor-001": [],
+    "js-ssrf-001": [],
+    "js-unhandled-rejection-001": [
+      {
+        "path": "server/routes/signup.js",
+        "line": 18,
+        "end_line": 18,
+        "category": "logic_error",
+        "severity": "low",
+        "title": "Async function `sendWelcomeEmail` is called without `await`"
+      }
+    ],
+    "js-xss-001": [
+      {
+        "path": "web/src/comments.js",
+        "line": 6,
+        "end_line": 6,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "2 changed functions in `comments.js` have no related tests"
+      }
+    ],
+    "py-api-contract-001": [
+      {
+        "path": "shop/cart_view.py",
+        "line": 11,
+        "end_line": 11,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "Changed function `cart_summary` has no related tests"
+      },
+      {
+        "path": "shop/invoice_view.py",
+        "line": 10,
+        "end_line": 10,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "Changed function `invoice_lines` has no related tests"
+      },
+      {
+        "path": "shop/money.py",
+        "line": 7,
+        "end_line": 7,
+        "category": "api_contract",
+        "severity": "low",
+        "title": "Public API `format_price` signature changed"
+      },
+      {
+        "path": "shop/money.py",
+        "line": 7,
+        "end_line": 7,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "Changed function `format_price` has no related tests"
+      }
+    ],
+    "py-blocking-async-001": [
+      {
+        "path": "api/profiles.py",
+        "line": 31,
+        "end_line": 31,
+        "category": "performance",
+        "severity": "medium",
+        "title": "Blocking call `requests.get` inside an async function"
+      },
+      {
+        "path": "api/profiles.py",
+        "line": 26,
+        "end_line": 26,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "New function `gravatar_profile` has no related tests"
+      }
+    ],
+    "py-clean-ffprobe-001": [
+      {
+        "path": "media/probe.py",
+        "line": 13,
+        "end_line": 13,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "New function `video_duration` has no related tests"
+      },
+      {
+        "path": "media/uploads.py",
+        "line": 21,
+        "end_line": 21,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "Changed function `store_upload` has no related tests"
+      }
+    ],
+    "py-clean-sortable-orders-001": [
+      {
+        "path": "shop/orders.py",
+        "line": 17,
+        "end_line": 17,
+        "category": "api_contract",
+        "severity": "low",
+        "title": "Public API `list_orders` signature changed"
+      },
+      {
+        "path": "shop/orders.py",
+        "line": 17,
+        "end_line": 17,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "Changed function `list_orders` has no related tests"
+      },
+      {
+        "path": "shop/views.py",
+        "line": 13,
+        "end_line": 13,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "Changed function `orders` has no related tests"
+      }
+    ],
+    "py-cmdi-001": [
+      {
+        "path": "deploy/repo_tools.py",
+        "line": 20,
+        "end_line": 20,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "New function `commit_log` has no related tests"
+      },
+      {
+        "path": "deploy/views.py",
+        "line": 18,
+        "end_line": 18,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "New function `commits` has no related tests"
+      }
+    ],
+    "py-date-month-001": [],
+    "py-money-split-001": [],
+    "py-n-plus-one-001": [
+      {
+        "path": "reports/orders_export.py",
+        "line": 19,
+        "end_line": 19,
+        "category": "performance",
+        "severity": "medium",
+        "title": "Database query inside a loop (N+1)"
+      },
+      {
+        "path": "reports/orders_export.py",
+        "line": 17,
+        "end_line": 17,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "Changed function `export_orders` has no related tests"
+      }
+    ],
+    "py-none-deref-001": [
+      {
+        "path": "accounts/auth.py",
+        "line": 12,
+        "end_line": 12,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "Changed function `login` has no related tests"
+      },
+      {
+        "path": "accounts/repository.py",
+        "line": 19,
+        "end_line": 19,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "2 changed functions in `repository.py` have no related tests"
+      },
+      {
+        "path": "accounts/repository.py",
+        "line": 21,
+        "end_line": 21,
+        "category": "api_contract",
+        "severity": "low",
+        "title": "Public API `find_by_email` signature changed"
+      }
+    ],
+    "py-path-traversal-001": [
+      {
+        "path": "app/exports.py",
+        "line": 20,
+        "end_line": 20,
+        "category": "injection",
+        "severity": "high",
+        "title": "User-controlled value used in a filesystem path (path traversal)"
+      },
+      {
+        "path": "app/exports.py",
+        "line": 13,
+        "end_line": 13,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "Changed function `download` has no related tests"
+      }
+    ],
+    "py-pickle-001": [
+      {
+        "path": "app/preferences.py",
+        "line": 21,
+        "end_line": 21,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "2 changed functions in `preferences.py` have no related tests"
+      }
+    ],
+    "py-random-token-001": [
+      {
+        "path": "accounts/reset.py",
+        "line": 17,
+        "end_line": 17,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "2 changed functions in `reset.py` have no related tests"
+      }
+    ],
+    "py-sqli-001": [
+      {
+        "path": "app/routes.py",
+        "line": 16,
+        "end_line": 16,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "New function `search` has no related tests"
+      },
+      {
+        "path": "app/users.py",
+        "line": 31,
+        "end_line": 31,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "New function `search_users` has no related tests"
+      }
+    ],
+    "py-swallowed-exception-001": [
+      {
+        "path": "jobs/payouts.py",
+        "line": 16,
+        "end_line": 16,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "Changed function `run_payouts` has no related tests"
+      }
+    ],
+    "py-weak-hash-001": [
+      {
+        "path": "accounts/passwords.py",
+        "line": 14,
+        "end_line": 14,
+        "category": "insecure_config",
+        "severity": "high",
+        "title": "Password hashed with a fast, broken hash (MD5/SHA-1)"
+      },
+      {
+        "path": "accounts/local_users.py",
+        "line": 8,
+        "end_line": 8,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "2 changed functions in `local_users.py` have no related tests"
+      },
+      {
+        "path": "accounts/passwords.py",
+        "line": 9,
+        "end_line": 9,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "2 changed functions in `passwords.py` have no related tests"
+      }
+    ],
+    "rs-clean-duration-parse-001": [
+      {
+        "path": "src/config/mod.rs",
+        "line": 20,
+        "end_line": 20,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "2 changed functions in `mod.rs` have no related tests"
+      }
+    ],
+    "rs-float-cents-001": [
+      {
+        "path": "src/money.rs",
+        "line": 29,
+        "end_line": 29,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "New function `from_f64` has no related tests"
+      },
+      {
+        "path": "src/routes/refunds.rs",
+        "line": 18,
+        "end_line": 18,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "New function `refund_amount` has no related tests"
+      }
+    ],
+    "rs-mutex-await-001": [
+      {
+        "path": "src/auth/token_cache.rs",
+        "line": 25,
+        "end_line": 31,
+        "category": "concurrency",
+        "severity": "high",
+        "title": "`std` lock guard `guard` held across `.await`"
+      },
+      {
+        "path": "src/auth/token_cache.rs",
+        "line": 24,
+        "end_line": 24,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "Changed function `token` has no related tests"
+      }
+    ],
+    "rs-path-traversal-001": [
+      {
+        "path": "src/router.rs",
+        "line": 11,
+        "end_line": 11,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "Changed function `build` has no related tests"
+      },
+      {
+        "path": "src/routes/attachments.rs",
+        "line": 18,
+        "end_line": 18,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "New function `get_attachment` has no related tests"
+      }
+    ],
+    "rs-quadratic-dedupe-001": [],
+    "rs-unwrap-input-001": [
+      {
+        "path": "src/routes/audit.rs",
+        "line": 15,
+        "end_line": 15,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "Changed function `list_events` has no related tests"
+      },
+      {
+        "path": "src/routes/audit.rs",
+        "line": 19,
+        "end_line": 19,
+        "category": "error_handling",
+        "severity": "low",
+        "title": "`unwrap()`/`expect()` on a fallible call can panic"
+      }
+    ],
+    "rs-usize-underflow-001": [
+      {
+        "path": "src/routes/logs.rs",
+        "line": 17,
+        "end_line": 17,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "New function `tail_logs` has no related tests"
+      }
+    ],
+    "ts-and-or-001": [
+      {
+        "path": "src/cart/validation.ts",
+        "line": 7,
+        "end_line": 7,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "New function `validateQuantity` has no related tests"
+      }
+    ],
+    "ts-authz-001": [],
+    "ts-clean-money-format-001": [
+      {
+        "path": "src/components/PriceTag.tsx",
+        "line": 9,
+        "end_line": 9,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "Changed function `PriceTag` has no related tests"
+      }
+    ],
+    "ts-clean-project-patch-001": [],
+    "ts-early-return-001": [
+      {
+        "path": "src/notifications/watchers.ts",
+        "line": 8,
+        "end_line": 8,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "Changed function `notifyWatchers` has no related tests"
+      }
+    ],
+    "ts-hardcoded-secret-001": [],
+    "ts-null-find-001": [],
+    "ts-return-units-001": [
+      {
+        "path": "src/cache.ts",
+        "line": 6,
+        "end_line": 6,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "2 changed functions in `cache.ts` have no related tests"
+      },
+      {
+        "path": "src/util/duration.ts",
+        "line": 7,
+        "end_line": 7,
+        "category": "api_contract",
+        "severity": "low",
+        "title": "Public API `parseDuration` signature changed"
+      },
+      {
+        "path": "src/util/duration.ts",
+        "line": 7,
+        "end_line": 7,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "Changed function `parseDuration` has no related tests"
+      },
+      {
+        "path": "src/webhooks/retry.ts",
+        "line": 6,
+        "end_line": 6,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "Changed function `scheduleRetry` has no related tests"
+      }
+    ],
+    "ts-unbounded-cache-001": [
+      {
+        "path": "src/ssr/pageCache.ts",
+        "line": 11,
+        "end_line": 11,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "2 changed functions in `pageCache.ts` have no related tests"
+      }
+    ],
+    "ts-wrong-variable-001": [
+      {
+        "path": "src/settings/resolve.ts",
+        "line": 21,
+        "end_line": 21,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "New function `resolveSettings` has no related tests"
+      },
+      {
+        "path": "src/settings/service.ts",
+        "line": 5,
+        "end_line": 5,
+        "category": "missing_tests",
+        "severity": "low",
+        "title": "2 changed functions in `service.ts` have no related tests"
+      }
+    ]
+  }
+}

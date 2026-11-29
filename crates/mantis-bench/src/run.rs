@@ -25,21 +25,32 @@ fn env(k: &str) -> Option<String> {
 
 impl Runner {
     /// Database: `DATABASE_URL`, else `MANTIS_TEST_DATABASE_URL`, else a
-    /// throwaway pgvector container (Testcontainers). Model keys and routing
-    /// come from the usual env vars; without keys every role uses the
-    /// deterministic mock provider (and the report says so).
-    pub async fn new(work: &Path) -> Result<Self> {
+    /// throwaway pgvector container (Testcontainers).
+    ///
+    /// Models are opt-in (`use_models`): by default every key is ignored and
+    /// every role runs on the deterministic mock provider, so a run never
+    /// spends money or quota by accident. With `use_models`, keys and routing
+    /// come from the usual env vars (`ANTHROPIC_API_KEY`, `GEMINI_API_KEY`,
+    /// `MANTIS_AI_ROUTING`).
+    pub async fn new(work: &Path, use_models: bool) -> Result<Self> {
         let url = match env("DATABASE_URL") {
             Some(u) => u,
             None => mantis_db::testing::database_url().await,
         };
         let mut cfg = AppConfig::for_tests(&url, work.join("data"));
         cfg.local_repo_roots = vec![work.to_path_buf()];
-        cfg.anthropic_api_key = mantis_server::config::Secret::new(env("ANTHROPIC_API_KEY").unwrap_or_default());
-        cfg.gemini_api_key = mantis_server::config::Secret::new(env("GEMINI_API_KEY").unwrap_or_default());
-        cfg.ai_routing = env("MANTIS_AI_ROUTING").map(Into::into);
-        if let Some(e) = env("MANTIS_EMBEDDINGS") {
-            cfg.embeddings.provider = e;
+        if use_models {
+            cfg.anthropic_api_key = mantis_server::config::Secret::new(env("ANTHROPIC_API_KEY").unwrap_or_default());
+            cfg.gemini_api_key = mantis_server::config::Secret::new(env("GEMINI_API_KEY").unwrap_or_default());
+            cfg.ai_routing = env("MANTIS_AI_ROUTING").map(Into::into);
+            if let Some(e) = env("MANTIS_EMBEDDINGS") {
+                cfg.embeddings.provider = e;
+            }
+        } else {
+            cfg.anthropic_api_key = mantis_server::config::Secret::new("");
+            cfg.gemini_api_key = mantis_server::config::Secret::new("");
+            cfg.ai_routing = None;
+            cfg.embeddings.provider = "hashing".into();
         }
         let db = mantis_db::Db::connect(&url, 10).await?;
         db.migrate().await?;

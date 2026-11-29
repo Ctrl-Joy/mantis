@@ -122,7 +122,15 @@ async fn main() -> Result<()> {
             let digest = case::cases_digest(&cases);
             let work = std::env::temp_dir().join(format!("mantis-bench-{}", std::process::id()));
             std::fs::create_dir_all(&work)?;
-            let runner = run::Runner::new(&work).await?;
+            let use_models = match args.opts.get("models").map(String::as_str) {
+                None | Some("mock") => false,
+                Some("env") => true,
+                Some(other) => bail!("--models must be `mock` (default) or `env`, not {other:?}"),
+            };
+            if use_models {
+                eprintln!("--models env: real model providers from the environment will be called (this can cost money)");
+            }
+            let runner = run::Runner::new(&work, use_models).await?;
             let started = chrono::Utc::now().to_rfc3339();
             let (mut results, mut findings, mut providers) = (Vec::new(), BTreeMap::new(), Vec::<String>::new());
             for (i, c) in cases.iter().enumerate() {
@@ -159,8 +167,11 @@ async fn main() -> Result<()> {
                 results.push(r);
                 findings.insert(c.id.clone(), fs);
             }
+            if !use_models {
+                providers = vec!["mock:deterministic".into()];
+            }
             providers.sort();
-            let mock_only = providers.is_empty() || providers.iter().all(|p| p.starts_with("mock:"));
+            let mock_only = !use_models || providers.iter().all(|p| p.starts_with("mock:"));
             let label =
                 args.opts.get("label").cloned().unwrap_or_else(|| {
                     format!("mantis-{}-{}", if mock_only { "mock" } else { "models" }, chrono::Utc::now().format("%Y%m%d"))
@@ -224,7 +235,8 @@ async fn main() -> Result<()> {
                 "mantis-bench — planted-bug benchmark for AI code reviewers\n\n\
                  validate [--cases DIR]                     check the case files\n\
                  generate --out DIR [--cases DIR]           write one git repo per case (main = base, pr = the change)\n\
-                 run [--cases DIR] [--out DIR] [--label N] [--only ID,..]   review every case with MANTIS and score it\n\
+                 run [--cases DIR] [--out DIR] [--label N] [--only ID,..] [--models mock|env]\n\
+                 \x20                                          review every case with MANTIS and score it (models: mock by default)\n\
                  score --findings F.json --tool NAME [--cases DIR] [--out DIR] [--label N]   score another tool's findings\n\n\
                  See bench/README.md."
             );
