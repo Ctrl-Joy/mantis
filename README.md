@@ -99,6 +99,20 @@ Borrowed, deliberately, from the best reviewers (sources in `docs/research/compe
   smaller PRs, ordered by the import graph, with `gt split --by-file` commands. `skipReviewAboveLines`
   (off by default) skips oversized PRs and asks for a split instead.
 
+## Screenshots
+
+From the fixture-backed UI (fake data; regenerate with `cd web && pnpm screenshots:docs`, then
+`python3 scripts/compress-screenshots.py docs/screenshots`).
+
+| | |
+|---|---|
+| ![Overview](docs/screenshots/overview.png) | ![Repositories](docs/screenshots/repositories.png) |
+| **Overview** of recent reviews and findings | **Repositories** connected to MANTIS |
+| ![Review with the Fix menu](docs/screenshots/review-fix-menu.png) | ![Large PR with a suggested split](docs/screenshots/pr-size-split.png) |
+| **A review**, with evidence and the *Fix* hand-off menu | **PR size**: the split suggestion for a large PR |
+| ![What MANTIS learned](docs/screenshots/repo-learning.png) | |
+| **Learning**: what 👍/👎 taught MANTIS for a repository | |
+
 ## Benchmark
 
 `bench/` is a reproducible benchmark of 60 pull requests (50 with one planted bug each, 10 clean) with a
