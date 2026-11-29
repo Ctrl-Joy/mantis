@@ -15,7 +15,10 @@ const PR_SUGGESTIONS = ["Explain this pull request in simple words", "What could
  * when it points at code the answer was grounded in (`sources`); anything else
  * is shown as unverified plain text, never as a link. */
 export function linkCitations(text: string, repoId: string, sources: ChatSource[]): string {
-  return text.replace(/\[`?([^\]\s`]+?)`?:(\d+)(?:-(\d+))?\](?!\()/g, (_m, path: string, a: string, b?: string) => {
+  // Code (fenced blocks, inline spans) is matched first and kept as is, so a quoted
+  // slice like `items[start:10]` is never taken for a citation.
+  return text.replace(/(```[\s\S]*?(?:```|$)|`[^`\n]*`)|\[`?([^\]\s`]+?)`?:(\d+)(?:-(\d+))?\](?!\()/g, (m, code: string | undefined, path: string, a: string, b?: string) => {
+    if (code) return m;
     const label = b && b !== a ? `${path}:${a}-${b}` : `${path}:${a}`;
     const [lo, hi] = [Number(a), Number(b ?? a)];
     // The whole cited range must lie inside one retrieved source.

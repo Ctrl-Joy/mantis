@@ -210,13 +210,26 @@ pub fn citations(text: &str) -> Vec<(String, u32, u32)> {
 /// Rewrite every `[path:a-b]` citation in one left-to-right pass with `f(path,
 /// a, b, raw, linked)`. A citation that is already a Markdown link
 /// (`[path:a-b](url)`) is passed whole as `raw` with `linked = true`, so it can
-/// be kept or replaced but is never linked twice.
+/// be kept or replaced but is never linked twice. Code (fenced blocks and
+/// inline spans) is copied unchanged, so a quoted slice like `items[start:10]`
+/// is never taken for a citation.
 pub fn rewrite_citations(text: &str, mut f: impl FnMut(&str, u32, u32, &str, bool) -> String) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(open) = rest.find('[') {
+    while let Some(open) = rest.find(['[', '`']) {
         out.push_str(&rest[..open]);
         let after = &rest[open..];
+        if after.starts_with('`') {
+            // Skip a code span: up to the closing ``` for a fence, else the next backtick on the line.
+            let len = if let Some(body) = after.strip_prefix("```") {
+                body.find("```").map(|e| e + 6).unwrap_or(after.len())
+            } else {
+                after.strip_prefix('`').and_then(|t| t.find(['`', '\n'])).map_or(after.len(), |e| e + 2).min(after.len())
+            };
+            out.push_str(&after[..len]);
+            rest = &after[len..];
+            continue;
+        }
         let Some(close) = after.find(']') else {
             out.push_str(after);
             return out;
@@ -253,7 +266,12 @@ pub fn drop_unsupported_citations(text: &str, hits: &[SearchHit]) -> String {
 
 /// Retrieved locations, marked `cited` when the answer cites an overlapping range.
 pub fn ground(hits: &[SearchHit], text: &str) -> Vec<Source> {
-    let cited = citations(text);
+    // Citations outside code only, as rewrite_citations sees them.
+    let mut cited = Vec::new();
+    rewrite_citations(text, |p, a, b, raw, _| {
+        cited.push((p.to_string(), a, b));
+        raw.to_string()
+    });
     let mut seen = HashSet::new();
     let mut out: Vec<Source> = hits
         .iter()
@@ -550,6 +568,10 @@ mod tests {
         let c = citations("Login is in [src/auth.rs:10-24] and [web/app.ts:7]; see [not a cite] or [x: y].");
         assert_eq!(c, vec![("src/auth.rs".into(), 10, 24), ("web/app.ts".into(), 7, 7)]);
         assert_eq!(citations("[`a/b.py`:30-12]"), vec![("a/b.py".into(), 12, 30)]);
+        // Quoted code is never a citation, inline or fenced.
+        let text = "Use `items[start:10]`:\n```py\nbuf[i:4]\n```\nsee [src/a.rs:3].";
+        let out = rewrite_citations(text, |p, a, _, _, _| format!("<{p}:{a}>"));
+        assert_eq!(out, "Use `items[start:10]`:\n```py\nbuf[i:4]\n```\nsee <src/a.rs:3>.");
     }
 
     #[test]
