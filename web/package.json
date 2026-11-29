@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "e2e": "playwright test",
-    "screenshots": "MANTIS_SCREENSHOTS=1 playwright test screenshots.spec.ts"
+    "screenshots": "MANTIS_SCREENSHOTS=1 playwright test screenshots.spec.ts",
+    "screenshots:docs": "MANTIS_DOC_SCREENSHOTS=1 playwright test docs-screenshots.spec.ts"
   },
   "dependencies": {
     "@fontsource/inter": "5.1.0",
