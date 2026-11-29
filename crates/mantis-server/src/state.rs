@@ -54,6 +54,7 @@ impl AppState {
             client_id: cfg.github.client_id.clone(),
             client_secret: Some(cfg.github.client_secret.expose().to_string()).filter(|s| !s.is_empty()),
             timeout_secs: 30,
+            retry: Default::default(),
         };
         let github_app = if cfg.github_app_configured() {
             match GitHubApp::new(gh_cfg.clone()) {

@@ -1,4 +1,4 @@
-use super::{error_from, http_client, net_err, GitHubApp, API_VERSION};
+use super::{http_client, net_err, GitHubApp, API_VERSION};
 use crate::*;
 use mantis_core::MantisError;
 use reqwest::Method;
@@ -22,6 +22,7 @@ pub struct GitHubProvider {
     api_base: String,
     http: reqwest::Client,
     auth: Auth,
+    retry: super::RetryPolicy,
 }
 
 impl std::fmt::Debug for GitHubProvider {
@@ -36,11 +37,29 @@ impl GitHubProvider {
     pub fn for_installation(app: Arc<GitHubApp>, installation_id: i64) -> Self {
         let api_base = app.config().api_base.clone();
         let http = http_client(app.config().timeout_secs).expect("http client");
-        Self { api_base, http, auth: Auth::Installation { app, installation_id } }
+        let retry = app.config().retry;
+        Self { api_base, http, auth: Auth::Installation { app, installation_id }, retry }
     }
 
     pub fn with_token(api_base: impl Into<String>, token: impl Into<String>) -> Result<Self> {
-        Ok(Self { api_base: api_base.into(), http: http_client(30)?, auth: Auth::Token(token.into()) })
+        Ok(Self { api_base: api_base.into(), http: http_client(30)?, auth: Auth::Token(token.into()), retry: Default::default() })
+    }
+
+    /// Override rate-limit waits / retries / write spacing.
+    pub fn with_retry_policy(mut self, retry: super::RetryPolicy) -> Self {
+        self.retry = retry;
+        self
+    }
+
+    /// Write-spacing key: one per installation (or token).
+    fn gate_key(&self) -> String {
+        match &self.auth {
+            Auth::Installation { installation_id, .. } => format!("{}#installation:{installation_id}", self.api_base),
+            Auth::Token(t) => {
+                use sha2::{Digest, Sha256};
+                format!("{}#token:{}", self.api_base, hex::encode(&Sha256::digest(t.as_bytes())[..6]))
+            }
+        }
     }
 
     async fn token(&self) -> Result<String> {
@@ -54,23 +73,22 @@ impl GitHubProvider {
         let url = if path.starts_with("http") { path.to_string() } else { format!("{}{}", self.api_base, path) };
         let mut req = self
             .http
-            .request(method, url)
+            .request(method.clone(), url)
             .bearer_auth(self.token().await?)
             .header("Accept", accept)
             .header("X-GitHub-Api-Version", API_VERSION);
         if let Some(b) = body {
             req = req.json(b);
         }
-        let resp = req.send().await.map_err(net_err)?;
-        if resp.status() == reqwest::StatusCode::UNAUTHORIZED {
-            if let Auth::Installation { app, installation_id } = &self.auth {
-                app.invalidate(*installation_id).await;
+        match super::ratelimit::send(req, &method, &self.gate_key(), &self.retry).await {
+            Err(MantisError::Unauthorized(m)) => {
+                if let Auth::Installation { app, installation_id } = &self.auth {
+                    app.invalidate(*installation_id).await;
+                }
+                Err(MantisError::Unauthorized(m))
             }
+            other => other,
         }
-        if !resp.status().is_success() {
-            return Err(error_from(resp).await);
-        }
-        Ok(resp)
     }
 
     /// GraphQL endpoint for `api_base` (`https://api.github.com/graphql`, or

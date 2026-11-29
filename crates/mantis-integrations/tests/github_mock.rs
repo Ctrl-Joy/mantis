@@ -170,6 +170,7 @@ fn cfg(base: &str) -> GitHubConfig {
         client_id: Some("cid".into()),
         client_secret: Some("csecret".into()),
         timeout_secs: 10,
+        retry: mantis_integrations::RetryPolicy { write_spacing: std::time::Duration::ZERO, ..Default::default() },
     }
 }
 
