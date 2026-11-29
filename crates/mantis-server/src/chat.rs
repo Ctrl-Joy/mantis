@@ -442,7 +442,9 @@ pub async fn answer_on_pull_request(state: &AppState, p: crate::jobs::AskPayload
         }
         Err(e) => {
             state.db.finish_chat_message(pending_id, "failed", "", &json!([]), &[], Some(&e.to_string()), None).await?;
-            format!("MANTIS could not answer this question right now ({e}). Try again in a few minutes.")
+            // The reply is public: keep internal error details in the logs and the stored message.
+            tracing::warn!(error = %e, repo = %repo.full_name(), "answering a PR question failed");
+            "MANTIS could not answer this question right now. Try again in a few minutes.".to_string()
         }
     };
     crate::jobs::enqueue_reply(state, reply(body)).await?;
