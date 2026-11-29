@@ -2,8 +2,11 @@
 //! and the REST-backed [`GitHubProvider`].
 
 mod provider;
+pub mod ratelimit;
 
 pub use provider::{extract_fingerprint, GitHubProvider, ReviewThread};
+pub use ratelimit::RetryPolicy;
+use reqwest::Method;
 
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use jsonwebtoken::{Algorithm, EncodingKey, Header};
@@ -28,6 +31,8 @@ pub struct GitHubConfig {
     pub client_id: Option<String>,
     pub client_secret: Option<String>,
     pub timeout_secs: u64,
+    /// Rate-limit waits, retries and write spacing for every request.
+    pub retry: RetryPolicy,
 }
 
 impl std::fmt::Debug for GitHubConfig {
@@ -53,6 +58,7 @@ impl Default for GitHubConfig {
             client_id: None,
             client_secret: None,
             timeout_secs: 30,
+            retry: RetryPolicy::default(),
         }
     }
 }
@@ -65,15 +71,13 @@ pub(crate) fn http_client(timeout_secs: u64) -> Result<reqwest::Client> {
         .map_err(|e| MantisError::Integration(format!("http client: {e}")))
 }
 
-/// Map a non-success GitHub response into a `MantisError`.
-pub(crate) async fn error_from(resp: reqwest::Response) -> MantisError {
-    let status = resp.status();
-    let text = resp.text().await.unwrap_or_default();
-    let msg = serde_json::from_str::<serde_json::Value>(&text)
+/// Map a non-success GitHub response (status + body) into a `MantisError`.
+pub(crate) fn error_from_parts(status: u16, text: &str) -> MantisError {
+    let msg = serde_json::from_str::<serde_json::Value>(text)
         .ok()
         .and_then(|v| v.get("message").and_then(|m| m.as_str()).map(str::to_string))
         .unwrap_or_else(|| text.chars().take(300).collect());
-    match status.as_u16() {
+    match status {
         401 => MantisError::Unauthorized(format!("github: {msg}")),
         403 => MantisError::Forbidden(format!("github: {msg}")),
         404 => MantisError::NotFound(format!("github: {msg}")),
@@ -171,13 +175,8 @@ impl GitHubApp {
             .post(url)
             .bearer_auth(self.app_jwt()?)
             .header("Accept", "application/vnd.github+json")
-            .header("X-GitHub-Api-Version", API_VERSION)
-            .send()
-            .await
-            .map_err(net_err)?;
-        if !resp.status().is_success() {
-            return Err(error_from(resp).await);
-        }
+            .header("X-GitHub-Api-Version", API_VERSION);
+        let resp = ratelimit::send(resp, &Method::POST, &format!("app:{}", self.cfg.api_base), &self.cfg.retry).await?;
         let t: TokenResp = resp.json().await.map_err(net_err)?;
         cache.insert(installation_id, CachedToken { token: t.token.clone(), expires_at: t.expires_at });
         Ok(t.token)
@@ -205,13 +204,8 @@ impl GitHubApp {
             .get(format!("{}/app/installations/{installation_id}", self.cfg.api_base))
             .bearer_auth(self.app_jwt()?)
             .header("Accept", "application/vnd.github+json")
-            .header("X-GitHub-Api-Version", API_VERSION)
-            .send()
-            .await
-            .map_err(net_err)?;
-        if !resp.status().is_success() {
-            return Err(error_from(resp).await);
-        }
+            .header("X-GitHub-Api-Version", API_VERSION);
+        let resp = ratelimit::send(resp, &Method::GET, &format!("app:{}", self.cfg.api_base), &self.cfg.retry).await?;
         let i: Inst = resp.json().await.map_err(net_err)?;
         Ok(InstallationInfo { id: i.id, account_login: i.account.login, account_type: i.account.kind })
     }
@@ -266,22 +260,15 @@ impl GitHubOAuth {
             error: Option<String>,
             error_description: Option<String>,
         }
-        let resp = self
-            .http
-            .post(format!("{}/login/oauth/access_token", self.cfg.web_base))
-            .header("Accept", "application/json")
-            .json(&serde_json::json!({
+        let resp = self.http.post(format!("{}/login/oauth/access_token", self.cfg.web_base)).header("Accept", "application/json").json(
+            &serde_json::json!({
                 "client_id": self.cfg.client_id,
                 "client_secret": self.cfg.client_secret,
                 "code": code,
                 "redirect_uri": redirect_uri,
-            }))
-            .send()
-            .await
-            .map_err(net_err)?;
-        if !resp.status().is_success() {
-            return Err(error_from(resp).await);
-        }
+            }),
+        );
+        let resp = ratelimit::send(resp, &Method::POST, &format!("oauth:{}", self.cfg.web_base), &self.cfg.retry).await?;
         let r: Resp = resp.json().await.map_err(net_err)?;
         match (r.access_token, r.error) {
             (Some(t), _) if !t.is_empty() => Ok(t),
@@ -298,13 +285,8 @@ impl GitHubOAuth {
             .get(format!("{}/user", self.cfg.api_base))
             .bearer_auth(token)
             .header("Accept", "application/vnd.github+json")
-            .header("X-GitHub-Api-Version", API_VERSION)
-            .send()
-            .await
-            .map_err(net_err)?;
-        if !resp.status().is_success() {
-            return Err(error_from(resp).await);
-        }
+            .header("X-GitHub-Api-Version", API_VERSION);
+        let resp = ratelimit::send(resp, &Method::GET, &format!("oauth:{}", self.cfg.api_base), &self.cfg.retry).await?;
         resp.json().await.map_err(net_err)
     }
 }
