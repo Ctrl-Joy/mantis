@@ -237,13 +237,15 @@ pub fn rewrite_citations(text: &str, mut f: impl FnMut(&str, u32, u32, &str, boo
 
 /// Keep only citations that fall inside retrieved code: any other one (linked
 /// or not) becomes plain text marked as unverified, so it is never a link.
+/// A kept citation loses any link target the model wrote, so the only URL a
+/// citation ever gets is the one MANTIS builds to the indexed code.
 pub fn drop_unsupported_citations(text: &str, hits: &[SearchHit]) -> String {
-    rewrite_citations(text, |path, a, b, raw, _linked| {
+    rewrite_citations(text, |path, a, b, _raw, _linked| {
         let ok = hits.iter().any(|h| h.location.path == path && h.location.lines.start <= a && h.location.lines.end >= b);
+        let lines = if a == b { a.to_string() } else { format!("{a}-{b}") };
         if ok {
-            raw.to_string()
+            format!("[{path}:{lines}]")
         } else {
-            let lines = if a == b { a.to_string() } else { format!("{a}-{b}") };
             format!("`{path}:{lines}` (not in the code MANTIS searched)")
         }
     })
@@ -334,7 +336,9 @@ pub async fn answer(
     }
     let text = resp.text.trim().to_string();
     // A reply that is still only a search request (even an empty one) is not an answer.
-    let text = if !is_search_only(&text) {
+    let text = if text.is_empty() {
+        "MANTIS could not produce an answer this time. Try asking again, or name a function, file or error message.".to_string()
+    } else if !is_search_only(&text) {
         drop_unsupported_citations(&text, &ctx.hits)
     } else {
         "MANTIS could not find enough code to answer this. Try naming a function, file or error message.".to_string()
@@ -643,11 +647,11 @@ mod tests {
         let hits = vec![hit("src/auth.rs", 1, 40)];
         let out = drop_unsupported_citations("Real [src/auth.rs:5-9], invented [src/made_up.rs:1-2].", &hits);
         assert_eq!(out, "Real [src/auth.rs:5-9], invented `src/made_up.rs:1-2` (not in the code MANTIS searched).");
-        // A model-written link is checked too, and a range must lie inside what was read.
+        // A model-written link is checked too and its URL is dropped; a range must lie inside what was read.
         let out = drop_unsupported_citations("[src/x.rs:1](http://evil) [src/auth.rs:30-60] [src/auth.rs:2](http://ok)", &hits);
         assert_eq!(
             out,
-            "`src/x.rs:1` (not in the code MANTIS searched) `src/auth.rs:30-60` (not in the code MANTIS searched) [src/auth.rs:2](http://ok)"
+            "`src/x.rs:1` (not in the code MANTIS searched) `src/auth.rs:30-60` (not in the code MANTIS searched) [src/auth.rs:2]"
         );
     }
 }
