@@ -127,10 +127,8 @@ async fn cached_repo_facts(state: &AppState, repo: &RepoRow) -> Option<String> {
 /// no facts; a README that cannot be read is left out. Either way the result is
 /// marked incomplete so the caller does not cache it.
 async fn repo_facts(state: &AppState, repo: &RepoRow) -> (Option<String>, bool) {
-    match repo_facts_inner(state, repo).await {
-        Ok(r) => r,
-        Err(()) => (None, false),
-    }
+    // `(None, false)` when the database could not be read.
+    repo_facts_inner(state, repo).await.unwrap_or_default()
 }
 
 async fn repo_facts_inner(state: &AppState, repo: &RepoRow) -> std::result::Result<(Option<String>, bool), ()> {
