@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, GitBranch, GitCommitHorizontal, Github, Play, Send, Square } from "lucide-react";
-import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { qk, useCancelReview, useDiff, usePostReview, usePull, usePullReviews, useRepo, useReview, useRunReview } from "@/api/hooks";
 import type { AgentKind, FindingRecord, ProgressEvent, Review } from "@/api/types";
@@ -9,9 +9,10 @@ import { MergeScoreBadge, MockBanner, Sha, StatusPill, TimeAgo } from "@/compone
 import { Badge, Button, ErrorState, InlineError, Page, Select, Skeleton, TabsContent, TabsList, TabsRoot, Tooltip } from "@/components/ui";
 import { useEventStream } from "@/hooks/useEventStream";
 import { cn, formatDuration, relativeTime } from "@/lib/format";
-import { initialLive, reduceLive, type ReviewLive } from "@/lib/reviewProgress";
+import type { ReviewLive } from "@/lib/reviewProgress";
 import { MERGE_SCORE_MEANING } from "@/lib/severity";
 import { StreamDot } from "@/components/LiveJobs";
+import { usePullWorkspaceStore } from "@/stores/pullWorkspace";
 import { SummaryTab } from "./SummaryTab";
 import { PullFilesTab } from "./PullFilesTab";
 import { AgentsTab } from "./AgentsTab";
@@ -71,14 +72,16 @@ export default function PullWorkspace() {
   );
 
   // ── live progress over SSE ──
-  const [live, dispatch] = useReducer((s: ReviewLive, a: ProgressEvent | "reset") => (a === "reset" ? initialLive : reduceLive(s, a)), initialLive);
-  useEffect(() => dispatch("reset"), [reviewId]);
+  const live = usePullWorkspaceStore((s) => s.live);
+  const resetLive = usePullWorkspaceStore((s) => s.resetLive);
+  const applyProgress = usePullWorkspaceStore((s) => s.applyProgress);
+  useEffect(() => resetLive(reviewId), [reviewId, resetLive]);
   const refreshTimer = useRef<number | null>(null);
   const stream = useEventStream<ProgressEvent>(
     running && reviewId ? `/api/reviews/${encodeURIComponent(reviewId)}/stream` : null,
     ({ data }) => {
-      if (!data || typeof data !== "object" || !("event" in data)) return;
-      dispatch(data);
+      if (!data || typeof data !== "object" || !("event" in data) || !reviewId) return;
+      applyProgress(reviewId, data);
       if (["task_finished", "completed", "failed", "stage"].includes(data.event) && refreshTimer.current === null) {
         refreshTimer.current = window.setTimeout(() => {
           refreshTimer.current = null;

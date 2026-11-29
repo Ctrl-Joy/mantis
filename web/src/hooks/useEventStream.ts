@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { resolveApiUrl } from "@/api/client";
 
 export type StreamStatus = "idle" | "connecting" | "open" | "reconnecting" | "closed";
 
@@ -87,7 +88,8 @@ export class EventStreamConnection<T = unknown> {
       return;
     }
     this.setStatus(this.attempts === 0 ? "connecting" : "reconnecting");
-    const es = new Impl(this.url, { withCredentials: true });
+    // Root-relative stream URLs ("/api/...") follow VITE_API_BASE_URL like fetches do.
+    const es = new Impl(resolveApiUrl(this.url), { withCredentials: true });
     this.es = es;
     es.onopen = () => {
       this.attempts = 0;

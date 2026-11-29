@@ -27,6 +27,7 @@ import { Badge, Kbd, Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, Menu
 import { useTheme } from "@/hooks/useTheme";
 import { isTypingTarget } from "@/hooks/useHotkeys";
 import { cn } from "@/lib/format";
+import { selectSidebarCollapsed, useLayoutStore } from "@/stores/layout";
 import { CommandPalette } from "./CommandPalette";
 
 const NAV: Array<{ to: string; label: string; icon: typeof LayoutDashboard; end?: boolean }> = [
@@ -42,37 +43,17 @@ const NAV: Array<{ to: string; label: string; icon: typeof LayoutDashboard; end?
   { to: "/settings", label: "Settings", icon: Settings },
 ];
 
-const COLLAPSE_KEY = "mantis.sidebar.collapsed";
-
 /** Wide screens: persisted preference (default expanded). Below 1200px: collapsed unless expanded this session. */
 function useCollapsed(): [boolean, (v: boolean) => void] {
-  const [widePref, setWidePref] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem(COLLAPSE_KEY) === "1";
-    } catch {
-      return false;
-    }
-  });
-  const [narrowExpanded, setNarrowExpanded] = useState(false);
   const [narrow, setNarrow] = useState(() => typeof window !== "undefined" && window.innerWidth < 1200);
   useEffect(() => {
     const fn = () => setNarrow(window.innerWidth < 1200);
     window.addEventListener("resize", fn);
     return () => window.removeEventListener("resize", fn);
   }, []);
-  const collapsed = narrow ? !narrowExpanded : widePref;
-  const set = (v: boolean) => {
-    if (narrow) setNarrowExpanded(!v);
-    else {
-      setWidePref(v);
-      try {
-        localStorage.setItem(COLLAPSE_KEY, v ? "1" : "0");
-      } catch {
-        /* ignore */
-      }
-    }
-  };
-  return [collapsed, set];
+  const collapsed = useLayoutStore((s) => selectSidebarCollapsed(s, narrow));
+  const setCollapsed = useLayoutStore((s) => s.setSidebarCollapsed);
+  return [collapsed, (v: boolean) => setCollapsed(v, narrow)];
 }
 
 export function AppShell({ me, children }: { me: Me; children: ReactNode }) {

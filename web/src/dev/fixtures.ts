@@ -1,6 +1,6 @@
 /**
- * FAKE FIXTURE DATA — for vitest unit tests and the Playwright smoke script
- * (e2e/smoke.mjs) ONLY. Nothing in the application imports this module, and a
+ * FAKE FIXTURE DATA — for vitest unit tests and the Playwright suite
+ * (e2e/*.spec.ts via e2e/support.ts) ONLY. Nothing in the application imports this module, and a
  * unit test (src/test/no-fixtures-in-app.test.ts) enforces that, so it can
  * never reach the production bundle. Every name here is invented.
  */
@@ -545,7 +545,7 @@ export const knowledge: KnowledgeDoc[] = [
 
 export const settings = { strictness: "medium", maxComments: 25 };
 
-/** Resolves a fake API response for the smoke script. Returns null for unknown routes. */
+/** Resolves a fake API response for the Playwright suite. Returns null for unknown routes. */
 export function resolveFixture(method: string, pathname: string, search: URLSearchParams): { status: number; body: unknown } | null {
   const p = pathname.replace(/^\/api/, "");
   const ok = (body: unknown) => ({ status: 200, body });

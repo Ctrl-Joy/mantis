@@ -2,16 +2,16 @@ import type { UseQueryResult } from "@tanstack/react-query";
 import { ChevronDown, ChevronUp, FileDiff as FileDiffIcon, FileMinus, FilePen, FilePlus, FileSymlink } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ChangeSet, FileDiff, FindingRecord, PullRequest, Review } from "@/api/types";
-import { DiffViewer, type DiffMode } from "@/components/diff/DiffViewer";
+import { DiffViewer } from "@/components/diff/DiffViewer";
 import { FileTree } from "@/components/FileTree";
 import { SeverityDot } from "@/components/domain";
 import { EmptyState, ErrorState, IconButton, Input, Kbd, Segmented, SkeletonRows } from "@/components/ui";
 import { useHotkeys } from "@/hooks/useHotkeys";
+import { usePullWorkspaceStore } from "@/stores/pullWorkspace";
 import { cn } from "@/lib/format";
 import { countBySeverity, sortFindings } from "@/lib/severity";
 import { SEVERITIES } from "@/api/types";
 
-const MODE_KEY = "mantis.diff.mode";
 const CHANGE_ICON = { added: FilePlus, deleted: FileMinus, modified: FilePen, renamed: FileSymlink } as const;
 const CHANGE_COLOR = { added: "text-accent", deleted: "text-sev-critical", modified: "text-sev-medium", renamed: "text-sev-low" } as const;
 
@@ -23,21 +23,8 @@ export function orderFindings(files: readonly FileDiff[], findings: readonly Fin
 
 export function PullFilesTab({ pr, diff, review, findings, focusedFinding, setFocusedFinding, onOpenTestRun }: { pr: PullRequest; diff: UseQueryResult<ChangeSet>; review: Review | undefined; findings: FindingRecord[]; focusedFinding: string | null; setFocusedFinding: (id: string | null) => void; onOpenTestRun: (id: string) => void }) {
   const files = useMemo(() => diff.data?.files ?? [], [diff.data]);
-  const [mode, setModeState] = useState<DiffMode>(() => {
-    try {
-      return localStorage.getItem(MODE_KEY) === "split" ? "split" : "unified";
-    } catch {
-      return "unified";
-    }
-  });
-  const setMode = (m: DiffMode) => {
-    setModeState(m);
-    try {
-      localStorage.setItem(MODE_KEY, m);
-    } catch {
-      /* ignore */
-    }
-  };
+  const mode = usePullWorkspaceStore((s) => s.diffMode);
+  const setMode = usePullWorkspaceStore((s) => s.setDiffMode);
   const [selected, setSelected] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
   const ordered = useMemo(() => orderFindings(files, findings), [files, findings]);
