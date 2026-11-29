@@ -365,6 +365,68 @@ async fn pr_second(db: &Db, repo: Uuid) -> mantis_db::PullRequestRow {
 }
 
 #[tokio::test]
+async fn reset_learning_clears_feedback_and_learned_rules_by_scope() {
+    use mantis_db::findings::{LearningReset, LearningResetScope};
+    let db = db().await;
+    let (org, repo) = org_repo(&db).await;
+    let (_, other) = org_repo(&db).await;
+    let pr = pr(&db, repo.id).await;
+    let other_pr = pr_second(&db, other.id).await;
+    let r = db.create_review(pr.id, repo.id, &pr.head_sha, &pr.base_sha, "manual").await.unwrap();
+    let a = finding("Naming nit", FindingCategory::Style, Severity::Low, FindingStatus::Open);
+    db.insert_findings(r.id, pr.id, repo.id, std::slice::from_ref(&a)).await.unwrap();
+    let ro = db.create_review(other_pr.id, other.id, &other_pr.head_sha, &other_pr.base_sha, "manual").await.unwrap();
+    let o = finding("Naming nit", FindingCategory::Style, Severity::Low, FindingStatus::Open);
+    db.insert_findings(ro.id, other_pr.id, other.id, std::slice::from_ref(&o)).await.unwrap();
+
+    for who in ["dan", "erin"] {
+        db.add_feedback(a.id.0, None, Some(who), "downvote", Some("too picky")).await.unwrap();
+        db.add_feedback(o.id.0, None, Some(who), "downvote", None).await.unwrap();
+    }
+    db.increment_learning(repo.id, "style", 3, 0, 0, 0).await.unwrap();
+    assert_eq!(db.suppressed_categories(repo.id).await.unwrap(), vec![FindingCategory::Style]);
+    assert_eq!(db.feedback_tuning(repo.id).await.unwrap().rejected.len(), 1);
+
+    let rule = |text: &str, origin: &str| NewRule {
+        org_id: org,
+        repo_id: Some(repo.id),
+        text: text.into(),
+        scope: vec![],
+        severity: Severity::Medium,
+        enabled: true,
+        origin: origin.into(),
+        created_by: None,
+    };
+    db.create_rule(&rule("Prefer Result over panics", "learned")).await.unwrap();
+    db.create_rule(&rule("Team rule from the UI", "user")).await.unwrap();
+
+    // default scope: feedback and counters only
+    let n = db.reset_learning(repo.id, LearningResetScope::Feedback).await.unwrap();
+    assert_eq!(n, LearningReset { feedback: 2, stats: 1, rules: 0 });
+    assert!(db.learning_stats(repo.id).await.unwrap().is_empty());
+    assert!(db.suppressed_categories(repo.id).await.unwrap().is_empty());
+    assert!(db.feedback_tuning(repo.id).await.unwrap().rejected.is_empty());
+    assert!(db.list_feedback(a.id.0).await.unwrap().is_empty());
+    assert_eq!(db.get_finding(a.id.0).await.unwrap().status, "open", "findings themselves are kept");
+    assert_eq!(db.list_rules(org, Some(repo.id)).await.unwrap().iter().filter(|r| r.repo_id == Some(repo.id)).count(), 2);
+    // another repository's learning is untouched
+    assert_eq!(db.list_feedback(o.id.0).await.unwrap().len(), 2);
+    assert_eq!(db.feedback_tuning(other.id).await.unwrap().rejected.len(), 1);
+
+    // rules: only `@mantis remember` rules go
+    let n = db.reset_learning(repo.id, LearningResetScope::Rules).await.unwrap();
+    assert_eq!(n, LearningReset { feedback: 0, stats: 0, rules: 1 });
+    let left: Vec<String> =
+        db.list_rules(org, Some(repo.id)).await.unwrap().into_iter().filter(|r| r.repo_id == Some(repo.id)).map(|r| r.origin).collect();
+    assert_eq!(left, vec!["user".to_string()]);
+
+    // all on an already-reset repository is a no-op
+    assert_eq!(db.reset_learning(repo.id, LearningResetScope::All).await.unwrap(), LearningReset::default());
+    assert_eq!(LearningResetScope::parse("all"), Some(LearningResetScope::All));
+    assert_eq!(LearningResetScope::parse("votes"), None);
+}
+
+#[tokio::test]
 async fn rules_webhooks_tasks_testruns() {
     let db = db().await;
     let (org, repo) = org_repo(&db).await;

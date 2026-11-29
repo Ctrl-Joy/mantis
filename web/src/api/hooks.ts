@@ -19,6 +19,8 @@ import type {
   IntegrationsResponse,
   Job,
   KnowledgeDoc,
+  LearningResetResult,
+  LearningResetScope,
   LocalPullRequest,
   Me,
   Member,
@@ -144,6 +146,14 @@ export function useDeleteRepo() {
   return useMutation({
     mutationFn: (id: string) => api.del<unknown>(`/repos/${enc(id)}`),
     onSuccess: () => inv(qk.repos),
+  });
+}
+export function useResetLearning() {
+  const inv = useInvalidate();
+  return useMutation({
+    mutationFn: ({ id, scope }: { id: string; scope: LearningResetScope }) =>
+      api.del<LearningResetResult>(`/repos/${enc(id)}/learning?scope=${scope}`),
+    onSuccess: (_r, v) => inv(qk.repo(v.id), qk.rules(v.id), qk.rules()),
   });
 }
 export function useReindex() {

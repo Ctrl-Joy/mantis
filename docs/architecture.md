@@ -100,6 +100,7 @@ GET  /auth/me | POST /auth/dev-login | POST /auth/logout | GET /auth/github/logi
 GET  /org | PATCH /org | GET /org/members | POST /org/members | PATCH|DELETE /org/members/:user_id
 GET  /repos | POST /repos {provider:"local",path} | {provider:"github",owner,name} | {provider:"gitlab"|"bitbucket",owner,name,token}
 GET  /repos/:id | DELETE /repos/:id | PATCH /repos/:id/settings
+DELETE /repos/:id/learning?scope=feedback|rules|all   (admin; forget votes/counters, `@mantis remember` rules, or both)
 POST /repos/:id/index {mode?} | GET /repos/:id/index-runs
 GET  /repos/:id/tree | /repos/:id/file?path= | /repos/:id/symbols?q=&path= | /repos/:id/graph?path=|symbol=&depth= | /repos/:id/search?q=
 GET  /repos/:id/branches | POST /repos/:id/pulls/local {base,head,title,body}    (review two local branches; no GitHub needed)

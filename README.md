@@ -89,7 +89,8 @@ Borrowed, deliberately, from the best reviewers (sources in `docs/research/compe
   not raised again. Reply to say why, and the reason is shown to the agents. 👍'd kinds of comment get a
   lower confidence bar. A category that is ignored 3+ times or net-downvoted is muted. Critical findings and
   logic/security issues always surface. Each summary says how many comments feedback hid, and the repo page
-  shows what MANTIS learned. `@mantis remember <rule>` adds a team rule.
+  shows what MANTIS learned. `@mantis remember <rule>` adds a team rule. Admins can reset what was learned
+  from the repo's Learning tab (or `DELETE /api/repos/:id/learning`), optionally including remembered rules.
 - **One click from comment to fix (Cursor Bugbot).** Every comment has *Fix in Cursor* (a prompt deeplink;
   Cursor asks before running it) and *Fix with your agent* (MANTIS page: copy the prompt or a
   `claude '<prompt>'` command, or download a `git apply`-able patch). The summary has *Fix all in Cursor*.

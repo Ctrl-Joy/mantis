@@ -10,7 +10,7 @@ mod webhooks;
 
 use crate::{auth, auth::Auth, error::ApiResult, state::AppState};
 use axum::{
-    routing::{get, patch, post},
+    routing::{delete, get, patch, post},
     Router,
 };
 use mantis_db::{PullRequestRow, RepoRow, ReviewRow};
@@ -33,6 +33,7 @@ pub fn router() -> Router<AppState> {
         .route("/repos", get(code::list_repos).post(code::create_repo))
         .route("/repos/{id}", get(code::get_repo).delete(code::delete_repo))
         .route("/repos/{id}/settings", patch(code::patch_repo_settings))
+        .route("/repos/{id}/learning", delete(code::reset_learning))
         .route("/repos/{id}/index", post(code::start_index))
         .route("/repos/{id}/index-runs", get(code::index_runs))
         .route("/repos/{id}/index/stream", get(sse::index_stream))

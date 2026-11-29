@@ -63,6 +63,10 @@ pub fn index_mode(v: &str) -> Result<(), ValidationError> {
     one_of(v, &["full", "incremental"], "index_mode")
 }
 
+pub fn learning_reset_scope(v: &str) -> Result<(), ValidationError> {
+    one_of(v, &["feedback", "rules", "all"], "learning_reset_scope")
+}
+
 pub fn role(v: &str) -> Result<(), ValidationError> {
     one_of(v, &["owner", "admin", "member", "viewer"], "role")
 }

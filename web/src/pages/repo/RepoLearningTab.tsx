@@ -1,9 +1,11 @@
-import { Brain, ShieldCheck, ThumbsDown, ThumbsUp, VolumeX } from "lucide-react";
+import { Brain, RotateCcw, ShieldCheck, ThumbsDown, ThumbsUp, VolumeX } from "lucide-react";
+import { useState } from "react";
 import { Link } from "react-router-dom";
-import type { FeedbackExample, LearningStat, RepositoryDetail } from "@/api/types";
+import { useMe, useResetLearning } from "@/api/hooks";
+import type { FeedbackExample, LearningResetResult, LearningStat, RepositoryDetail } from "@/api/types";
 import { PathLine } from "@/components/domain";
 import { InlineCodeText } from "@/components/PrSize";
-import { Badge, EmptyState, Page, Panel, Stat, StatStrip, Tooltip } from "@/components/ui";
+import { Badge, Button, ConfirmDialog, EmptyState, Page, Panel, Stat, StatStrip, Tooltip } from "@/components/ui";
 import { formatNumber, formatPercent } from "@/lib/format";
 import { addressedRate, categoryState, suppressionReason, SUPPRESSION_RULE } from "@/lib/learning";
 import { categoryLabel } from "@/lib/severity";
@@ -32,6 +34,57 @@ function ExampleTable({ rows, empty, kind }: { rows: FeedbackExample[]; empty: s
         ))}
       </tbody>
     </table>
+  );
+}
+
+function resetSummary(r: LearningResetResult): string {
+  const parts = [`${formatNumber(r.removed.feedback)} feedback ${r.removed.feedback === 1 ? "entry" : "entries"}`, `${formatNumber(r.removed.stats)} category ${r.removed.stats === 1 ? "counter" : "counters"}`];
+  if (r.scope !== "feedback") parts.push(`${formatNumber(r.removed.rules)} remembered ${r.removed.rules === 1 ? "rule" : "rules"}`);
+  return `Removed ${parts.join(", ")}.`;
+}
+
+/** Admin-only: forget the votes and counters (and optionally `@mantis remember` rules) for this repository. */
+export function ResetLearningPanel({ repo }: { repo: Pick<RepositoryDetail, "id" | "owner" | "name"> }) {
+  const me = useMe();
+  const reset = useResetLearning();
+  const [open, setOpen] = useState(false);
+  const [withRules, setWithRules] = useState(false);
+  const isAdmin = me.data?.role === "owner" || me.data?.role === "admin";
+  const button = (
+    <Button variant="danger" icon={<RotateCcw className="h-4 w-4" />} disabled={!isAdmin} onClick={() => { reset.reset(); setWithRules(false); setOpen(true); }}>
+      Reset what MANTIS learned
+    </Button>
+  );
+  return (
+    <Panel title={<span className="inline-flex items-center gap-2"><RotateCcw className="h-4 w-4" />Start over</span>}>
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+        <p className="max-w-2xl text-sm text-fg-muted">
+          Forget every 👍/👎, reply and addressed/dismissed mark on this repository's comments, and the per-category counters. Muted categories come back and the next review starts fresh.
+          Comments and their status stay.
+        </p>
+        {isAdmin ? button : <Tooltip content="Only owners and admins can reset learning"><span tabIndex={0}>{button}</span></Tooltip>}
+      </div>
+      {reset.data && <p role="status" className="border-t border-border bg-subtle px-4 py-2 text-xs text-fg-muted">{resetSummary(reset.data)}</p>}
+      <ConfirmDialog
+        open={open}
+        onOpenChange={setOpen}
+        danger
+        title="Reset what MANTIS learned"
+        confirmLabel="Reset"
+        loading={reset.isPending}
+        error={reset.error}
+        description={
+          <div className="space-y-3">
+            <p>Forget all feedback MANTIS learned from on <b className="text-fg">{repo.owner}/{repo.name}</b>? This can't be undone.</p>
+            <label className="flex items-start gap-2 text-fg">
+              <input type="checkbox" className="mt-0.5" checked={withRules} onChange={(e) => setWithRules(e.target.checked)} />
+              <span>Also delete rules added with <code className="font-mono">@mantis remember</code> (rules written on the Rules page are kept)</span>
+            </label>
+          </div>
+        }
+        onConfirm={() => reset.mutate({ id: repo.id, scope: withRules ? "all" : "feedback" }, { onSuccess: () => setOpen(false) })}
+      />
+    </Panel>
   );
 }
 
@@ -136,6 +189,8 @@ export function RepoLearningTab({ repo }: { repo: RepositoryDetail }) {
           </table>
         )}
       </Panel>
+
+      <ResetLearningPanel repo={repo} />
     </Page>
   );
 }
