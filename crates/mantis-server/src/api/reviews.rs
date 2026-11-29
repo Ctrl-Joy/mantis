@@ -153,8 +153,8 @@ pub async fn cancel_review(State(state): State<AppState>, auth: Auth, Path(id): 
 pub async fn post_review(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>) -> ApiResult<(StatusCode, Json<Value>)> {
     auth.require(Role::Member)?;
     let (review, repo) = review_for(&state, &auth, id).await?;
-    if repo.provider != "github" {
-        return Err(ApiError::invalid("posting is only available for GitHub repositories"));
+    if !matches!(repo.provider.as_str(), "github" | "gitlab" | "bitbucket") {
+        return Err(ApiError::invalid("posting is only available for GitHub, GitLab and Bitbucket repositories"));
     }
     if review.status != "succeeded" {
         return Err(ApiError::conflict("review has not finished successfully"));

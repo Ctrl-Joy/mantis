@@ -29,6 +29,32 @@ GitHub → Settings → Developer settings → GitHub Apps → New GitHub App:
 - Create → note **App ID** and **slug**; generate a **private key** → save as `deploy/secrets/github-app.pem` (never commit it); create an OAuth **client secret** → `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET`.
 - Install the App on the repositories to review, then `docker compose ... up -d` again to load the settings. Open a PR: MANTIS reacts 👀, reviews, posts a summary + inline comments.
 
+## GitLab (gitlab.com or self-managed)
+| Variable | Default | Meaning |
+|---|---|---|
+| `GITLAB_URL` | `https://gitlab.com` | Instance root; the API is `$GITLAB_URL/api/v4` and clones use `$GITLAB_URL/<namespace>/<project>.git`. |
+| `GITLAB_WEBHOOK_SECRET` | — | Compared (constant time) with `X-Gitlab-Token`. GitLab webhooks are rejected with 403 while unset. |
+
+1. Create a **project access token** (or a group / personal token) with role *Developer* and scopes `api` + `read_repository`. The token's bot user is the author of MANTIS comments.
+2. Connect the project: `POST /api/repos {"provider":"gitlab","owner":"group/subgroup","name":"project","token":"glpat-…"}`. MANTIS checks the token can read the project, stores it encrypted (AES-GCM with `MANTIS_SECRET_KEY`), and indexes the repository. Re-posting the same repository replaces its token; deleting the repository deletes the token.
+3. Project → Settings → Webhooks: URL `MANTIS_PUBLIC_URL/api/webhooks/gitlab`, **Secret token** = `GITLAB_WEBHOOK_SECRET`, triggers **Merge request events** and **Comments**.
+
+Merge requests are reviewed on open/reopen, when marked ready, and on new commits (`triggerOnUpdates`); `@mantis review` / `re-review` / `help` / `remember` work in MR comments. The summary is an MR note updated in place, inline comments are diff discussions, the result is a commit status named *MANTIS review*, fixed findings' discussions are resolved (`resolveFixedThreads`), and 👍/👎 award emoji on inline comments are polled as feedback.
+
+## Bitbucket Cloud
+| Variable | Default | Meaning |
+|---|---|---|
+| `BITBUCKET_API_URL` | `https://api.bitbucket.org/2.0` | REST base. |
+| `BITBUCKET_WEBHOOK_SECRET` | — | HMAC-SHA256 key for `X-Hub-Signature`. When set, unsigned or mis-signed deliveries get 401. When unset, deliveries are accepted unsigned (a warning is logged) — set it. Reviews are always re-read from the API with the stored token, never taken from the payload. |
+
+1. Create a **repository access token** (or workspace / app token) with *Repositories: Read* and *Pull requests: Write* (add *Repositories: Write* if posting build statuses is refused; this has not been verified against a live account).
+2. Connect: `POST /api/repos {"provider":"bitbucket","owner":"<workspace>","name":"<repo_slug>","token":"…"}` (stored encrypted, as above). Git uses the token as `x-token-auth` over HTTPS.
+3. Repository settings → Webhooks: URL `MANTIS_PUBLIC_URL/api/webhooks/bitbucket`, **Secret** = `BITBUCKET_WEBHOOK_SECRET`, triggers *Pull request: Created, Updated, Comment created* (optionally *Merged, Declined* to keep PR state current).
+
+Summaries are PR comments updated in place, inline comments use `inline: {path, to}`, the result is a commit build status keyed `MANTIS-REVIEW`, and fixed findings' comment threads are resolved. Bitbucket has no reactions API, so 👍/👎 feedback is not collected there (replies to MANTIS inline comments are). PRs from forks are not fetched (only the repository's own branches are cloned).
+
+Tokens are only ever sent in HTTP headers (`PRIVATE-TOKEN` / `Authorization: Bearer` for the APIs, `http.extraHeader` through `GIT_CONFIG_*` env for git) — never in argv, clone URLs or logs. All provider requests share GitHub's rate-limit handling (`Retry-After`, `RateLimit-Reset`/`X-RateLimit-Reset`, 5xx retries for idempotent requests only).
+
 ## Split option: frontend on Vercel, backend on a Docker host
 **Frontend (Vercel).** Import the repository with root directory `web/` (`web/vercel.json` sets the Vite
 build, SPA fallback and asset caching). Replace `https://mantis-api.example.com` in `web/vercel.json` with

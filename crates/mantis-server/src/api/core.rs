@@ -176,9 +176,33 @@ pub async fn integrations(State(state): State<AppState>, auth: Auth) -> ApiResul
         "webhook_url": format!("{}/api/webhooks/github", state.cfg.public_url),
         "webhook_secret_configured": !state.cfg.github.webhook_secret.is_empty(),
         "local": {"supported": true, "allowed_roots": state.cfg.local_repo_roots},
-        "gitlab": {"supported": false},
-        "bitbucket": {"supported": false},
+        "gitlab": {
+            "supported": true,
+            "url": state.cfg.gitlab.url,
+            "webhook_url": format!("{}/api/webhooks/gitlab", state.cfg.public_url),
+            "webhook_secret_configured": !state.cfg.gitlab.webhook_secret.is_empty(),
+            "connections": token_connections(&state, auth.org_id(), "gitlab").await?,
+        },
+        "bitbucket": {
+            "supported": true,
+            "api_url": state.cfg.bitbucket.api_url,
+            "webhook_url": format!("{}/api/webhooks/bitbucket", state.cfg.public_url),
+            "webhook_secret_configured": !state.cfg.bitbucket.webhook_secret.is_empty(),
+            "connections": token_connections(&state, auth.org_id(), "bitbucket").await?,
+        },
     })))
+}
+
+/// Token-connected repositories of a provider (never the token itself).
+async fn token_connections(state: &AppState, org_id: uuid::Uuid, provider: &str) -> ApiResult<Vec<Value>> {
+    let mut out = Vec::new();
+    for i in state.db.list_integrations(org_id).await?.into_iter().filter(|i| i.provider == provider) {
+        let has_token = state.db.get_integration_credential(i.id).await?.is_some();
+        out.push(
+            json!({"id": i.id, "repository": i.external_id, "status": i.status, "token_configured": has_token, "created_at": i.created_at}),
+        );
+    }
+    Ok(out)
 }
 
 /// Effective org-level review settings (camelCase `ReviewConfig`).

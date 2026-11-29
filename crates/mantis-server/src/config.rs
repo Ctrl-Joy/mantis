@@ -54,6 +54,24 @@ pub struct GitHubSettings {
     pub web_base: String,
 }
 
+/// GitLab (gitlab.com or self-managed). Tokens are per repository (stored encrypted).
+#[derive(Debug, Clone)]
+pub struct GitLabSettings {
+    /// Instance root, default `https://gitlab.com`.
+    pub url: String,
+    /// Compared with `X-Gitlab-Token`; GitLab webhooks are rejected while unset.
+    pub webhook_secret: Secret,
+}
+
+/// Bitbucket Cloud. Tokens are per repository (stored encrypted).
+#[derive(Debug, Clone)]
+pub struct BitbucketSettings {
+    /// REST base, default `https://api.bitbucket.org/2.0`.
+    pub api_url: String,
+    /// HMAC key for `X-Hub-Signature`; when unset, deliveries are accepted unsigned.
+    pub webhook_secret: Secret,
+}
+
 #[derive(Debug, Clone)]
 pub struct SandboxSettings {
     pub enabled: bool,
@@ -94,6 +112,8 @@ pub struct AppConfig {
     pub cookie_secure: bool,
     pub session_ttl_hours: i64,
     pub github: GitHubSettings,
+    pub gitlab: GitLabSettings,
+    pub bitbucket: BitbucketSettings,
     pub bot_handle: String,
     pub anthropic_api_key: Secret,
     pub gemini_api_key: Secret,
@@ -196,6 +216,17 @@ impl AppConfig {
                 api_base: var("GITHUB_API_URL").unwrap_or_else(|| "https://api.github.com".into()),
                 web_base: var("GITHUB_WEB_URL").unwrap_or_else(|| "https://github.com".into()),
             },
+            gitlab: GitLabSettings {
+                url: var("GITLAB_URL").unwrap_or_else(|| "https://gitlab.com".into()).trim_end_matches('/').to_string(),
+                webhook_secret: Secret::new(var("GITLAB_WEBHOOK_SECRET").unwrap_or_default()),
+            },
+            bitbucket: BitbucketSettings {
+                api_url: var("BITBUCKET_API_URL")
+                    .unwrap_or_else(|| "https://api.bitbucket.org/2.0".into())
+                    .trim_end_matches('/')
+                    .to_string(),
+                webhook_secret: Secret::new(var("BITBUCKET_WEBHOOK_SECRET").unwrap_or_default()),
+            },
             bot_handle: var("MANTIS_BOT_HANDLE").unwrap_or_else(|| "mantis".into()),
             anthropic_api_key: Secret::new(var("ANTHROPIC_API_KEY").unwrap_or_default()),
             gemini_api_key: Secret::new(var("GEMINI_API_KEY").unwrap_or_default()),
@@ -251,6 +282,8 @@ impl AppConfig {
                 api_base: "http://127.0.0.1:9".into(),
                 web_base: "http://127.0.0.1:9".into(),
             },
+            gitlab: GitLabSettings { url: "http://127.0.0.1:9".into(), webhook_secret: Secret::new("test-gitlab-token") },
+            bitbucket: BitbucketSettings { api_url: "http://127.0.0.1:9/2.0".into(), webhook_secret: Secret::new("test-bitbucket-secret") },
             bot_handle: "mantis".into(),
             anthropic_api_key: Secret::default(),
             gemini_api_key: Secret::default(),
@@ -299,6 +332,10 @@ impl AppConfig {
             "github_app_slug": self.github.app_slug,
             "github_oauth_configured": self.github.client_id.is_some() && !self.github.client_secret.is_empty(),
             "github_webhook_secret_configured": !self.github.webhook_secret.is_empty(),
+            "gitlab_url": self.gitlab.url,
+            "gitlab_webhook_secret_configured": !self.gitlab.webhook_secret.is_empty(),
+            "bitbucket_api_url": self.bitbucket.api_url,
+            "bitbucket_webhook_secret_configured": !self.bitbucket.webhook_secret.is_empty(),
             "bot_handle": self.bot_handle,
             "worker_concurrency": self.worker_concurrency,
             "sandbox": {
@@ -325,5 +362,8 @@ mod tests {
         assert!(!dbg.contains("pw@"), "{dbg}");
         assert!(!dbg.contains("test-secret-key"));
         assert!(!cfg.public_view().to_string().contains("test-webhook-secret"));
+        assert!(!dbg.contains("test-gitlab-token") && !dbg.contains("test-bitbucket-secret"), "{dbg}");
+        let view = cfg.public_view().to_string();
+        assert!(!view.contains("test-gitlab-token") && !view.contains("test-bitbucket-secret"));
     }
 }

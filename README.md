@@ -64,8 +64,16 @@ Inline comments use badges **P0** (critical) · **P1** (high) · **P2** (medium)
 findings outside the diff go into the summary comment, which is updated in place.
 
 Per-repo configuration: `mantis.json` or `.mantis/config.json` (camelCase `ReviewConfig` + `rules`), layered
-over org settings and repo settings from the UI. GitLab and Bitbucket are not supported yet (the
-`ScmProvider` trait is the extension point).
+over org settings and repo settings from the UI.
+
+## GitLab and Bitbucket Cloud
+Connect a repository with an access token (stored encrypted): `POST /api/repos
+{"provider":"gitlab","owner":"group/sub","name":"project","token":"glpat-…"}` or `{"provider":"bitbucket",
+"owner":"<workspace>","name":"<repo_slug>","token":"…"}`, then point the provider's webhook at
+`$MANTIS_PUBLIC_URL/api/webhooks/gitlab` (secret token = `GITLAB_WEBHOOK_SECRET`) or `/api/webhooks/bitbucket`
+(secret = `BITBUCKET_WEBHOOK_SECRET`). Self-managed GitLab: set `GITLAB_URL`. Reviews, `@mantis` commands, the
+in-place summary, inline comments and a commit status work as on GitHub; see [`docs/deploy.md`](docs/deploy.md)
+for scopes and limitations (no reactions on Bitbucket).
 
 ## How reviews stay useful
 

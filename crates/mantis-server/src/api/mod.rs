@@ -4,6 +4,7 @@ mod code;
 mod core;
 mod dto;
 mod reviews;
+mod scm_webhooks;
 mod sse;
 mod webhooks;
 
@@ -74,6 +75,8 @@ pub fn router() -> Router<AppState> {
         .route("/jobs", get(core::list_jobs))
         .route("/events", get(sse::org_events))
         .route("/webhooks/github", post(webhooks::github))
+        .route("/webhooks/gitlab", post(scm_webhooks::gitlab))
+        .route("/webhooks/bitbucket", post(scm_webhooks::bitbucket))
 }
 
 // ───── access helpers (every resource is checked against the caller's org) ─────

@@ -1,14 +1,19 @@
-//! Source-control integrations. [`ScmProvider`] is the extension point:
-//! GitHub is implemented (GitHub App + REST), GitLab/Bitbucket are stubs that
-//! return `Integration("not yet supported")`.
+//! Source-control integrations. [`ScmProvider`] is the extension point,
+//! implemented for GitHub (GitHub App + REST/GraphQL), GitLab (REST v4,
+//! gitlab.com and self-managed) and Bitbucket Cloud (REST 2.0). Every request
+//! goes through the shared rate-limit policy in [`ratelimit`].
 
+pub mod bitbucket;
 pub mod github;
+pub mod gitlab;
+pub mod ratelimit;
 pub mod render;
-pub mod stubs;
 pub mod webhook;
 
-pub use github::{GitHubApp, GitHubConfig, GitHubOAuth, GitHubProvider, OpenPull, RetryPolicy};
-pub use stubs::{BitbucketProvider, GitLabProvider};
+pub use bitbucket::BitbucketProvider;
+pub use github::{GitHubApp, GitHubConfig, GitHubOAuth, GitHubProvider, OpenPull};
+pub use gitlab::GitLabProvider;
+pub use ratelimit::RetryPolicy;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};

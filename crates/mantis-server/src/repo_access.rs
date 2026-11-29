@@ -4,11 +4,14 @@
 //!   repository, which must live under one of `MANTIS_LOCAL_REPO_ROOTS`.
 //! * `provider = "github"`: a bare clone under `MANTIS_DATA_DIR/repos/<id>`,
 //!   fetched with the installation token (passed to git via env, never argv).
+//! * `provider = "gitlab" | "bitbucket"`: the same, fetched over HTTPS with the
+//!   repository's stored access token (Basic `oauth2:` / `x-token-auth:`).
 
 use crate::state::AppState;
 use mantis_core::{MantisError, Result};
 use mantis_db::RepoRow;
 use mantis_git::{GitAuth, GitRepo};
+use mantis_integrations::{BitbucketProvider, GitLabProvider, ScmProvider};
 use std::path::{Path, PathBuf};
 
 /// Canonicalise `path` and check it is a git repository inside an allowed root.
@@ -61,11 +64,57 @@ pub async fn github_token(state: &AppState, repo: &RepoRow) -> Result<Option<Str
     Ok(Some(app.installation_token(inst).await?))
 }
 
+/// Credential `provider` label for a repo-token SCM (`gitlab_token`, `bitbucket_token`).
+pub fn token_credential_kind(provider: &str) -> String {
+    format!("{provider}_token")
+}
+
+/// Decrypted access token of a GitLab / Bitbucket repository (stored per
+/// repository, encrypted with `MANTIS_SECRET_KEY`, linked to its integration).
+pub async fn scm_token(state: &AppState, repo: &RepoRow) -> Result<String> {
+    let iid = repo
+        .integration_id
+        .ok_or_else(|| MantisError::Integration(format!("{} has no {} access token configured", repo.full_name(), repo.provider)))?;
+    let cred = state
+        .db
+        .get_integration_credential(iid)
+        .await?
+        .ok_or_else(|| MantisError::Integration(format!("{} has no {} access token configured", repo.full_name(), repo.provider)))?;
+    let plain = state.crypto.decrypt(&cred.ciphertext, &cred.nonce)?;
+    String::from_utf8(plain).map_err(|_| MantisError::Internal("stored access token is not UTF-8".into()))
+}
+
+/// The SCM client for a remote repository: GitHub (App installation), GitLab
+/// or Bitbucket (stored repo token).
+pub async fn scm_provider(state: &AppState, repo: &RepoRow) -> Result<Box<dyn ScmProvider>> {
+    match repo.provider.as_str() {
+        "github" => {
+            let app = state.github_app.as_ref().ok_or_else(|| MantisError::Integration("GitHub App is not configured".into()))?;
+            let inst = installation_id(state, repo)
+                .await?
+                .ok_or_else(|| MantisError::Integration(format!("{} has no GitHub installation", repo.full_name())))?;
+            Ok(Box::new(app.provider(inst)))
+        }
+        "gitlab" => Ok(Box::new(GitLabProvider::new(&state.cfg.gitlab.url, scm_token(state, repo).await?)?)),
+        "bitbucket" => Ok(Box::new(BitbucketProvider::new(&state.cfg.bitbucket.api_url, scm_token(state, repo).await?)?)),
+        other => Err(MantisError::Integration(format!("provider '{other}' has no SCM API"))),
+    }
+}
+
+/// Whether reviews of this repository can be posted back to its SCM.
+pub fn can_post(state: &AppState, repo: &RepoRow) -> bool {
+    match repo.provider.as_str() {
+        "github" => state.github_app.is_some(),
+        "gitlab" | "bitbucket" => repo.integration_id.is_some(),
+        _ => false,
+    }
+}
+
 /// Ensure the checkout is present and up to date (clone/fetch for remote repos).
 pub async fn sync_repo(state: &AppState, repo: &RepoRow) -> Result<GitRepo> {
     match repo.provider.as_str() {
         "local" => open_repo(state, repo),
-        "github" => {
+        "github" | "gitlab" | "bitbucket" => {
             // One fetch per clone at a time, across worker processes (git's own
             // ref/pack lock files make concurrent fetches into one repo fail).
             let lease = std::time::Duration::from_secs(30 * 60);
@@ -74,8 +123,12 @@ pub async fn sync_repo(state: &AppState, repo: &RepoRow) -> Result<GitRepo> {
                 .lock(&format!("repo-sync:{}", repo.id), lease, lease)
                 .await
                 .ok_or_else(|| MantisError::Timeout(format!("waiting for another sync of repository {}", repo.id)))?;
-            let token = github_token(state, repo).await?;
-            let auth = token.map(|token| GitAuth { token });
+            // Tokens reach git through GIT_CONFIG_* env (http.extraHeader), never argv or the URL.
+            let auth = match repo.provider.as_str() {
+                "gitlab" => Some(GitAuth::basic("oauth2", scm_token(state, repo).await?)),
+                "bitbucket" => Some(GitAuth::basic("x-token-auth", scm_token(state, repo).await?)),
+                _ => github_token(state, repo).await?.map(GitAuth::token),
+            };
             GitRepo::clone_or_fetch(&repo.clone_url, &clone_dir(state, repo.id), auth.as_ref()).await
         }
         other => Err(MantisError::Integration(format!("provider '{other}' is not yet supported"))),

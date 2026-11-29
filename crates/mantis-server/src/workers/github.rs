@@ -1,23 +1,31 @@
-//! GitHub-facing job handlers: post review, installation sync, reaction polling,
+//! SCM-facing job handlers: post review, installation sync, reaction polling,
 //! command replies, and reviews requested by PR number (`@mantis review`).
+//! The SCM client is chosen by `repo.provider` (GitHub, GitLab, Bitbucket);
+//! installation sync is GitHub-only.
 
 use crate::{jobs, pipeline, repo_access, review_config, state::AppState};
 use mantis_core::{MantisError, MergeScore, Result};
 use mantis_db::{pulls::UpsertPullRequest, repos::NewRepo, NewJob, RepoRow};
 use mantis_integrations::{
     render::{self, SummaryInput, SUMMARY_MARKER},
-    CheckRun, GitHubProvider, ReactionTarget, RepoRef, ReviewPost, ScmProvider,
+    CheckRun, ReactionTarget, RepoRef, ReviewPost, ScmProvider,
 };
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-async fn provider_for(state: &AppState, repo: &RepoRow) -> Result<GitHubProvider> {
-    let app = state.github_app.as_ref().ok_or_else(|| MantisError::Integration("GitHub App is not configured".into()))?;
-    let inst = repo_access::installation_id(state, repo)
-        .await?
-        .ok_or_else(|| MantisError::Integration(format!("{} has no GitHub installation", repo.full_name())))?;
-    Ok(app.provider(inst))
+async fn provider_for(state: &AppState, repo: &RepoRow) -> Result<Box<dyn ScmProvider>> {
+    repo_access::scm_provider(state, repo).await
+}
+
+/// Reaction target for a PR conversation comment. GitLab's award-emoji API is
+/// scoped to the merge request, so its comment ids carry the MR iid.
+fn comment_target(repo: &RepoRow, pr_number: i32, comment_id: i64) -> ReactionTarget {
+    let id = match repo.provider.as_str() {
+        "gitlab" => mantis_integrations::gitlab::note_ref(pr_number as u64, comment_id),
+        _ => comment_id.to_string(),
+    };
+    ReactionTarget::IssueComment(id)
 }
 
 fn rref(repo: &RepoRow) -> RepoRef {
@@ -217,8 +225,14 @@ pub async fn sync_installation(state: &AppState, integration_id: Uuid) -> Result
     Ok(())
 }
 
+/// Reaction polling for providers that have reactions: GitHub (when the App is
+/// configured) and GitLab award emoji. Bitbucket has no reactions.
 pub async fn schedule_reaction_polls(state: &AppState) {
-    let Ok(repos) = state.db.repos_by_provider("github").await else { return };
+    let mut repos = Vec::new();
+    if state.github_app.is_some() {
+        repos.extend(state.db.repos_by_provider("github").await.unwrap_or_default());
+    }
+    repos.extend(state.db.repos_by_provider("gitlab").await.unwrap_or_default().into_iter().filter(|r| r.integration_id.is_some()));
     for r in repos {
         let _ = jobs::enqueue(
             state,
@@ -261,7 +275,7 @@ pub async fn reply(state: &AppState, p: jobs::ReplyPayload) -> Result<()> {
     let gh = provider_for(state, &repo).await?;
     let r = rref(&repo);
     if let Some(cid) = p.comment_id {
-        let _ = gh.add_reaction(&r, &ReactionTarget::IssueComment(cid.to_string()), "eyes").await;
+        let _ = gh.add_reaction(&r, &comment_target(&repo, p.pr_number, cid), "eyes").await;
     }
     if !p.body.is_empty() {
         gh.upsert_issue_comment(&r, p.pr_number as u64, None, &p.body).await?;

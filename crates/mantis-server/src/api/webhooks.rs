@@ -16,7 +16,7 @@ use mantis_db::{pulls::UpsertPullRequest, RepoRow};
 use mantis_integrations::webhook::{self, MantisCommand, PullRequest, WebhookEvent};
 use serde_json::{json, Value};
 
-fn header<'a>(h: &'a HeaderMap, k: &str) -> Option<&'a str> {
+pub(super) fn header<'a>(h: &'a HeaderMap, k: &str) -> Option<&'a str> {
     h.get(k).and_then(|v| v.to_str().ok())
 }
 
@@ -250,7 +250,7 @@ async fn sqlx_free_lookup(state: &AppState, github_id: i64) -> ApiResult<Option<
 
 /// `@mantis remember <rule>`: store a learned repository rule (Bugbot-style
 /// "remember"); it is applied to every later review of the repository.
-async fn remember(state: &AppState, repo: &mantis_db::RepoRow, text: &str) -> mantis_core::Result<String> {
+pub(super) async fn remember(state: &AppState, repo: &mantis_db::RepoRow, text: &str) -> mantis_core::Result<String> {
     let rule = state
         .db
         .create_rule(&mantis_db::rules::NewRule {

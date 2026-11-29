@@ -13,6 +13,7 @@ use axum::{
     http::StatusCode,
     Json,
 };
+use mantis_core::MantisError;
 use mantis_db::{knowledge::NewKnowledgeDoc, pulls::UpsertPullRequest, repos::NewRepo, RepoRow};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -30,10 +31,14 @@ pub struct CreateRepo {
     provider: String,
     #[validate(length(min = 1, max = 4096))]
     path: Option<String>,
-    #[validate(length(min = 1, max = 100))]
+    /// GitHub owner, GitLab namespace (subgroups allowed) or Bitbucket workspace.
+    #[validate(length(min = 1, max = 255), custom(function = "crate::validation::scm_owner"))]
     owner: Option<String>,
     #[validate(length(min = 1, max = 100))]
     name: Option<String>,
+    /// GitLab / Bitbucket access token; stored encrypted, never returned or logged.
+    #[validate(length(min = 1, max = 1024), custom(function = "crate::validation::access_token"))]
+    token: Option<String>,
 }
 
 pub async fn create_repo(
@@ -88,14 +93,68 @@ pub async fn create_repo(
             }
             r
         }
-        "gitlab" | "bitbucket" => {
-            return Err(ApiError(mantis_core::MantisError::Integration(format!("{} is not yet supported", b.provider))))
-        }
+        "gitlab" | "bitbucket" => connect_token_repo(&state, &auth, &b).await?,
         other => return Err(ApiError::invalid(format!("unknown provider '{other}'"))),
     };
     let (job, _) = jobs::enqueue_index(&state, repo.id, None).await?;
     state.db.audit(Some(auth.org_id()), Some(auth.user.id), "repo.connect", Some(&repo.full_name()), None).await?;
     Ok((StatusCode::CREATED, Json(with(to_value(&repo), json!({"index_job": job.id})))))
+}
+
+/// Connect a GitLab / Bitbucket repository with an access token: check the token
+/// can read it (and learn its canonical path, default branch and visibility),
+/// store the token encrypted on a per-repository integration, upsert the repo.
+async fn connect_token_repo(state: &AppState, auth: &Auth, b: &CreateRepo) -> ApiResult<RepoRow> {
+    let provider = b.provider.as_str();
+    let (Some(owner), Some(name), Some(token)) = (b.owner.as_deref(), b.name.as_deref(), b.token.as_deref()) else {
+        return Err(ApiError::invalid(format!("`owner`, `name` and `token` are required for provider {provider}")));
+    };
+    crate::validation::scm_name(name).map_err(|e| ApiError::invalid(format!("field `name` {}", e.message.unwrap_or_default())))?;
+    if provider == "bitbucket" && owner.contains('/') {
+        return Err(ApiError::invalid("field `owner` must be a Bitbucket workspace (no '/')"));
+    }
+    let rref = mantis_integrations::RepoRef::new(owner, name);
+    let info = match provider {
+        "gitlab" => mantis_integrations::GitLabProvider::new(&state.cfg.gitlab.url, token)?.get_repository(&rref).await,
+        _ => mantis_integrations::BitbucketProvider::new(&state.cfg.bitbucket.api_url, token)?.get_repository(&rref).await,
+    }
+    .map_err(|e| match e {
+        MantisError::Unauthorized(_) | MantisError::Forbidden(_) | MantisError::NotFound(_) => {
+            ApiError::invalid(format!("{owner}/{name} is not accessible with this token ({e})"))
+        }
+        other => ApiError(other),
+    })?;
+    // Canonical path from the provider, so webhook payloads match the stored row.
+    let (owner, name) =
+        if info.owner.is_empty() || info.name.is_empty() { (owner.to_string(), name.to_string()) } else { (info.owner, info.name) };
+    if let Some(r) = state.db.find_repo(provider, &owner, &name).await? {
+        if r.org_id != auth.org_id() {
+            return Err(ApiError::conflict(format!("{owner}/{name} is connected by another organization")));
+        }
+    }
+    let ext = format!("{owner}/{name}");
+    let base = if provider == "gitlab" { &state.cfg.gitlab.url } else { &state.cfg.bitbucket.api_url };
+    let integration =
+        state.db.upsert_integration(auth.org_id(), provider, &ext, Some(&owner), "active", &json!({"base_url": base})).await?;
+    if integration.org_id != auth.org_id() {
+        return Err(ApiError::conflict(format!("{ext} is connected by another organization")));
+    }
+    let (ct, nonce) = state.crypto.encrypt(token.as_bytes())?;
+    state.db.put_integration_credential(integration.id, auth.org_id(), &repo_access::token_credential_kind(provider), &ct, &nonce).await?;
+    Ok(state
+        .db
+        .upsert_repo(&NewRepo {
+            org_id: auth.org_id(),
+            integration_id: Some(integration.id),
+            provider: provider.into(),
+            owner,
+            name,
+            clone_url: info.clone_url,
+            default_branch: info.default_branch,
+            external_id: Some(info.external_id),
+            private: info.private,
+        })
+        .await?)
 }
 
 pub async fn get_repo(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
@@ -117,6 +176,10 @@ pub async fn delete_repo(State(state): State<AppState>, auth: Auth, Path(id): Pa
     let repo = repo_for(&state, &auth, id).await?;
     state.db.delete_repo(id).await?;
     state.search.remove(id);
+    // Token-connected repos own their integration (and its encrypted token).
+    if let (Some(iid), "gitlab" | "bitbucket") = (repo.integration_id, repo.provider.as_str()) {
+        state.db.delete_integration(iid).await?;
+    }
     if repo.provider != "local" {
         let _ = tokio::fs::remove_dir_all(repo_access::clone_dir(&state, id)).await;
     }

@@ -14,10 +14,23 @@ use mantis_core::{FileChangeKind, MantisError, Result};
 use std::fmt::Display;
 use std::path::{Component, Path, PathBuf};
 
-/// HTTPS token credential (GitHub App installation token, PAT, ...).
-#[derive(Clone)]
+/// HTTPS token credential (GitHub App installation token, PAT, GitLab /
+/// Bitbucket access token, ...), sent as HTTP Basic `username:token`.
+#[derive(Clone, Default)]
 pub struct GitAuth {
     pub token: String,
+    /// Basic-auth username; `None` = `x-access-token` (GitHub). GitLab accepts
+    /// any non-empty name (`oauth2`); Bitbucket access tokens use `x-token-auth`.
+    pub username: Option<String>,
+}
+
+impl GitAuth {
+    pub fn token(token: impl Into<String>) -> Self {
+        Self { token: token.into(), username: None }
+    }
+    pub fn basic(username: impl Into<String>, token: impl Into<String>) -> Self {
+        Self { token: token.into(), username: Some(username.into()) }
+    }
 }
 
 impl std::fmt::Debug for GitAuth {
