@@ -44,9 +44,10 @@ FROM ${RUNTIME_IMAGE}
 ARG APT_HTTPS=0
 RUN --mount=type=secret,id=extra_ca,required=false \
     if [ "$APT_HTTPS" = "1" ]; then sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources; fi \
-    && if [ -s /run/secrets/extra_ca ]; then echo 'Acquire::https::CAInfo "/run/secrets/extra_ca";' > /etc/apt/apt.conf.d/99extra-ca; fi \
+    && if [ -s /run/secrets/extra_ca ]; then install -m 0644 /run/secrets/extra_ca /tmp/extra-ca.crt \
+         && echo 'Acquire::https::CAInfo "/tmp/extra-ca.crt";' > /etc/apt/apt.conf.d/99extra-ca; fi \
     && apt-get update && apt-get install -y --no-install-recommends ca-certificates git openssl curl \
-    && rm -rf /var/lib/apt/lists/* /etc/apt/apt.conf.d/99extra-ca \
+    && rm -rf /var/lib/apt/lists/* /etc/apt/apt.conf.d/99extra-ca /tmp/extra-ca.crt \
     && useradd --uid 1000 --home /data mantis && mkdir -p /data && chown mantis /data
 COPY --from=dockercli /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=build /usr/local/bin/mantis /usr/local/bin/mantis
