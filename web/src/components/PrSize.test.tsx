@@ -46,8 +46,8 @@ describe("PR size UI", () => {
     expect(items[0]!.textContent).toContain("302 lines");
     expect(items[1]!.textContent).toContain("builds on #1");
     expect(items[2]!.textContent).toContain("builds on #1, #2");
-    expect(within(items[0]!).getByText('gt split --by-file "src/billing/**"')).toBeTruthy();
-    expect(within(items[1]!).getByText('gt split --by-file "src/db/**"')).toBeTruthy();
+    expect(within(items[0]!).getByText("gt split --by-file 'src/billing/**'")).toBeTruthy();
+    expect(within(items[1]!).getByText("gt split --by-file 'src/db/**'")).toBeTruthy();
     expect(items[2]!.textContent).not.toContain("gt split");
     expect(within(items[0]!).getByText("src/billing")).toBeTruthy();
     expect(within(items[0]!).getByText("src/billing")!.tagName).toBe("CODE");

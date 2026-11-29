@@ -270,8 +270,8 @@ test.describe("pull request size", () => {
     await expect(parts.nth(0)).toContainText("302 lines");
     await expect(parts.nth(1)).toContainText("builds on #1");
     await expect(parts.nth(2)).toContainText("builds on #1, #2");
-    await expect(parts.nth(0)).toContainText('gt split --by-file "src/billing/**" --by-file "tests/billing_test.rs"');
-    await expect(parts.nth(1)).toContainText('gt split --by-file "src/db/**" --by-file "migrations/0007_invoices.sql"');
+    await expect(parts.nth(0)).toContainText("gt split --by-file 'src/billing/**' --by-file 'tests/billing_test.rs'");
+    await expect(parts.nth(1)).toContainText("gt split --by-file 'src/db/**' --by-file 'migrations/0007_invoices.sql'");
     await expect(parts.nth(2)).not.toContainText("gt split");
 
     // files are collapsible
@@ -281,7 +281,10 @@ test.describe("pull request size", () => {
 
     await parts.nth(0).getByRole("button", { name: "Copy" }).click();
     await expect(parts.nth(0).getByRole("button", { name: "Copied" })).toBeVisible();
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('gt split --by-file "src/billing/**" --by-file "tests/billing_test.rs"');
+
+    // the Files tab lists the same 14 changed files the header counts (13 reviewed + Cargo.lock)
+    await expect(page.getByRole("tab", { name: /Files\s*14/ })).toBeVisible();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("gt split --by-file 'src/billing/**' --by-file 'tests/billing_test.rs'");
   });
 
   test("small PR gets a badge but no callout; the PR list shows sizes", async ({ page }) => {

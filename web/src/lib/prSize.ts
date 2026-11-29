@@ -24,14 +24,17 @@ export function sizeSummary(r: Pick<PrSizeReport, "lines" | "files">): string {
   return `${plural(r.lines, "line")} · ${plural(r.files, "file")}`;
 }
 
-/** Quotes a pathspec for a POSIX shell inside double quotes (matches the server's output for plain paths). */
-export function shellDoubleQuote(s: string): string {
-  return `"${s.replace(/(["\\$`])/g, "\\$1")}"`;
+/**
+ * Quotes a pathspec for a POSIX shell in single quotes, so nothing in it is expanded
+ * (`$(…)`, backticks, globs). Same output as the server's `PrSizeReport::gt_command`.
+ */
+export function shellSingleQuote(s: string): string {
+  return `'${s.replace(/'/g, "'\\''")}'`;
 }
 
-/** `gt split --by-file "src/billing/**" --by-file "Cargo.toml"` for one part. */
+/** `gt split --by-file 'src/billing/**' --by-file 'Cargo.toml'` for one part. */
 export function gtSplitCommand(part: Pick<SplitPart, "pathspecs">): string {
-  return ["gt split", ...part.pathspecs.map((p) => `--by-file ${shellDoubleQuote(p)}`)].join(" ");
+  return ["gt split", ...part.pathspecs.map((p) => `--by-file ${shellSingleQuote(p)}`)].join(" ");
 }
 
 /**

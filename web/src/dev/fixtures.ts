@@ -15,6 +15,7 @@ import type {
   FindingFix,
   FindingListItem,
   FindingRecord,
+  Hunk,
   GraphResponse,
   IndexRun,
   IntegrationsResponse,
@@ -494,6 +495,62 @@ export const largeSizeReport: PrSizeReport = {
   ],
 };
 
+// PR #44's diff: 14 files whose totals match the PR header (552+/149-) and the size
+// report (540+/148- across 13 counted files; Cargo.lock is excluded as a lock file).
+const CODE_POOL = [
+  "    let total = items.iter().map(|i| i.amount_cents).sum::<i64>();",
+  "    if total < 0 {",
+  "        return Err(BillingError::NegativeTotal(total));",
+  "    }",
+  "    let tax = tax::for_region(&invoice.region, total)?;",
+  "    Ok(Invoice { id, customer_id, total, tax, issued_at: Utc::now() })",
+  "}",
+  "",
+  "#[derive(Debug, Clone, Serialize, Deserialize)]",
+  "pub struct InvoiceLine { pub sku: String, pub quantity: u32, pub amount_cents: i64 }",
+  "pub fn round_half_even(cents: i64, places: u32) -> i64 {",
+  "    let factor = 10_i64.pow(places);",
+  "    let rem = cents % factor;",
+  "    sqlx::query_as!(InvoiceRow, \"SELECT * FROM invoices WHERE customer_id = $1\", customer_id)",
+  "        .fetch_all(pool)",
+  "        .await?;",
+];
+function synthDiff(path: string, change: FileDiff["change"], additions: number, deletions: number, oldPath: string | null = null): FileDiff {
+  const lines: Hunk["lines"] = [];
+  for (let i = 0; i < deletions; i++) lines.push({ kind: "removed", old_line: i + 1, new_line: null, content: CODE_POOL[(i * 7) % CODE_POOL.length]! });
+  for (let i = 0; i < additions; i++) lines.push({ kind: "added", old_line: null, new_line: i + 1, content: CODE_POOL[i % CODE_POOL.length]! });
+  const hunk: Hunk = {
+    old_start: deletions ? 1 : 0,
+    old_lines: deletions,
+    new_start: additions ? 1 : 0,
+    new_lines: additions,
+    header: `@@ -${deletions ? 1 : 0},${deletions} +${additions ? 1 : 0},${additions} @@`,
+    lines,
+  };
+  return { path, old_path: oldPath, change, is_binary: false, additions, deletions, hunks: [hunk] };
+}
+
+export const largeDiff: ChangeSet = {
+  base_sha: diff.base_sha,
+  head_sha: "beefcafe00112233445566778899aabbccddeeff",
+  files: [
+    synthDiff("src/billing/mod.rs", "added", 24, 0),
+    synthDiff("src/billing/invoice.rs", "renamed", 148, 40, "src/invoices.rs"),
+    synthDiff("src/billing/rounding.rs", "added", 38, 0),
+    synthDiff("src/billing/tax.rs", "added", 32, 0),
+    synthDiff("tests/billing_test.rs", "added", 20, 0),
+    synthDiff("src/db/mod.rs", "modified", 6, 2),
+    synthDiff("src/db/invoices.rs", "added", 110, 0),
+    synthDiff("migrations/0007_invoices.sql", "added", 46, 0),
+    synthDiff("src/api/mod.rs", "modified", 4, 1),
+    synthDiff("src/api/invoices.rs", "added", 72, 0),
+    synthDiff("src/api/handlers.rs", "modified", 8, 102),
+    synthDiff("src/lib.rs", "modified", 2, 3),
+    synthDiff("tests/invoices_api_test.rs", "added", 30, 0),
+    synthDiff("Cargo.lock", "modified", 12, 1),
+  ],
+};
+
 export const reviewLarge: Review = {
   ...review,
   id: ids.reviewLarge,
@@ -742,7 +799,7 @@ export function resolveFixture(method: string, pathname: string, search: URLSear
   if (m(/^\/repos\/[^/]+\/knowledge$/)) return ok(knowledge.map(({ content: _c, ...rest }) => rest));
   if ((r = m(/^\/repos\/[^/]+\/knowledge\/(.+)$/))) return ok(knowledge.find((k) => k.slug === decodeURIComponent(r![1]!)) ?? knowledge[0]);
   if ((r = m(/^\/pulls\/([^/]+)$/))) return ok(pulls.find((x) => x.id === r![1]) ?? pulls[0]);
-  if (m(/^\/pulls\/[^/]+\/diff$/)) return ok(diff);
+  if ((r = m(/^\/pulls\/([^/]+)\/diff$/))) return ok(r[1] === ids.pr44 ? largeDiff : diff);
   if ((r = m(/^\/pulls\/([^/]+)\/reviews$/))) return ok(r[1] === ids.pr44 ? [reviewLarge] : [review, reviewOld]);
   if ((r = m(/^\/reviews\/([^/]+)$/))) return ok([review, reviewOld, reviewLarge].find((x) => x.id === r![1]) ?? review);
   if ((r = m(/^\/findings\/([^/]+)\/fix$/))) {
