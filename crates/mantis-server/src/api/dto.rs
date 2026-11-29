@@ -74,6 +74,7 @@ pub async fn review_briefs(state: &AppState, reviews: &[ReviewRow]) -> ApiResult
                     "id": r.id, "status": r.status, "merge_score": r.merge_score,
                     "finding_counts": counts.remove(&r.id).unwrap_or_default(),
                     "providers": r.providers, "created_at": r.created_at, "finished_at": r.finished_at,
+                    "size_report": r.size_report,
                 }),
             )
         })
