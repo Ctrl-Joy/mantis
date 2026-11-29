@@ -25,13 +25,31 @@ Case digest `9667ccfa`. MANTIS default settings, no tuning on these cases. Full 
 | | Medium+ (posted inline) | 12.0% (6/50) | 100% (6/6) | 0.214 | 0/10 | 0.10 |
 | Mock provider, **v1.1** (after the fixes in the changelog) | all findings | 16.0% (8/50) | 57.1% (8/14) | 0.250 | 2/10 | 0.23 |
 | | Medium+ (posted inline) | 14.0% (7/50) | 100.0% (7/7) | 0.246 | 0/10 | 0.12 |
+| Claude (Opus 5.5 + Sonnet 5.5), **v1.1** | all findings | 100.0% (50/50) | 63.1% (53/84) | 0.774 | 3/10 | 1.40 |
+| | **Medium+ (posted inline)** | **100.0% (50/50)** | **73.6% (53/72)** | **0.848** | **2/10** | 1.20 |
 
 v1.0 rows use case digest `9667ccfa`; v1.1 rows use `79273f1b`. The v1.1 changes were *informed by the v1.0 run*:
 missing tests became a summary line by default, a renamed-parameter contract check was added, and one case's accepted
 categories were corrected (see the changelog). So v1.1 is not an independent measurement of those fixes; new cases
 written after the fixes are the way to check for overfitting.
 
-The Claude run made 202 model calls (none failed), using 401k input and 89k output tokens, about $3 at list
+**Held-out set** (`bench/holdout/`, 24 cases: 20 bugs, 4 clean, digest `81067d88`). These cases were written
+*after* the v1.1 fixes and were not used to tune anything, so they check the v1.1 numbers for overfitting:
+
+| Run | View | Recall | Precision | F1 | Clean PRs flagged | Findings / PR |
+|---|---|---|---|---|---|---|
+| Claude, v1.1 | all findings | 100.0% (20/20) | 74.2% (23/31) | 0.852 | 1/4 | 1.29 |
+| | **Medium+ (posted inline)** | **100.0% (20/20)** | **79.3% (23/29)** | **0.885** | **1/4** | 1.21 |
+| Mock provider, v1.1 | all findings | 10.0% (2/20) | 33.3% (2/6) | 0.154 | 2/4 | 0.25 |
+| | Medium+ (posted inline) | 10.0% (2/20) | 50.0% (2/4) | 0.167 | 1/4 | 0.17 |
+
+On the main set, v1.1 with Claude closed the one v1.0 miss, `py-api-contract-001`. It is now flagged twice: by the
+model as a logic error (a category v1.1 accepts for this case, see the changelog) and by the new renamed-parameter
+check as an API-contract break. v1.1 also cut all-findings noise from 145 to 84 findings, mostly because missing-tests notes
+became one summary line. Medium+ precision is unchanged at 73.6%; one more clean PR gets a Medium+ finding (2/10
+vs 1/10). The held-out results are in line with the main set, so the v1.1 changes do not look overfitted.
+
+The v1.0 Claude run made 202 model calls (none failed), using 401k input and 89k output tokens, about $3 at list
 prices. The one miss is `py-api-contract-001`, a cross-file API-contract break. Most "all findings" noise is
 low-severity missing-tests notes (62 of 145), which the default profile collapses rather than posting inline.
 
