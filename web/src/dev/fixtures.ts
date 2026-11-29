@@ -597,6 +597,7 @@ export const settings: Partial<ReviewConfig> = {
   profile: "chill",
   maxComments: 20,
   fixLinks: true,
+  missingTests: "summary",
   largePrLines: 500,
   largePrFiles: 10,
   skipReviewAboveLines: 0,

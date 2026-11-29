@@ -39,6 +39,23 @@ impl ReviewProfile {
     }
 }
 
+/// How "changed code has no related tests" is reported.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MissingTestsMode {
+    /// One "Test coverage" line in the review summary (default): useful
+    /// context, but not a comment — it is almost never the bug.
+    #[default]
+    Summary,
+    /// A finding per file (the pre-2026-11 behaviour).
+    Comments,
+    /// Not reported.
+    Off,
+}
+
+/// Prefix of the testing agent's coverage notes (collected into the summary).
+pub const TEST_COVERAGE_NOTE: &str = "test-coverage: ";
+
 /// Files skipped by default (lock files, generated code, minified/bundled
 /// output — the same classes CodeRabbit skips). `linguist-generated` paths
 /// from `.gitattributes` are added at review time.
@@ -97,6 +114,8 @@ pub struct ReviewConfig {
     pub resolve_fixed_threads: bool,
     /// Add "Fix in Cursor" / "Fix in MANTIS" links to comments.
     pub fix_links: bool,
+    /// How missing tests are reported (see [`MissingTestsMode`]).
+    pub missing_tests: MissingTestsMode,
     /// A PR above this many changed lines (or `largePrFiles` files) gets a
     /// "large PR" note with a suggested split (Graphite: flag > 500 lines / > 10 files).
     pub large_pr_lines: u32,
@@ -124,6 +143,7 @@ impl Default for ReviewConfig {
             rules: vec![],
             resolve_fixed_threads: true,
             fix_links: true,
+            missing_tests: MissingTestsMode::Summary,
             large_pr_lines: 500,
             large_pr_files: 10,
             skip_review_above_lines: 0,

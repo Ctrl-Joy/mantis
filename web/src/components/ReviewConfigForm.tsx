@@ -127,6 +127,13 @@ export function ReviewConfigForm({ value, overridden, onSave, saving, error, sav
           <Field label="Max inline comments" hint="Inline-comment budget, ranked by severity × confidence. Overflow goes to the summary." htmlFor="cfg-max">
             <Input id="cfg-max" type="number" min={0} max={200} value={draft.maxComments} onChange={(e) => set("maxComments", Math.max(0, Number(e.target.value) || 0))} />
           </Field>
+          <Field label="Missing tests" hint="“No related tests” is context, rarely the bug: by default it is one line in the summary, not a comment." htmlFor="cfg-missing-tests">
+            <Select id="cfg-missing-tests" value={draft.missingTests} onChange={(e) => set("missingTests", e.target.value as ReviewConfig["missingTests"])}>
+              <option value="summary">Summary line (default)</option>
+              <option value="comments">Comment per file</option>
+              <option value="off">Off</option>
+            </Select>
+          </Field>
         </section>
 
         <section>

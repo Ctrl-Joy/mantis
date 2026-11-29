@@ -105,13 +105,27 @@ async fn coverage(input: &AgentInput) -> Result<AgentOutput> {
         e.0.push((name.clone(), line, verb));
         e.1 |= cs.symbol.exported;
     }
+    let mode = ws.request.config.missing_tests;
+    if mode == mantis_core::MissingTestsMode::Off {
+        return Ok(AgentOutput::default());
+    }
     let mut findings = vec![];
+    let mut coverage_notes = vec![];
     for (path, (syms, exported)) in per_file {
         let Some(fc) = ws.analysis.file(&path) else { continue };
         let line = syms[0].1;
         let loc = CodeLocation { path: path.clone(), lines: LineRange::single(line) };
         let snippet = fc.head_lines().get(line as usize - 1).copied().unwrap_or("").to_string();
         let names: Vec<String> = syms.iter().map(|(n, l, v)| format!("`{n}` ({v}, line {l})")).collect();
+        if mode == mantis_core::MissingTestsMode::Summary {
+            let short: Vec<String> = syms.iter().map(|(n, _, _)| format!("`{n}`")).collect();
+            coverage_notes.push(AgentNote {
+                location: Some(CodeLocation { path: path.clone(), lines: LineRange::single(line) }),
+                text: format!("{}`{path}`: {}", mantis_core::TEST_COVERAGE_NOTE, short.join(", ")),
+                evidence: vec![],
+            });
+            continue;
+        }
         let title = if syms.len() == 1 {
             format!("{} function `{}` has no related tests", if syms[0].2 == "new" { "New" } else { "Changed" }, syms[0].0)
         } else {
@@ -140,8 +154,11 @@ async fn coverage(input: &AgentInput) -> Result<AgentOutput> {
         f.rule_id = Some("testing/no-related-tests".into());
         findings.push(f);
     }
-    input.emitter.emit(AgentStep::Analyze { analyzer: "missing_tests".into(), candidates: findings.len() as u32 }).await;
-    Ok(AgentOutput { findings, notes: vec![] })
+    input
+        .emitter
+        .emit(AgentStep::Analyze { analyzer: "missing_tests".into(), candidates: (findings.len() + coverage_notes.len()) as u32 })
+        .await;
+    Ok(AgentOutput { findings, notes: coverage_notes })
 }
 
 /// Same-file tests: Rust `#[cfg(test)]` modules that mention `name`.

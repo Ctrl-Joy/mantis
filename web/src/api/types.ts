@@ -336,6 +336,8 @@ export interface ReviewConfig {
   resolveFixedThreads: boolean;
   /** "Fix in Cursor" / "Fix in MANTIS" links on comments. */
   fixLinks: boolean;
+  /** How "no related tests" is reported: one summary line (default), a comment per file, or not at all. */
+  missingTests: "summary" | "comments" | "off";
   /** Above this many changed lines (or `largePrFiles` files) the summary shows a large-PR note. */
   largePrLines: number;
   largePrFiles: number;
@@ -380,6 +382,7 @@ export const DEFAULT_REVIEW_CONFIG: ReviewConfig = {
   rules: [],
   resolveFixedThreads: true,
   fixLinks: true,
+  missingTests: "summary",
   largePrLines: 500,
   largePrFiles: 10,
   skipReviewAboveLines: 0,

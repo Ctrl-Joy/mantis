@@ -24,6 +24,7 @@ axum.workspace = true
 tower.workspace = true
 http-body-util = "0.1"
 toml = "0.8"
+reqwest.workspace = true
 sha2.workspace = true
 hex.workspace = true
 
