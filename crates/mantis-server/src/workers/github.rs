@@ -77,11 +77,40 @@ pub async fn post_review(state: &AppState, review_id: Uuid) -> Result<()> {
         rows.iter().filter(|f| f.status == "open").map(|f| f.clone().into_finding()).collect::<Result<_>>()?;
     let git = repo_access::sync_repo(state, &repo).await?;
     let changes = pipeline::review::change_set(&git, &review.base_sha, &review.head_sha, &[])?;
-    let (mut inline, summary_only) = render::partition_findings(&findings, &changes);
     // Don't re-post inline comments for fingerprints already commented on this PR.
-    let already = state.db.posted_fingerprints(pr.id).await?;
-    inline.retain(|c| c.fingerprint.as_ref().is_none_or(|fp| !already.contains(fp)));
-    inline.truncate(cfg.max_comments as usize);
+    let already: std::collections::HashSet<String> = state.db.posted_fingerprints(pr.id).await?.into_iter().collect();
+    let fix_ctx = mantis_core::FixContext {
+        repo: format!("{}/{}", repo.owner, repo.name),
+        branch: Some(pr.head_ref.clone()),
+        head_sha: Some(review.head_sha.clone()),
+    };
+    let finding_ids: std::collections::HashMap<String, Uuid> =
+        rows.iter().filter(|f| f.status == "open").map(|f| (f.fingerprint.clone(), f.id)).collect();
+    let web = state.cfg.web_origin.clone();
+    let links = |f: &mantis_core::Finding| {
+        cfg.fix_links.then(|| render::FixLinks {
+            cursor: Some(mantis_core::fix::cursor_web_link(&mantis_core::fix::fix_prompt(f, &fix_ctx))),
+            mantis: finding_ids.get(&f.fingerprint).map(|id| format!("{web}/reviews/{}?finding={id}", review.id)),
+        })
+    };
+    let selection = render::select_for_review(
+        &findings,
+        &changes,
+        &render::SelectOptions { profile: cfg.profile, max_inline: cfg.max_comments as usize, already_posted: &already, links: &links },
+    );
+    let inline = selection.inline;
+    let summary_only = selection.outside;
+    let collapsed = selection.collapsed;
+    let fix_all = (cfg.fix_links && !findings.is_empty()).then(|| {
+        let prompts: Vec<String> = findings.iter().take(10).map(|f| mantis_core::fix::fix_prompt(f, &fix_ctx)).collect();
+        mantis_core::fix::cursor_web_link(&format!(
+            "Fix the following {} issue(s) from the MANTIS review, one at a time, verifying each first.\n\n{}",
+            prompts.len(),
+            prompts.join("\n\n---\n\n")
+        ))
+    });
+    let hidden_by_feedback = state.db.count_hidden_by_feedback(review_id).await? as usize;
+    let size = review.size();
 
     let count = state.db.count_reviews_for_pr(pr.id).await?.max(1) as u32;
     let details = format!("{}/reviews/{}", state.cfg.web_origin, review.id);
@@ -96,6 +125,10 @@ pub async fn post_review(state: &AppState, review_id: Uuid) -> Result<()> {
         providers: &review.providers,
         details_url: Some(&details),
         bot_handle: &state.cfg.bot_handle,
+        collapsed: &collapsed,
+        size: size.as_ref(),
+        hidden_by_feedback,
+        fix_all: fix_all.as_deref(),
     });
 
     if cfg.post_summary {

@@ -310,6 +310,31 @@ impl Db {
         Ok(())
     }
 
+    pub async fn set_review_size(&self, id: Uuid, report: &mantis_core::PrSizeReport) -> Result<()> {
+        sqlx::query("UPDATE reviews SET size_report=$2 WHERE id=$1")
+            .bind(id)
+            .bind(to_json(report)?)
+            .execute(&self.pool)
+            .await
+            .map_err(db_err)?;
+        Ok(())
+    }
+
+    /// Findings of a review hidden by feedback learning (rejected by the
+    /// `suppressed_category` or `feedback_memory` validation check).
+    pub async fn count_hidden_by_feedback(&self, review_id: Uuid) -> Result<i64> {
+        sqlx::query_scalar(
+            "SELECT count(*) FROM findings
+             WHERE review_id = $1 AND status = 'rejected'
+               AND EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(validation->'checks', '[]'::jsonb)) c
+                           WHERE c->>'name' IN ('suppressed_category', 'feedback_memory') AND (c->>'passed')::boolean = false)",
+        )
+        .bind(review_id)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(db_err)
+    }
+
     pub async fn mark_review_posted(&self, id: Uuid) -> Result<()> {
         sqlx::query("UPDATE reviews SET posted=true WHERE id=$1").bind(id).execute(&self.pool).await.map_err(db_err)?;
         Ok(())

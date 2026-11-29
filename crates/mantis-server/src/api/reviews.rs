@@ -281,6 +281,55 @@ pub async fn finding_feedback(
     Ok((StatusCode::CREATED, Json(with(rec, json!({"feedback_record": fb})))))
 }
 
+/// One-click fix hand-off (Cursor Bugbot / Greptile style): an agent-ready
+/// prompt, Cursor prompt deeplinks, a Claude Code command and — when the
+/// finding carries a concrete replacement — a `git apply`-able patch against
+/// the reviewed head revision.
+pub async fn finding_fix(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
+    use mantis_core::fix;
+    let row = finding_in_org(&state, &auth, id).await?;
+    let repo = state.db.get_repo(row.repo_id).await?;
+    let pr = state.db.get_pull_request(row.pr_id).await?;
+    let review = state.db.get_review(row.review_id).await?;
+    let f = row.into_finding()?;
+    let ctx = mantis_core::FixContext {
+        repo: format!("{}/{}", repo.owner, repo.name),
+        branch: Some(pr.head_ref.clone()),
+        head_sha: Some(review.head_sha.clone()),
+    };
+    let prompt = fix::fix_prompt(&f, &ctx);
+    let patch = match f.suggested_fix.as_ref().and_then(|x| x.replacement.as_ref().map(|r| (x, r))) {
+        Some((x, replacement)) => {
+            let git = repo_access::open_repo(&state, &repo)?;
+            let path = x.location.path.clone();
+            let head = review.head_sha.clone();
+            let original =
+                tokio::task::spawn_blocking(move || git.read_file(&head, &path)).await.map_err(|e| ApiError::internal(e.to_string()))??;
+            original.and_then(|bytes| {
+                fix::unified_patch(
+                    &x.location.path,
+                    &String::from_utf8_lossy(&bytes),
+                    x.location.lines.start,
+                    x.location.lines.end,
+                    replacement,
+                )
+            })
+        }
+        None => None,
+    };
+    Ok(Json(json!({
+        "finding_id": id,
+        "prompt": prompt,
+        "cursor_url": fix::cursor_app_link(&prompt),
+        "cursor_web_url": fix::cursor_web_link(&prompt),
+        "claude_code_command": fix::claude_code_command(&prompt),
+        "patch": patch,
+        "patch_filename": format!("mantis-fix-{}.patch", &id.simple().to_string()[..8]),
+        "branch": pr.head_ref,
+        "head_sha": review.head_sha,
+    })))
+}
+
 #[derive(Deserialize, Validate)]
 pub struct RulesQuery {
     repo: Option<Uuid>,

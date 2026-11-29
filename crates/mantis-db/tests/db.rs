@@ -306,6 +306,14 @@ async fn findings_lifecycle_learning_and_filters() {
     let sup = db.suppressed_categories(repo.id).await.unwrap();
     assert_eq!(sup, vec![FindingCategory::Style], "security categories are never suppressed");
 
+    // Vote-derived tuning: a2 (null_reference) is net-downvoted with a reason.
+    db.add_feedback(a2.id.0, None, Some("carol"), "reply", Some("we check this upstream")).await.unwrap();
+    let t = db.feedback_tuning(repo.id).await.unwrap();
+    let ex = t.rejected.iter().find(|e| e.title == a2.title).expect("rejected example");
+    assert_eq!(ex.category, FindingCategory::NullReference);
+    assert_eq!(ex.reason.as_deref(), Some("we check this upstream"));
+    assert!(t.endorsed.is_empty());
+
     let upd = db.update_finding_status(a2.id.0, FindingStatus::Dismissed).await.unwrap();
     assert_eq!(upd.status, "dismissed");
     assert!(db.update_finding_status(a2.id.0, FindingStatus::Rejected).await.is_err());

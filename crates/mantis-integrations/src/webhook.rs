@@ -283,6 +283,8 @@ pub enum MantisCommand {
     Review,
     ReReview,
     Help,
+    /// `@mantis remember <rule>`: record a team rule for future reviews.
+    Remember(String),
     Unknown(String),
 }
 
@@ -307,8 +309,13 @@ pub fn parse_command(body: &str, handle: &str) -> Option<MantisCommand> {
         if lower[line_start..start].trim_start().starts_with('>') {
             continue;
         }
-        let word: String =
-            lower[end..].trim_start_matches([' ', '\t', ':', ',']).chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
+        let rest = &body[end..];
+        let trimmed = rest.trim_start_matches([' ', '\t', ':', ',']);
+        let word: String = trimmed.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-').collect::<String>().to_ascii_lowercase();
+        if word == "remember" {
+            let text: String = trimmed[word.len()..].trim_start_matches([' ', '\t', ':', ',']).trim().chars().take(1000).collect();
+            return Some(if text.is_empty() { MantisCommand::Help } else { MantisCommand::Remember(text) });
+        }
         return Some(match word.as_str() {
             "review" => MantisCommand::Review,
             "re-review" | "rereview" | "retry" => MantisCommand::ReReview,
@@ -329,8 +336,10 @@ pub fn help_text(handle: &str) -> String {
          | Command | What it does |\n|---|---|\n\
          | `@{handle} review` | Review the latest commit of this pull request |\n\
          | `@{handle} re-review` | Re-run the review even if this commit was already reviewed |\n\
+         | `@{handle} remember <rule>` | Remember a team rule for future reviews (e.g. `@{handle} remember we don't enforce naming in tests`) |\n\
          | `@{handle} help` | Show this message |\n\n\
-         React with :+1: / :-1: on MANTIS comments to tune which kinds of comments you get."
+         React with :+1: / :-1: on MANTIS comments to tune which kinds of comments you get; \
+         reply to a comment to say why."
     )
 }
 
@@ -361,6 +370,11 @@ mod tests {
         assert_eq!(parse_command("thanks @mantis", "mantis"), Some(MantisCommand::Help));
         assert_eq!(parse_command("@mantis help", "@mantis"), Some(MantisCommand::Help));
         assert_eq!(parse_command("@mantis deploy", "mantis"), Some(MantisCommand::Unknown("deploy".into())));
+        assert_eq!(
+            parse_command("@mantis remember: We don't enforce naming in tests", "mantis"),
+            Some(MantisCommand::Remember("We don't enforce naming in tests".into()))
+        );
+        assert_eq!(parse_command("@mantis remember", "mantis"), Some(MantisCommand::Help));
         assert_eq!(parse_command("@mantisbot review", "mantis"), None);
         assert_eq!(parse_command("@mantis-bot review", "mantis"), None);
         assert_eq!(parse_command("email me@mantis.dev", "mantis"), None);

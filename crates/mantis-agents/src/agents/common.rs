@@ -124,7 +124,12 @@ pub async fn scoped_context(input: &AgentInput, files: &[&FileChange]) -> String
 fn change_header(ws: &ReviewWorkspace) -> String {
     let r = &ws.request;
     let desc: String = r.description.chars().take(1500).collect();
-    format!("PR title: {}\nAuthor: {}\nDescription:\n{}\n", r.title, r.author, desc)
+    let mut s = format!("PR title: {}\nAuthor: {}\nDescription:\n{}\n", r.title, r.author, desc);
+    if let Some(hint) = r.tuning.prompt_hint() {
+        s.push('\n');
+        s.push_str(&hint);
+    }
+    s
 }
 
 async fn record_call(input: &AgentInput, resp: &CompletionResponse) {

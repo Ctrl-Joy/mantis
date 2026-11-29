@@ -25,6 +25,7 @@ pub struct Prepared {
     pub base: String,
     pub request: ReviewRequest,
     pub worktree: Option<PathBuf>,
+    pub size: mantis_core::PrSizeReport,
 }
 
 pub async fn emit(state: &AppState, review: &ReviewRow, org: Uuid, ev: ProgressEvent) {
@@ -33,13 +34,25 @@ pub async fn emit(state: &AppState, review: &ReviewRow, org: Uuid, ev: ProgressE
 
 /// Compute the PR change set (merge-base..head), applying ignore patterns.
 pub fn change_set(git: &GitRepo, base_sha: &str, head_sha: &str, ignore: &[String]) -> Result<ChangeSet> {
+    Ok(change_set_counted(git, base_sha, head_sha, ignore)?.0)
+}
+
+/// Changes to review plus how many changed files were left out: `ignore`
+/// patterns and paths marked `linguist-generated` in `.gitattributes` at head.
+pub fn change_set_counted(git: &GitRepo, base_sha: &str, head_sha: &str, ignore: &[String]) -> Result<(ChangeSet, u32)> {
     let base = git.merge_base(base_sha, head_sha).unwrap_or_else(|_| base_sha.to_string());
     let mut cs = git.diff(&base, head_sha)?;
-    if !ignore.is_empty() {
-        let m = PathMatcher::new(ignore);
+    let mut patterns = ignore.to_vec();
+    if let Ok(Some(bytes)) = git.read_file(head_sha, ".gitattributes") {
+        patterns.extend(mantis_intel::pr_size::linguist_generated_patterns(&String::from_utf8_lossy(&bytes)));
+    }
+    let before = cs.files.len();
+    if !patterns.is_empty() {
+        let m = PathMatcher::new(&patterns);
         cs.files.retain(|f| !m.is_match(&f.path));
     }
-    Ok(cs)
+    let excluded = (before - cs.files.len()) as u32;
+    Ok((cs, excluded))
 }
 
 pub async fn prepare(state: &AppState, review_id: Uuid, cancel: &CancellationToken) -> Result<Prepared> {
@@ -74,8 +87,12 @@ pub async fn prepare(state: &AppState, review_id: Uuid, cancel: &CancellationTok
         None => (db_cfg.clone(), vec![]),
     };
 
-    let changes = change_set(&git, &review.base_sha, &review.head_sha, &config.ignore_patterns)?;
+    let (changes, excluded) = change_set_counted(&git, &review.base_sha, &review.head_sha, &config.ignore_patterns)?;
     let base = changes.base_sha.clone();
+    // PR size report (Graphite-style small-PR nudge), stored with the review.
+    let parsed = state.db.load_parsed_files(repo.id).await?;
+    let size = mantis_intel::pr_size::analyze(&changes, excluded, &parsed, config.large_pr_lines, config.large_pr_files);
+    state.db.set_review_size(review.id, &size).await?;
     state
         .db
         .set_pr_diff_stats(
@@ -125,6 +142,7 @@ pub async fn prepare(state: &AppState, review_id: Uuid, cancel: &CancellationTok
         author: pr.author.clone(),
         previous_fingerprints: state.db.open_fingerprints(pr.id).await?,
         suppressed_categories: state.db.suppressed_categories(repo.id).await?,
+        tuning: state.db.feedback_tuning(repo.id).await?,
         config,
         rules,
     };
@@ -139,7 +157,7 @@ pub async fn prepare(state: &AppState, review_id: Uuid, cancel: &CancellationTok
     } else {
         None
     };
-    Ok(Prepared { repo, pr, review, git, base, request, worktree })
+    Ok(Prepared { repo, pr, review, git, base, request, worktree, size })
 }
 
 /// Persist an outcome: findings (rejected kept with status `rejected`), resolution of
@@ -192,6 +210,25 @@ async fn run_inner(state: &AppState, review_id: Uuid, cancel: CancellationToken)
     let p = prepare(state, review_id, &cancel).await?;
     if cancel.is_cancelled() {
         return Err(MantisError::Cancelled);
+    }
+    // Bugbot-style: above the configured size, skip the review and ask for a split.
+    let limit = p.request.config.skip_review_above_lines;
+    if limit > 0 && p.size.lines > limit {
+        let outcome = ReviewOutcome {
+            summary: format!(
+                "Review skipped: this pull request changes {} lines, above this repository's limit of {limit}. \
+                 Split it into smaller pull requests (see the suggested split) and MANTIS will review each one.",
+                p.size.lines
+            ),
+            file_summaries: vec![],
+            merge_score: mantis_core::MergeScore(3),
+            diagram: None,
+            findings: vec![],
+            rejected: vec![],
+            stats: Default::default(),
+        };
+        persist(state, &p, &outcome, &["skipped:too-large".to_string()]).await?;
+        return Ok(outcome.summary);
     }
     let sink = Arc::new(DbSink { state: state.clone(), review_id, org_id: p.repo.org_id });
     let (outcome, providers) = orchestrate(state, &p, sink, cancel).await?;

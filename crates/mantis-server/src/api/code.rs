@@ -104,10 +104,11 @@ pub async fn get_repo(State(state): State<AppState>, auth: Auth, Path(id): Path<
     let effective = review_config::effective(&[&auth.org.settings, &repo.settings])?;
     let learning = state.db.learning_stats(id).await?;
     let suppressed = state.db.suppressed_categories(id).await?;
+    let tuning = state.db.feedback_tuning(id).await?;
     Ok(Json(with(
         to_value(&repo),
         json!({"latest_index_run": runs.first(), "effective_settings": effective,
-                   "learning": learning, "suppressed_categories": suppressed}),
+                   "learning": learning, "suppressed_categories": suppressed, "feedback_tuning": tuning}),
     )))
 }
 

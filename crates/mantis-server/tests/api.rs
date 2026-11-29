@@ -403,3 +403,69 @@ async fn embedding_provider_outage_degrades_to_lexical_search() {
     let hits = search.search(mantis_core::RepoId(id), "applyDiscount", 5).await.unwrap();
     assert_eq!(hits[0].location.path, "billing.py", "{hits:?}");
 }
+
+#[tokio::test]
+async fn review_records_size_report_and_offers_fix_hand_off() {
+    let t = setup().await;
+    let user = t.login(&uniq("fixer")).await;
+    sqlx::query("UPDATE memberships SET role = 'owner' WHERE user_id = (SELECT id FROM users WHERE login LIKE 'fixer-%' ORDER BY created_at DESC LIMIT 1)")
+        .execute(&t.state.db.pool)
+        .await
+        .unwrap();
+    let d = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        assert!(std::process::Command::new("git").args(args).current_dir(d.path()).output().unwrap().status.success(), "{args:?}")
+    };
+    run(&["init", "-q", "-b", "main"]);
+    std::fs::write(
+        d.path().join("db.py"),
+        "def get_user(conn, user_id):\n    return conn.execute(\"SELECT * FROM users WHERE id = ?\", (user_id,)).fetchone()\n",
+    )
+    .unwrap();
+    run(&["add", "-A"]);
+    run(&["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init"]);
+    run(&["checkout", "-q", "-b", "feature"]);
+    std::fs::write(
+        d.path().join("db.py"),
+        "def get_user(conn, user_id):\n    return conn.execute(\"SELECT * FROM users WHERE id = ?\", (user_id,)).fetchone()\n\n\ndef find_user(conn, name):\n    return conn.execute(f\"SELECT * FROM users WHERE name = '{name}'\").fetchone()\n",
+    )
+    .unwrap();
+    std::fs::write(d.path().join("package-lock.json"), "{\"lockfileVersion\": 3}\n").unwrap();
+    run(&["add", "-A"]);
+    run(&["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "add find_user"]);
+
+    let (s, repo, _) =
+        t.req("POST", "/api/repos", Some(&user), Some(json!({"provider": "local", "path": d.path(), "name": uniq("fix")}))).await;
+    assert_eq!(s, 201, "{repo}");
+    let id = repo["id"].as_str().unwrap().to_string();
+    let (s, pr, _) = t
+        .req(
+            "POST",
+            &format!("/api/repos/{id}/pulls/local"),
+            Some(&user),
+            Some(json!({"base": "main", "head": "feature", "title": "Add lookup"})),
+        )
+        .await;
+    assert_eq!(s, 201, "{pr}");
+    let review_id: Uuid = pr["review"]["id"].as_str().unwrap().parse().unwrap();
+    mantis_server::pipeline::review::run(&t.state, review_id, tokio_util::sync::CancellationToken::new()).await.unwrap();
+
+    let row = t.state.db.get_review(review_id).await.unwrap();
+    let size = row.size().expect("size report stored");
+    assert_eq!(size.files, 1, "the lockfile is excluded by default: {size:?}");
+    assert_eq!(size.excluded_files, 1);
+    assert_eq!(size.bucket, mantis_core::SizeBucket::XS);
+    assert!(!size.large);
+
+    let findings = t.state.db.review_findings(review_id).await.unwrap();
+    let sqli = findings.iter().find(|f| f.category == "injection" && f.status == "open").expect("sql injection finding");
+    let (s, fix, _) = t.req("GET", &format!("/api/findings/{}/fix", sqli.id), Some(&user), None).await;
+    assert_eq!(s, 200, "{fix}");
+    let prompt = fix["prompt"].as_str().unwrap();
+    assert!(prompt.contains("db.py:") && prompt.contains("branch `feature`"), "{prompt}");
+    assert!(fix["cursor_web_url"].as_str().unwrap().starts_with("https://cursor.com/link/prompt?text="));
+    assert!(fix["cursor_url"].as_str().unwrap().starts_with("cursor://anysphere.cursor-deeplink/prompt?text="));
+    assert!(fix["claude_code_command"].as_str().unwrap().starts_with("claude '"));
+    let (s, _, _) = t.req("GET", &format!("/api/findings/{}/fix", Uuid::new_v4()), Some(&user), None).await;
+    assert_eq!(s, 404);
+}

@@ -9,6 +9,7 @@ pub mod code_graph;
 pub mod indexer;
 pub mod knowledge_base;
 pub mod parser;
+pub mod pr_size;
 pub mod repo_config;
 pub mod retrieval;
 pub mod search_index;

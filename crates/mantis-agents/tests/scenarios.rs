@@ -36,6 +36,7 @@ fn request(c: &FakeCodeContext, config: ReviewConfig) -> Arc<ReviewRequest> {
         rules: vec![],
         previous_fingerprints: vec!["stale-fingerprint".into()],
         suppressed_categories: vec![],
+        tuning: Default::default(),
     })
 }
 
@@ -334,4 +335,57 @@ async fn g_static_findings_survive_a_hanging_model() {
     }
     assert!(o.summary.contains("Analysis degraded"), "{}", o.summary);
     assert!(o.stats.tasks_failed >= 1);
+}
+
+#[tokio::test]
+async fn h_feedback_tuning_suppresses_similar_downvoted_comments_but_never_critical_or_protected() {
+    use mantis_core::{FeedbackExample, FeedbackTuning};
+    let style = finding_at(
+        AgentKind::Quality,
+        "Function name should use a verb prefix",
+        FindingCategory::Style,
+        line_of(HEAD, "def find_user"),
+        "def find_user(conn, name):",
+    );
+    let mut critical_style = finding_at(
+        AgentKind::Quality,
+        "Function name should use verb prefix here",
+        FindingCategory::Style,
+        line_of(HEAD, "def get_user"),
+        "def get_user(conn, user_id):",
+    );
+    critical_style.severity = Severity::Critical;
+    let logic = finding_at(
+        AgentKind::Logic,
+        "Function name should use a verb prefix",
+        FindingCategory::LogicError,
+        line_of(HEAD, "def save"),
+        "def save(conn, row):",
+    );
+    let orch = Orchestrator::new(Arc::new(ProviderRouter::mock()), None, cfg())
+        .with_agents(vec![scripted(AgentKind::Quality, vec![style, critical_style]), scripted(AgentKind::Logic, vec![logic])]);
+    let c = ctx();
+    let mut req = (*request(&c, ReviewConfig::default())).clone();
+    let rejected = |cat| FeedbackExample {
+        category: cat,
+        title: "Function name should use a verb prefix".into(),
+        path: "app/other.py".into(),
+        reason: Some("we don't enforce naming".into()),
+    };
+    req.tuning =
+        FeedbackTuning { rejected: vec![rejected(FindingCategory::Style), rejected(FindingCategory::LogicError)], endorsed: vec![] };
+    let sink = Arc::new(RecordingSink::default());
+    let rep = orch.run_detailed(Arc::new(c), Arc::new(req), sink, CancellationToken::new(), None).await.unwrap();
+    let o = rep.outcome;
+    let rejected_by_feedback: Vec<&Finding> = o
+        .rejected
+        .iter()
+        .filter(|f| f.validation.as_ref().is_some_and(|v| v.checks.iter().any(|c| c.name == "feedback_memory" && !c.passed)))
+        .collect();
+    assert_eq!(rejected_by_feedback.len(), 1, "only the non-critical style finding: {:#?}", o.rejected);
+    assert_eq!(rejected_by_feedback[0].category, FindingCategory::Style);
+    let detail = &rejected_by_feedback[0].validation.as_ref().unwrap().checks.iter().find(|c| c.name == "feedback_memory").unwrap().detail;
+    assert!(detail.contains("downvoted") && detail.contains("we don't enforce naming"), "{detail}");
+    assert!(o.findings.iter().any(|f| f.severity == Severity::Critical), "critical findings always surface");
+    assert!(o.findings.iter().any(|f| f.category == FindingCategory::LogicError), "logic findings are never suppressed");
 }
