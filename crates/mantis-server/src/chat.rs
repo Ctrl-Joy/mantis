@@ -106,8 +106,12 @@ async fn cached_repo_facts(state: &AppState, repo: &RepoRow) -> Option<String> {
     if let Some(hit) = cache.lock().ok().and_then(|c| c.get(&key).cloned()) {
         return hit;
     }
-    // Only a complete result is cached; after a read failure the next question retries.
-    let Ok(facts) = repo_facts(state, repo).await else { return None };
+    // Whatever could be read is used now, but only a complete result is cached:
+    // after any read failure the next question tries again.
+    let (facts, complete) = repo_facts(state, repo).await;
+    if !complete {
+        return facts;
+    }
     if let Ok(mut c) = cache.lock() {
         if c.len() >= 256 {
             c.clear();
@@ -119,9 +123,17 @@ async fn cached_repo_facts(state: &AppState, repo: &RepoRow) -> Option<String> {
 
 /// Languages, top-level layout (directories with file counts) and the start of
 /// the README at the indexed commit.
-/// `Err` when the database could not be read, so the caller does not cache an
-/// empty result. A README that cannot be read is left out instead.
-async fn repo_facts(state: &AppState, repo: &RepoRow) -> std::result::Result<Option<String>, ()> {
+/// Returns the facts and whether every read succeeded. A database failure gives
+/// no facts; a README that cannot be read is left out. Either way the result is
+/// marked incomplete so the caller does not cache it.
+async fn repo_facts(state: &AppState, repo: &RepoRow) -> (Option<String>, bool) {
+    match repo_facts_inner(state, repo).await {
+        Ok(r) => r,
+        Err(()) => (None, false),
+    }
+}
+
+async fn repo_facts_inner(state: &AppState, repo: &RepoRow) -> std::result::Result<(Option<String>, bool), ()> {
     let files = state.db.list_files(repo.id).await.map_err(|e| tracing::warn!(error = %e, "repo facts: listing files failed"))?;
     let langs = state.db.language_counts(repo.id).await.map_err(|e| tracing::warn!(error = %e, "repo facts: language counts failed"))?;
     let mut s = String::new();
@@ -136,12 +148,14 @@ async fn repo_facts(state: &AppState, repo: &RepoRow) -> std::result::Result<Opt
     }
     s.push_str(&layout(files.iter().map(|f| f.path.as_str())));
     // The README is optional: if Git can't be read, keep the database facts without it.
-    if let Some(readme) = read_readme(state, repo, &files).await.unwrap_or(None) {
+    let readme = read_readme(state, repo, &files).await;
+    let complete = readme.is_ok();
+    if let Some(readme) = readme.unwrap_or(None) {
         s.push_str("\nREADME (start):\n");
         s.push_str(&truncate(&readme, README_CHARS));
         s.push('\n');
     }
-    Ok((!s.trim().is_empty()).then_some(s))
+    Ok(((!s.trim().is_empty()).then_some(s), complete))
 }
 
 /// "Layout:" with each top-level directory (and its first-level children for the
