@@ -1,0 +1,90 @@
+# MANTIS planted-bug benchmark
+
+Vendor-run benchmarks tend to put their author first. This one is meant to be rerun by anyone, on any
+reviewer, with every input, rule and raw output published.
+
+- **60 pull requests** in `bench/cases/`: 50 contain exactly one planted, objectively verifiable defect,
+  and 10 are clean, realistic changes that measure false alarms. They span Python, JavaScript, TypeScript,
+  Go, Rust and Java and cover security, logic, error handling, resources, concurrency, API contracts and
+  performance (see `bench/cases/README.md`).
+- **One tool-neutral scorer** (`mantis-bench score`). Any reviewer's output, converted to a small JSON
+  format, is scored by exactly the same rule as MANTIS.
+- **Deterministic inputs.** The cases are materialised as git repositories with fixed authors and dates,
+  so commit ids are identical on every machine. Every report records the case-set digest; runs are only
+  comparable when the digests match.
+
+## Matching rule
+
+A reported finding **detects** a planted bug when all of the following hold:
+1. it is on the bug's file;
+2. its line range, widened by **±3 lines**, contains the bug's line (`line_contains` in the case file
+   identifies exactly one line of the head revision);
+3. its category is one of the bug's accepted categories, or the finding has no category. Tools that do
+   not classify findings are matched on location only.
+
+Every other finding is a **false positive**. That includes findings at the bug's location for the wrong
+reason, which are also counted as *near misses*. Several findings on the same planted bug all count as
+true positives (duplicates, not noise). Each bug case contains exactly one defect, so extra findings in a
+bug case are unverified. Most are noise, but a tool could also find a genuine unplanted issue. If you
+believe a case contains an unintended defect, open an issue: the case gets fixed and the digest changes.
+
+| Metric | Definition |
+|---|---|
+| Recall | bug cases detected / 50 |
+| Precision | findings that detect a planted bug / all findings |
+| F1 | harmonic mean of the two |
+| Clean PRs flagged | clean cases with at least one finding / 10 |
+| Findings per PR | average number of findings per case |
+
+Each report has two columns. **All findings** covers everything the tool reported. **Medium+ only** drops
+low and info severity findings, which is what MANTIS's default `chill` profile posts inline; findings with
+no severity are kept. The headline numbers are *all findings*.
+
+## Run it on MANTIS
+
+```bash
+cargo build --release -p mantis-bench
+./target/release/mantis-bench validate
+./target/release/mantis-bench run --label mantis-mock     # needs Docker (Testcontainers) or DATABASE_URL
+```
+
+Without model keys, every model role runs on MANTIS's deterministic mock provider. The report then says so
+in its first line, and the numbers measure the static analyzers only. With keys
+(`ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, optionally `MANTIS_AI_ROUTING`) the run uses real models, and
+the providers and models used are listed in the report. `--only id1,id2` runs a subset. Results go to
+`bench/results/<label>.json` (every finding, exactly as scored) and `<label>.md`.
+
+## Run it on another reviewer
+
+1. Materialise the cases as repositories:
+   ```bash
+   ./target/release/mantis-bench generate --out /tmp/mantis-bench-repos
+   ```
+   Each repository has `main` (the base) and `pr` (one commit: the change under review).
+2. Open them as pull requests where the tool runs. To use a single GitHub repository you own:
+   ```bash
+   bench/scripts/publish-prs.sh /tmp/mantis-bench-repos <owner>/<repo>   # needs git + gh, pushes 60 branch pairs
+   ```
+   Then let the reviewer (CodeRabbit, Greptile, Cursor Bugbot, Graphite, …) review every PR with its
+   default settings. Record which settings you used.
+3. Convert its comments to the findings format and score them:
+   ```json
+   {
+     "py-sqli-001": [
+       { "path": "app/users.py", "line": 9, "end_line": 9, "category": null, "severity": "high", "title": "SQL injection" }
+     ]
+   }
+   ```
+   `category` and `severity` are optional. Leave `category` null unless you map the tool's labels onto the
+   benchmark's categories, and publish that mapping if you do.
+   ```bash
+   ./target/release/mantis-bench score --findings coderabbit.json --tool coderabbit --label coderabbit-2026-11
+   ```
+
+## Rules for publishing results
+
+- Publish the JSON report (it contains every raw finding), the case digest, the tool's version or date and
+  its settings.
+- Do not tune a tool on these cases and then report it as an untuned result. MANTIS's own results are
+  produced with default settings and are committed under `bench/results/`, whatever they show.
+- Add new cases freely; every addition changes the digest. Keep the 50/10 split or report the counts.

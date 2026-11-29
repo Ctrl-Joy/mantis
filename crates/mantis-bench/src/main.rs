@@ -1,0 +1,219 @@
+//! `mantis-bench` — reproducible planted-bug benchmark for AI code reviewers.
+//!
+//! ```text
+//! mantis-bench validate [--cases bench/cases]
+//! mantis-bench generate --out DIR [--cases bench/cases]
+//! mantis-bench run      [--cases bench/cases] [--out bench/results] [--label NAME] [--only ID,ID]
+//! mantis-bench score    --findings FILE.json --tool NAME [--cases bench/cases] [--out bench/results] [--label NAME]
+//! ```
+//! See `bench/README.md` for the methodology and the findings file format.
+
+mod case;
+mod report;
+mod repos;
+mod run;
+mod score;
+
+use anyhow::{bail, Context, Result};
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+
+struct Args {
+    cmd: String,
+    opts: HashMap<String, String>,
+}
+
+fn parse() -> Result<Args> {
+    let mut it = std::env::args().skip(1);
+    let cmd = it.next().unwrap_or_else(|| "help".into());
+    let mut opts = HashMap::new();
+    while let Some(a) = it.next() {
+        let Some(k) = a.strip_prefix("--") else { bail!("unexpected argument {a:?}") };
+        let v = it.next().with_context(|| format!("--{k} needs a value"))?;
+        opts.insert(k.to_string(), v);
+    }
+    Ok(Args { cmd, opts })
+}
+
+impl Args {
+    fn path(&self, k: &str, default: &str) -> PathBuf {
+        PathBuf::from(self.opts.get(k).map(String::as_str).unwrap_or(default))
+    }
+}
+
+fn git_commit() -> Option<String> {
+    let out = std::process::Command::new("git").args(["rev-parse", "--short", "HEAD"]).output().ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+fn write_report(out: &std::path::Path, r: &report::Report) -> Result<()> {
+    std::fs::create_dir_all(out)?;
+    let base = out.join(&r.meta.label);
+    std::fs::write(base.with_extension("json"), serde_json::to_string_pretty(r)?)?;
+    std::fs::write(base.with_extension("md"), report::markdown(r))?;
+    println!("wrote {}.json and {}.md", base.display(), base.display());
+    Ok(())
+}
+
+fn print_summary(r: &report::Report) {
+    let m = &r.metrics;
+    println!(
+        "all findings: recall {:.1}% ({}/{}) · precision {:.1}% · F1 {:.3} · clean PRs flagged {}/{} · findings/PR {:.2}",
+        m.recall.pct(),
+        m.recall.hit,
+        m.recall.total,
+        m.precision.pct(),
+        m.f1,
+        m.clean_pr_false_alarm.hit,
+        m.clean_pr_false_alarm.total,
+        m.findings_per_pr
+    );
+}
+
+fn medium_plus(cases: &[case::Case], findings: &BTreeMap<String, Vec<score::ReportedFinding>>) -> score::Metrics {
+    let results: Vec<score::CaseResult> = cases
+        .iter()
+        .map(|c| {
+            let fs: Vec<score::ReportedFinding> =
+                findings.get(&c.id).map(|v| v.iter().filter(|f| f.medium_or_higher()).cloned().collect()).unwrap_or_default();
+            score::score_case(c, &fs, None)
+        })
+        .collect();
+    score::aggregate(&results)
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let args = parse()?;
+    let cases_dir = args.path("cases", "bench/cases");
+    match args.cmd.as_str() {
+        "validate" => {
+            let cases = case::load_dir(&cases_dir)?;
+            let bugs = cases.iter().filter(|c| !c.is_clean()).count();
+            println!("{} cases OK ({} bug, {} clean) · digest {}", cases.len(), bugs, cases.len() - bugs, case::cases_digest(&cases));
+        }
+        "generate" => {
+            let cases = case::load_dir(&cases_dir)?;
+            let out = args.opts.get("out").map(PathBuf::from).context("--out DIR is required")?;
+            std::fs::create_dir_all(&out)?;
+            for c in &cases {
+                let dir = repos::materialize(c, &out)?;
+                println!("{}", dir.display());
+            }
+            println!("{} repositories: branch `{}` = base, `{}` = the pull request", cases.len(), repos::BASE_BRANCH, repos::PR_BRANCH);
+        }
+        "run" => {
+            let mut cases = case::load_dir(&cases_dir)?;
+            if let Some(only) = args.opts.get("only") {
+                let ids: Vec<&str> = only.split(',').collect();
+                cases.retain(|c| ids.contains(&c.id.as_str()));
+            }
+            let digest = case::cases_digest(&cases);
+            let work = std::env::temp_dir().join(format!("mantis-bench-{}", std::process::id()));
+            std::fs::create_dir_all(&work)?;
+            let runner = run::Runner::new(&work).await?;
+            let started = chrono::Utc::now().to_rfc3339();
+            let (mut results, mut findings, mut providers) = (Vec::new(), BTreeMap::new(), Vec::<String>::new());
+            for (i, c) in cases.iter().enumerate() {
+                let res = runner.review(c, &work.join("repos")).await;
+                let (fs, err) = match res {
+                    Ok((fs, p)) => {
+                        for x in p {
+                            if !providers.contains(&x) {
+                                providers.push(x);
+                            }
+                        }
+                        (fs, None)
+                    }
+                    Err(e) => (vec![], Some(format!("{e:#}"))),
+                };
+                let r = score::score_case(c, &fs, err);
+                println!(
+                    "[{:>2}/{}] {:<28} {:<5} {} findings={} fp={}{}",
+                    i + 1,
+                    cases.len(),
+                    c.id,
+                    c.kind,
+                    if c.is_clean() {
+                        "     "
+                    } else if r.detected {
+                        "FOUND"
+                    } else {
+                        "miss "
+                    },
+                    r.findings,
+                    r.false_positives,
+                    r.error.as_deref().map(|e| format!(" error: {e}")).unwrap_or_default()
+                );
+                results.push(r);
+                findings.insert(c.id.clone(), fs);
+            }
+            providers.sort();
+            let mock_only = providers.is_empty() || providers.iter().all(|p| p.starts_with("mock:"));
+            let label =
+                args.opts.get("label").cloned().unwrap_or_else(|| {
+                    format!("mantis-{}-{}", if mock_only { "mock" } else { "models" }, chrono::Utc::now().format("%Y%m%d"))
+                });
+            let rep = report::Report {
+                meta: report::Meta {
+                    tool: "mantis".into(),
+                    label,
+                    started_at: started,
+                    cases: cases.len(),
+                    cases_digest: digest,
+                    mantis_commit: git_commit(),
+                    providers,
+                    mock_only,
+                    line_tolerance: report::line_tolerance(),
+                },
+                metrics: score::aggregate(&results),
+                metrics_medium_plus: medium_plus(&cases, &findings),
+                results,
+                findings,
+            };
+            print_summary(&rep);
+            write_report(&args.path("out", "bench/results"), &rep)?;
+            let _ = std::fs::remove_dir_all(&work);
+        }
+        "score" => {
+            let cases = case::load_dir(&cases_dir)?;
+            let file = args.opts.get("findings").context("--findings FILE.json is required")?;
+            let tool = args.opts.get("tool").cloned().context("--tool NAME is required")?;
+            let map: HashMap<String, Vec<score::ReportedFinding>> =
+                serde_json::from_str(&std::fs::read_to_string(file)?).context("findings file: {\"<case id>\": [finding, ...]}")?;
+            let results: Vec<score::CaseResult> =
+                cases.iter().map(|c| score::score_case(c, map.get(&c.id).map(Vec::as_slice).unwrap_or(&[]), None)).collect();
+            let label = args.opts.get("label").cloned().unwrap_or_else(|| format!("{tool}-{}", chrono::Utc::now().format("%Y%m%d")));
+            let rep = report::Report {
+                meta: report::Meta {
+                    tool,
+                    label,
+                    started_at: chrono::Utc::now().to_rfc3339(),
+                    cases: cases.len(),
+                    cases_digest: case::cases_digest(&cases),
+                    mantis_commit: None,
+                    providers: vec![],
+                    mock_only: false,
+                    line_tolerance: report::line_tolerance(),
+                },
+                metrics: score::aggregate(&results),
+                metrics_medium_plus: medium_plus(&cases, &map.iter().map(|(k, v)| (k.clone(), v.clone())).collect()),
+                results,
+                findings: cases.iter().map(|c| (c.id.clone(), map.get(&c.id).cloned().unwrap_or_default())).collect(),
+            };
+            print_summary(&rep);
+            write_report(&args.path("out", "bench/results"), &rep)?;
+        }
+        _ => {
+            println!(
+                "mantis-bench — planted-bug benchmark for AI code reviewers\n\n\
+                 validate [--cases DIR]                     check the case files\n\
+                 generate --out DIR [--cases DIR]           write one git repo per case (main = base, pr = the change)\n\
+                 run [--cases DIR] [--out DIR] [--label N] [--only ID,..]   review every case with MANTIS and score it\n\
+                 score --findings F.json --tool NAME [--cases DIR] [--out DIR] [--label N]   score another tool's findings\n\n\
+                 See bench/README.md."
+            );
+        }
+    }
+    Ok(())
+}

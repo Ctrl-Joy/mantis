@@ -67,6 +67,35 @@ Per-repo configuration: `mantis.json` or `.mantis/config.json` (camelCase `Revie
 over org settings and repo settings from the UI. GitLab and Bitbucket are not supported yet (the
 `ScmProvider` trait is the extension point).
 
+## How reviews stay useful
+
+Borrowed, deliberately, from the best reviewers (sources in `docs/research/competitor-features.md`):
+
+- **Low noise by default (CodeRabbit).** `profile` decides what is posted inline: `quiet` (P0/P1 only),
+  `chill` (default; P0–P2) or `assertive` (everything). At most `maxComments` (20) inline comments,
+  highest-value first. Everything else goes to a collapsed *Minor notes* section of the summary. The same
+  issue in several places becomes one comment listing the other locations. Lock files, generated code
+  (including `linguist-generated` paths in `.gitattributes`) and minified files are skipped. Threads of
+  findings fixed by a later push are resolved automatically.
+- **Learns from 👍/👎 (Greptile).** React on GitHub or vote in the UI. A comment similar to one your team 👎'd is
+  not raised again. Reply to say why, and the reason is shown to the agents. 👍'd kinds of comment get a
+  lower confidence bar. A category that is ignored 3+ times or net-downvoted is muted. Critical findings and
+  logic/security issues always surface. Each summary says how many comments feedback hid, and the repo page
+  shows what MANTIS learned. `@mantis remember <rule>` adds a team rule.
+- **One click from comment to fix (Cursor Bugbot).** Every comment has *Fix in Cursor* (a prompt deeplink;
+  Cursor asks before running it) and *Fix with your agent* (MANTIS page: copy the prompt or a
+  `claude '<prompt>'` command, or download a `git apply`-able patch). The summary has *Fix all in Cursor*.
+- **Small PRs (Graphite).** Every review records the PR's size (XS ≤ 50, S ≤ 200, M ≤ 500, L ≤ 1000,
+  XL more). Above `largePrLines` (500) or `largePrFiles` (10), the summary suggests a split into a stack of
+  smaller PRs, ordered by the import graph, with `gt split --by-file` commands. `skipReviewAboveLines`
+  (off by default) skips oversized PRs and asks for a split instead.
+
+## Benchmark
+
+`bench/` is a reproducible benchmark of 60 pull requests (50 with one planted bug each, 10 clean) with a
+tool-neutral scorer, so MANTIS and any other reviewer can be compared on the same inputs by the same rule.
+See [`bench/README.md`](bench/README.md); results are committed under `bench/results/`.
+
 ## Tests
 
 ```bash

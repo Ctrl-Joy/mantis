@@ -10,3 +10,6 @@ docs/research/raw/
 crates/mantis-integrations/tests/fixtures/*.pem
 deploy/.env
 deploy/secrets/
+
+# Local Redis snapshot (redis-server started in the repo root)
+dump.rdb

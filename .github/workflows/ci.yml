@@ -64,6 +64,22 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test -p mantis-db -p mantis-server --tests --all-features
 
+  bench:
+    name: Benchmark · planted bugs (mock provider)
+    runs-on: ubuntu-latest
+    needs: [rust-lint]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo run --release -p mantis-bench -- validate
+      - run: cargo run --release -p mantis-bench -- run --out bench-out --label ci-mock
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bench-results
+          path: bench-out
+          retention-days: 30
+
   web:
     name: Web · typecheck, unit, build, e2e
     runs-on: ubuntu-latest

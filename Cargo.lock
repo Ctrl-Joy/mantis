@@ -2786,6 +2786,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "mantis-bench"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "chrono",
+ "hex",
+ "http-body-util",
+ "mantis-core",
+ "mantis-db",
+ "mantis-server",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "toml",
+ "tower",
+ "uuid",
+]
+
+[[package]]
 name = "mantis-core"
 version = "0.1.0"
 dependencies = [
