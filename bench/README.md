@@ -13,6 +13,21 @@ reviewer, with every input, rule and raw output published.
   so commit ids are identical on every machine. Every report records the case-set digest; runs are only
   comparable when the digests match.
 
+## Results so far
+
+Case digest `9667ccfa`. MANTIS default settings, no tuning on these cases. Full reports are in `bench/results/`.
+
+| Run | View | Recall | Precision | F1 | Clean PRs flagged | Findings / PR |
+|---|---|---|---|---|---|---|
+| Claude (Opus 5.5 + Sonnet 5.5), 2026-11-29 | all findings | 98.0% (49/50) | 36.6% (53/145) | 0.532 | 8/10 | 2.42 |
+| | **Medium+ (posted inline)** | **98.0% (49/50)** | **73.6% (53/72)** | **0.841** | **1/10** | 1.20 |
+| Mock provider (static analyzers only), 2026-11-29 | all findings | 14.0% (7/50) | 9.3% (7/75) | 0.112 | 8/10 | 1.25 |
+| | Medium+ (posted inline) | 12.0% (6/50) | 100% (6/6) | 0.214 | 0/10 | 0.10 |
+
+The Claude run made 202 model calls (none failed), using 401k input and 89k output tokens, about $3 at list
+prices. The one miss is `py-api-contract-001`, a cross-file API-contract break. Most "all findings" noise is
+low-severity missing-tests notes (62 of 145), which the default profile collapses rather than posting inline.
+
 ## Matching rule
 
 A reported finding **detects** a planted bug when all of the following hold:
