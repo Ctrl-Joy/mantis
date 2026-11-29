@@ -462,6 +462,32 @@ async fn rules_webhooks_tasks_testruns() {
     db.set_webhook_status(&d, "processed", None).await.unwrap();
     assert!(!db.record_webhook_delivery(&d, "github", "ping", None, None, &serde_json::json!({})).await.unwrap());
 
+    // A delivery still `received` is being handled (duplicate) until it is stale:
+    // its final status write never happened, so a redelivery reclaims it.
+    let s = uniq("stuck");
+    assert!(db.record_webhook_delivery(&s, "github", "ping", None, None, &serde_json::json!({})).await.unwrap());
+    assert!(!db.record_webhook_delivery(&s, "github", "ping", None, None, &serde_json::json!({})).await.unwrap(), "in progress");
+    sqlx::query("UPDATE webhook_deliveries SET received_at = now() - interval '11 minutes' WHERE delivery_id=$1")
+        .bind(&s)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    assert!(db.record_webhook_delivery(&s, "github", "ping", None, None, &serde_json::json!({})).await.unwrap(), "stale: reclaimed");
+
+    // Each step of a delivery enqueues its job once: a redelivery after a later
+    // step failed gets the earlier job back instead of a second one.
+    let job = mantis_db::jobs::NewJob::new("review_pr", serde_json::json!({"x": 1}));
+    let (j1, fresh1) = db.enqueue_for_delivery(&s, "0:review_pr", &job).await.unwrap();
+    db.complete(j1.id).await.unwrap();
+    let (j2, fresh2) = db.enqueue_for_delivery(&s, "0:review_pr", &job).await.unwrap();
+    assert!(fresh1 && !fresh2, "the finished job is not run again");
+    assert_eq!(j1.id, j2.id);
+    let (j3, fresh3) = db
+        .enqueue_for_delivery(&s, "1:reply_command", &mantis_db::jobs::NewJob::new("reply_command", serde_json::json!({})))
+        .await
+        .unwrap();
+    assert!(fresh3 && j3.id != j1.id, "the step that had not run yet does run");
+
     let pr = pr(&db, repo.id).await;
     let rv = db.create_review(pr.id, repo.id, "h", "b", "api").await.unwrap();
     let task = AgentTask {

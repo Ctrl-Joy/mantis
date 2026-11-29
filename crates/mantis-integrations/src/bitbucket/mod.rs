@@ -45,6 +45,9 @@ pub struct BitbucketProvider {
     http: reqwest::Client,
     token: String,
     retry: RetryPolicy,
+    /// The token's own account uuid (`GET /user`), looked up once: only comments
+    /// it wrote are trusted as MANTIS's own when a post is retried.
+    bot: std::sync::Arc<tokio::sync::OnceCell<Option<String>>>,
 }
 
 impl std::fmt::Debug for BitbucketProvider {
@@ -69,6 +72,8 @@ struct BbUser {
     nickname: Option<String>,
     #[serde(default)]
     account_id: Option<String>,
+    #[serde(default)]
+    uuid: Option<String>,
 }
 
 impl BbUser {
@@ -159,6 +164,8 @@ struct BbComment {
     inline: Option<Value>,
     #[serde(default)]
     deleted: bool,
+    #[serde(default)]
+    user: Option<BbUser>,
 }
 
 #[derive(Deserialize)]
@@ -245,7 +252,7 @@ impl BitbucketProvider {
         if token.trim().is_empty() {
             return Err(MantisError::Invalid("Bitbucket access token is empty".into()));
         }
-        Ok(Self { api, http: crate::github::http_client(30)?, token, retry: RetryPolicy::default() })
+        Ok(Self { api, http: crate::github::http_client(30)?, token, retry: RetryPolicy::default(), bot: Default::default() })
     }
 
     /// Override rate-limit waits / retries / write spacing.
@@ -287,6 +294,23 @@ impl BitbucketProvider {
 
     async fn json<T: serde::de::DeserializeOwned>(&self, method: Method, path: &str, body: Option<&Value>) -> Result<T> {
         self.send(method, path, body, "application/json").await?.json().await.map_err(net_err)
+    }
+
+    /// The token's account uuid, or `None` if it cannot be read (then no earlier
+    /// comment is trusted, and a retry may post a duplicate rather than skip).
+    async fn bot_id(&self) -> Option<String> {
+        self.bot
+            .get_or_init(|| async {
+                match self.json::<BbUser>(Method::GET, "/user", None).await {
+                    Ok(u) => u.uuid,
+                    Err(e) => {
+                        tracing::warn!(error = %e, "bitbucket: cannot read the token's account; earlier comments will not be reused");
+                        None
+                    }
+                }
+            })
+            .await
+            .clone()
     }
 
     /// Follows the `next` links of Bitbucket's paged responses.
@@ -421,11 +445,16 @@ impl ScmProvider for BitbucketProvider {
         // A retry after a partial failure must not post the same comment twice:
         // find what an earlier attempt already created (by hidden markers).
         let existing: Vec<BbComment> = self.paginate(&format!("{}/comments", Self::pr(repo, number))).await?;
-        let (prior_note, prior) = crate::already_posted(
-            existing.iter().filter(|c| !c.deleted).map(|c| (c.id.to_string(), c.content.raw.as_str())),
+        let bot = self.bot_id().await;
+        let prior = crate::already_posted(
+            existing
+                .iter()
+                .filter(|c| !c.deleted)
+                .map(|c| (c.id.to_string(), c.user.as_ref().and_then(|u| u.uuid.as_deref()), c.content.raw.as_str())),
+            bot.as_deref(),
             &review.commit_sha,
         );
-        let mut review_id = prior_note;
+        let mut review_id = prior.note.clone();
         if review_id.is_none() && !review.body.trim().is_empty() {
             let body = format!("{}\n\n{}", review.body, crate::review_note_marker(&review.commit_sha));
             review_id = Some(self.create_comment(repo, number, &Self::comment_payload(&body, None)).await?.to_string());
@@ -439,9 +468,15 @@ impl ScmProvider for BitbucketProvider {
         let mut comment_ids = Vec::new();
         let mut unanchored = Vec::new();
         for c in &review.comments {
-            if let Some((fp, id)) = c.fingerprint.as_ref().and_then(|fp| prior.get(fp).map(|id| (fp, id))) {
-                comment_ids.push((fp.clone(), id.clone()));
-                continue;
+            if let Some(fp) = &c.fingerprint {
+                if let Some(id) = prior.inline.get(fp) {
+                    comment_ids.push((fp.clone(), id.clone()));
+                    continue;
+                }
+                // Already listed in a fallback comment: not posted again, and not a thread.
+                if prior.rendered.contains(fp) {
+                    continue;
+                }
             }
             if !same_head {
                 unanchored.push(c);
@@ -463,9 +498,13 @@ impl ScmProvider for BitbucketProvider {
         }
         if !unanchored.is_empty() {
             let mut text = if same_head {
-                String::from("Inline comments (could not be anchored to the current diff):\n\n")
+                format!("{}\nInline comments (could not be anchored to the current diff):\n\n", crate::FALLBACK_NOTE_MARKER)
             } else {
-                format!("Inline comments for `{}` (the pull request has new commits since):\n\n", review.commit_sha)
+                format!(
+                    "{}\nInline comments for `{}` (the pull request has new commits since):\n\n",
+                    crate::FALLBACK_NOTE_MARKER,
+                    review.commit_sha
+                )
             };
             for c in &unanchored {
                 text.push_str(&format!("#### `{}:{}`\n\n{}\n\n", c.path, c.line, c.body));

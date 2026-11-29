@@ -18,8 +18,33 @@ pub fn opaque(case_id: &str) -> String {
     format!("case-{}", &hex::encode(Sha256::digest(case_id.as_bytes()))[..10])
 }
 
+/// Environment variables through which a caller's git configuration could
+/// reach the bench's git commands (`GIT_CONFIG_COUNT` and its numbered
+/// `GIT_CONFIG_KEY_n` / `GIT_CONFIG_VALUE_n`, `-c` style `GIT_CONFIG_PARAMETERS`,
+/// an explicit `GIT_CONFIG` file, ...).
+fn inherited_git_config_vars() -> Vec<std::ffi::OsString> {
+    std::env::vars_os()
+        .map(|(k, _)| k)
+        .filter(|k| {
+            let k = k.to_string_lossy();
+            k == "GIT_CONFIG"
+                || k == "GIT_CONFIG_COUNT"
+                || k == "GIT_CONFIG_PARAMETERS"
+                || k.starts_with("GIT_CONFIG_KEY_")
+                || k.starts_with("GIT_CONFIG_VALUE_")
+                || k == "GIT_DIR"
+                || k == "GIT_WORK_TREE"
+                || k == "GIT_INDEX_FILE"
+        })
+        .collect()
+}
+
 fn git(dir: &Path, args: &[&str]) -> Result<()> {
-    let out = Command::new("git")
+    let mut cmd = Command::new("git");
+    for k in inherited_git_config_vars() {
+        cmd.env_remove(k);
+    }
+    let out = cmd
         .args(args)
         .current_dir(dir)
         .env("GIT_AUTHOR_NAME", "MANTIS Bench")
@@ -80,4 +105,30 @@ pub fn materialize(case: &Case, root: &Path) -> Result<PathBuf> {
     git(&dir, &["commit", "-q", "--allow-empty", "-m", &msg])?;
     git(&dir, &["checkout", "-q", BASE_BRANCH])?;
     Ok(dir)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn runtime_git_config_from_the_caller_is_not_inherited() {
+        // Simulates `git -c commit.gpgsign=true` set through the environment: with it,
+        // commits would need a signing key and fail.
+        std::env::set_var("GIT_CONFIG_COUNT", "1");
+        std::env::set_var("GIT_CONFIG_KEY_0", "commit.gpgsign");
+        std::env::set_var("GIT_CONFIG_VALUE_0", "true");
+        let vars: Vec<String> = inherited_git_config_vars().into_iter().map(|k| k.to_string_lossy().into_owned()).collect();
+        for k in ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"] {
+            assert!(vars.iter().any(|v| v == k), "{k} must be cleared: {vars:?}");
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        git(tmp.path(), &["init", "-q", "-b", "main"]).unwrap();
+        std::fs::write(tmp.path().join("a.txt"), "a\n").unwrap();
+        git(tmp.path(), &["add", "-A"]).unwrap();
+        git(tmp.path(), &["commit", "-qm", "base"]).expect("commit succeeds without a signing key");
+        for k in ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"] {
+            std::env::remove_var(k);
+        }
+    }
 }

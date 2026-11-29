@@ -64,6 +64,9 @@ pub struct GitLabProvider {
     http: reqwest::Client,
     token: String,
     retry: RetryPolicy,
+    /// The token's own user id (`GET /user`), looked up once: only notes it wrote
+    /// are trusted as MANTIS's own when a post is retried.
+    bot: std::sync::Arc<tokio::sync::OnceCell<Option<String>>>,
 }
 
 impl std::fmt::Debug for GitLabProvider {
@@ -74,6 +77,9 @@ impl std::fmt::Debug for GitLabProvider {
 
 #[derive(Deserialize)]
 struct GlUser {
+    #[serde(default)]
+    id: i64,
+    #[serde(default)]
     username: String,
 }
 
@@ -132,6 +138,8 @@ struct GlNote {
     body: String,
     #[serde(default)]
     system: bool,
+    #[serde(default)]
+    author: Option<GlUser>,
 }
 
 #[derive(Deserialize)]
@@ -211,7 +219,7 @@ impl GitLabProvider {
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|e| MantisError::Integration(format!("http client: {e}")))?;
-        Ok(Self { api: format!("{base}/api/v4"), base, http, token, retry: RetryPolicy::default() })
+        Ok(Self { api: format!("{base}/api/v4"), base, http, token, retry: RetryPolicy::default(), bot: Default::default() })
     }
 
     /// Override rate-limit waits / retries / write spacing.
@@ -252,6 +260,24 @@ impl GitLabProvider {
     }
 
     /// Offset pagination: follows `X-Next-Page`, falling back to "a short page ends it".
+    /// The token's user id, or `None` if it cannot be read (then no earlier
+    /// note is trusted, and a retry may post a duplicate rather than skip).
+    async fn bot_id(&self) -> Option<String> {
+        self.bot
+            .get_or_init(|| async {
+                match self.json::<GlUser>(Method::GET, "/user", None).await {
+                    Ok(u) if u.id > 0 => Some(u.id.to_string()),
+                    Ok(_) => None,
+                    Err(e) => {
+                        tracing::warn!(error = %e, "gitlab: cannot read the token's user; earlier notes will not be reused");
+                        None
+                    }
+                }
+            })
+            .await
+            .clone()
+    }
+
     async fn paginate<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<Vec<T>> {
         let sep = if path.contains('?') { '&' } else { '?' };
         let mut out = Vec::new();
@@ -484,11 +510,14 @@ impl ScmProvider for GitLabProvider {
         // A retry after a partial failure must not post the same note or comment twice:
         // find what an earlier attempt already created (by hidden markers).
         let notes: Vec<GlNote> = self.paginate(&format!("{}/notes", Self::mr(repo, number))).await?;
-        let (prior_note, prior) = crate::already_posted(
-            notes.iter().filter(|n| !n.system).map(|n| (note_ref(number, n.id), n.body.as_str())),
+        let bot = self.bot_id().await;
+        let authors: Vec<Option<String>> = notes.iter().map(|n| n.author.as_ref().filter(|a| a.id > 0).map(|a| a.id.to_string())).collect();
+        let prior = crate::already_posted(
+            notes.iter().zip(&authors).filter(|(n, _)| !n.system).map(|(n, a)| (note_ref(number, n.id), a.as_deref(), n.body.as_str())),
+            bot.as_deref(),
             &review.commit_sha,
         );
-        let mut review_id = prior_note;
+        let mut review_id = prior.note.clone();
         if review_id.is_none() && !review.body.trim().is_empty() {
             let body = format!("{}\n\n{}", review.body, crate::review_note_marker(&review.commit_sha));
             review_id = Some(note_ref(number, self.create_note(repo, number, &body).await?));
@@ -497,9 +526,11 @@ impl ScmProvider for GitLabProvider {
         let mut unanchored: Vec<&InlineComment> = Vec::new();
         let mut todo = Vec::new();
         for c in &review.comments {
-            match c.fingerprint.as_ref().and_then(|fp| prior.get(fp).map(|id| (fp, id))) {
-                Some((fp, id)) => comment_ids.push((fp.clone(), id.clone())),
-                None => todo.push(c),
+            match c.fingerprint.as_ref() {
+                Some(fp) if prior.inline.contains_key(fp) => comment_ids.push((fp.clone(), prior.inline[fp].clone())),
+                // Already listed in a fallback note: not posted again, and not a thread.
+                Some(fp) if prior.rendered.contains(fp) => {}
+                _ => todo.push(c),
             }
         }
         let refs = if todo.is_empty() { None } else { Some(self.diff_refs_for(repo, number, &review.commit_sha).await) };
@@ -531,7 +562,10 @@ impl ScmProvider for GitLabProvider {
             }
         }
         if !unanchored.is_empty() {
-            let mut text = String::from("<details><summary>Inline comments (could not be anchored to the current diff)</summary>\n\n");
+            let mut text = format!(
+                "{}\n<details><summary>Inline comments (could not be anchored to the current diff)</summary>\n\n",
+                crate::FALLBACK_NOTE_MARKER
+            );
             for c in &unanchored {
                 text.push_str(&format!("#### `{}:{}`\n\n{}\n\n", c.path, c.line, c.body));
             }

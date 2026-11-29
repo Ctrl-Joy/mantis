@@ -63,17 +63,37 @@
     k.appendChild(dl);
     app.querySelector("#c").appendChild(row("For Claude", "app id " + a.id + ", slug " + a.slug + ", client id " + a.client_id + ", owner " + (a.owner && a.owner.login), false));
   }
-  var api = params.get("api") || "https://mantis-k0ex.onrender.com";
+  // The backend that receives the App's webhooks. It is not derived from this
+  // site: the frontend proxies /api, but webhooks must go straight to the backend.
+  var api = (params.get("api") || "").trim();
   var site = location.origin;
+  function backendUrl(raw) {
+    var u;
+    try { u = new URL(raw.trim()); } catch (e) { return null; }
+    var local = ["localhost", "127.0.0.1", "[::1]"].indexOf(u.hostname) >= 0;
+    if (u.protocol !== "https:" && !(u.protocol === "http:" && local)) return null;
+    if (u.username || u.password || u.search || u.hash) return null;
+    return u.origin + u.pathname.replace(/\/+$/, "");
+  }
   app.innerHTML =
     '<h1>Create the MANTIS GitHub App</h1>' +
     '<p>This opens GitHub with every setting filled in: permissions, events and webhook. Click <b>Create GitHub App</b> there; you will come back here with a code.</p>' +
     '<form method="post"><label for="name">App name (must be unique on GitHub)</label>' +
     '<input id="name" value="mantis-review-' + Math.random().toString(36).slice(2, 6) + '">' +
     '<label for="org">Organization (leave empty for your personal account)</label><input id="org" placeholder="e.g. Ctrl-Joy">' +
+    '<label for="api">Backend URL (where GitHub sends webhooks, e.g. your Render service)</label>' +
+    '<input id="api" required placeholder="https://your-service.onrender.com">' +
+    '<p id="api-error" role="alert" style="color:#f87171;display:none">Enter the backend\'s https:// address (without a query string or credentials).</p>' +
     '<input type="hidden" name="manifest" id="manifest"><button type="submit">Continue to GitHub</button></form>';
   var form = app.querySelector("form");
-  form.addEventListener("submit", function () {
+  document.getElementById("api").value = api;
+  form.addEventListener("submit", function (ev) {
+    var backend = backendUrl(document.getElementById("api").value);
+    document.getElementById("api-error").style.display = backend ? "none" : "block";
+    if (!backend) {
+      ev.preventDefault();
+      return;
+    }
     var org = document.getElementById("org").value.trim();
     form.action = org
       ? "https://github.com/organizations/" + encodeURIComponent(org) + "/settings/apps/new"
@@ -86,7 +106,7 @@
       callback_urls: [site + "/api/auth/github/callback"],
       request_oauth_on_install: false,
       public: false,
-      hook_attributes: { url: api + "/api/webhooks/github", active: true },
+      hook_attributes: { url: backend + "/api/webhooks/github", active: true },
       default_permissions: { pull_requests: "write", contents: "read", issues: "write", checks: "write", metadata: "read" },
       default_events: ["pull_request", "issue_comment", "pull_request_review_comment", "push"]
     });

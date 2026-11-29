@@ -64,7 +64,7 @@ where
     if !state.db.record_webhook_delivery(&delivery, provider, d.event, d.action, d.repo_name, d.payload).await? {
         return Ok((StatusCode::OK, Json(json!({"status": "duplicate", "delivery": delivery}))));
     }
-    let (status, detail, code) = match handle().await {
+    let (status, detail, code) = match jobs::for_delivery(&delivery, handle()).await {
         Ok((s, d)) => (s, d, StatusCode::ACCEPTED),
         Err(e) => {
             tracing::error!(provider, delivery, error = %e.0, "webhook handling failed");

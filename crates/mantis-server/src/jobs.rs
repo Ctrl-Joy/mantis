@@ -70,9 +70,31 @@ pub struct ReplyPayload {
 /// remains the fallback, so a lost wake-up only costs `MANTIS_JOB_POLL_MS`).
 pub const WAKE_CHANNEL: &str = "mantis:jobs:wake";
 
+/// The webhook delivery a handler is running for. Each job it enqueues is
+/// recorded as that delivery's n-th effect, so a redelivery (after a failure
+/// half-way) skips the jobs already enqueued and only does the rest.
+pub struct DeliveryScope {
+    id: String,
+    next: std::sync::atomic::AtomicU32,
+}
+
+tokio::task_local! {
+    static DELIVERY: DeliveryScope;
+}
+
+/// Run a webhook handler with its delivery id in scope (see [`DeliveryScope`]).
+pub async fn for_delivery<F: std::future::Future>(delivery_id: &str, f: F) -> F::Output {
+    DELIVERY.scope(DeliveryScope { id: delivery_id.to_string(), next: Default::default() }, f).await
+}
+
 /// Persist a job (Postgres is the queue of record) and wake idle workers.
+/// Inside [`for_delivery`], the job is enqueued at most once per delivery step.
 pub async fn enqueue(state: &AppState, job: &NewJob) -> Result<(Job, bool)> {
-    let out = state.db.enqueue(job).await?;
+    let scoped = DELIVERY.try_with(|d| (d.id.clone(), d.next.fetch_add(1, std::sync::atomic::Ordering::SeqCst))).ok();
+    let out = match scoped {
+        Some((delivery, n)) => state.db.enqueue_for_delivery(&delivery, &format!("{n}:{}", job.kind), job).await?,
+        None => state.db.enqueue(job).await?,
+    };
     state.events.publish_raw(WAKE_CHANNEL, &serde_json::json!({"kind": out.0.kind, "id": out.0.id})).await;
     Ok(out)
 }

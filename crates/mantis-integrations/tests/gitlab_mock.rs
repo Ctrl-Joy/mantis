@@ -94,8 +94,17 @@ async fn handler(State(m): State<Mock>, method: Method, uri: Uri, headers: Heade
             {"id": 1, "head_commit_sha": "old", "base_commit_sha": "b-old", "start_commit_sha": "s-old", "state": "collected"}
         ])),
         ("POST", Some("/notes"), _) => created(json!({"id": 501, "body": body_json["body"], "system": false})),
+        ("GET", _, "/api/v4/user") => ok(json!({"id": 42, "username": "mantis-bot"})),
+        // MR 9: an earlier attempt for h0 already posted the note, one inline comment and a fallback note.
+        ("GET", _, "/api/v4/projects/acme%2Fapp/merge_requests/9/notes") => ok(json!([
+            {"id": 701, "body": "MANTIS found 2 issue(s)\n\n<!-- mantis:review-note:h0 -->", "system": false, "author": {"id": 42}},
+            {"id": 702, "body": "<!-- mantis:finding:fpA -->\nx", "system": false, "author": {"id": 42}},
+            {"id": 703, "body": "<!-- mantis:fallback-note -->\n#### `stale.rs:3`\n\n<!-- mantis:finding:fpB -->\ny", "system": false, "author": {"id": 42}}
+        ])),
         ("GET", Some("/notes"), _) => ok(json!([
             {"id": 500, "body": "added 1 commit", "system": true},
+            // A user pasting MANTIS's hidden markers must not suppress the review.
+            {"id": 499, "body": "<!-- mantis:review-note:h0 -->\n<!-- mantis:finding:fp-a -->", "system": false, "author": {"id": 1, "username": "dev"}},
             {"id": 502, "body": "<!-- mantis:summary -->\n## MANTIS review", "system": false}
         ])),
         ("PUT", Some("/notes/502"), _) => ok(json!({"id": 502, "body": body_json["body"]})),
@@ -264,6 +273,39 @@ async fn review_posts_note_and_positioned_discussions() {
     assert_eq!(notes[0].body, json!({"body": "MANTIS found 2 issue(s)\n\n<!-- mantis:review-note:h0 -->"}), "marker for retries");
     let fallback = notes[1].body["body"].as_str().unwrap();
     assert!(fallback.contains("could not be anchored") && fallback.contains("`stale.rs:3`"), "{fallback}");
+    assert!(fallback.starts_with("<!-- mantis:fallback-note -->"), "{fallback}");
+    assert!(reqs.iter().any(|r| r.method == "GET" && r.path == "/api/v4/user"), "the bot's own id is looked up");
+    // Note 499 carries a review-note marker for h0 but was written by user 1, so the note above was still posted.
+}
+
+#[tokio::test]
+async fn retry_reuses_only_the_bots_own_comments() {
+    let mock = Mock::default();
+    let base = start(mock.clone()).await;
+    let gl = client(&base);
+    let comment = |path: &str, fp: &str| InlineComment {
+        path: path.into(),
+        line: 3,
+        start_line: None,
+        body: format!("<!-- mantis:finding:{fp} -->\nx"),
+        fingerprint: Some(fp.into()),
+    };
+    let posted = gl
+        .post_review(
+            &RepoRef::new("acme", "app"),
+            9,
+            &ReviewPost {
+                commit_sha: "h0".into(),
+                body: "MANTIS found 2 issue(s)".into(),
+                comments: vec![comment("src/a.rs", "fpA"), comment("stale.rs", "fpB")],
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(posted.review_id, "9:701", "the earlier note is reused");
+    assert_eq!(posted.comment_ids, vec![("fpA".to_string(), "9:702".to_string())], "a fallback note is not an inline thread");
+    let reqs = mock.reqs.lock().unwrap().clone();
+    assert!(!reqs.iter().any(|r| r.method == "POST"), "nothing posted twice: {reqs:?}");
 }
 
 #[tokio::test]
