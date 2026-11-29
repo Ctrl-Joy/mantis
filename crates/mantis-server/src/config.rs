@@ -149,6 +149,10 @@ pub struct UsageLimits {
     pub daily_per_account: u32,
     /// `MANTIS_MONTHLY_REVIEW_LIMIT`: reviews per calendar month (UTC) on the whole server.
     pub monthly: u32,
+    /// `MANTIS_DAILY_QUESTIONS_PER_ACCOUNT`: "Ask MANTIS" answers per MANTIS organization in any 24 hours.
+    pub daily_questions: u32,
+    /// `MANTIS_MONTHLY_QUESTION_LIMIT`: answers per calendar month (UTC) on the whole server.
+    pub monthly_questions: u32,
 }
 
 fn account_list(k: &str) -> Vec<String> {
@@ -272,6 +276,8 @@ impl AppConfig {
                 unlimited_accounts: account_list("MANTIS_UNLIMITED_ACCOUNTS"),
                 daily_per_account: parse_or::<u32>("MANTIS_DAILY_REVIEWS_PER_ACCOUNT", 10)?,
                 monthly: parse_or::<u32>("MANTIS_MONTHLY_REVIEW_LIMIT", 300)?,
+                daily_questions: parse_or::<u32>("MANTIS_DAILY_QUESTIONS_PER_ACCOUNT", 30)?,
+                monthly_questions: parse_or::<u32>("MANTIS_MONTHLY_QUESTION_LIMIT", 1000)?,
             },
             job_poll_ms: parse_or("MANTIS_JOB_POLL_MS", 1000)?,
             stale_lock_secs: parse_or("MANTIS_JOB_STALE_SECS", 900)?,

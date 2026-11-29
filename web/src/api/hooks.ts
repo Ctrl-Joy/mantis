@@ -17,6 +17,8 @@ import type {
   Health,
   IndexRun,
   IntegrationsResponse,
+  ChatMessage,
+  ChatThread,
   GithubOpenPull,
   GithubUserReposResponse,
   Job,
@@ -152,6 +154,35 @@ export function useReviewPullNumber(repoId: string) {
     mutationFn: (number: number) => api.post<{ job: string }>(`/repos/${repoId}/pulls/review`, { number }),
     onSuccess: () => inv(["pulls"]),
   });
+}
+
+export const useChatThreads = (repoId: string, prId?: string | null) =>
+  useQuery({
+    queryKey: ["chat", repoId, prId ?? "repo"],
+    queryFn: () => api.get<ChatThread[]>(`/repos/${repoId}/chat/threads`, prId ? { pr_id: prId } : undefined),
+  });
+
+/** One thread; polls while an answer is being written. */
+export const useChatThread = (id: string | null) =>
+  useQuery({
+    queryKey: ["chat-thread", id ?? ""],
+    queryFn: () => api.get<{ thread: ChatThread; messages: ChatMessage[] }>(`/chat/threads/${id}`),
+    enabled: !!id,
+    refetchInterval: (q) => (q.state.data?.messages.some((m) => m.status === "pending") ? 1500 : false),
+  });
+
+export function useAsk(repoId: string) {
+  const inv = useInvalidate();
+  return useMutation({
+    mutationFn: (b: { question: string; thread_id?: string | null; pr_id?: string | null }) =>
+      api.post<{ thread_id: string; question_id: string; answer_id: string }>(`/repos/${repoId}/chat`, b),
+    onSuccess: (r) => inv(["chat", repoId], ["chat-thread", r.thread_id]),
+  });
+}
+
+export function useDeleteChatThread(repoId: string) {
+  const inv = useInvalidate();
+  return useMutation({ mutationFn: (id: string) => api.del(`/chat/threads/${id}`), onSuccess: () => inv(["chat", repoId]) });
 }
 
 export function useConnectRepo() {

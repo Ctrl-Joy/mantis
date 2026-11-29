@@ -4,6 +4,7 @@ pub mod ai;
 pub mod api;
 pub mod auth;
 pub mod cache;
+pub mod chat;
 pub mod config;
 pub mod crypto;
 pub mod error;

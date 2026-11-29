@@ -60,6 +60,72 @@ pub async fn check(state: &AppState, repo: &RepoRow, review_id: Uuid) -> Result<
     Ok(decide(l, &repo.owner, &org.slug, daily, monthly))
 }
 
+/// The account check for "Ask MANTIS" (same allowlist as reviews).
+pub fn question_blocked_account(l: &UsageLimits, owner: &str, org: &str) -> Option<String> {
+    let listed = |list: &Vec<String>| list.contains(&owner.to_ascii_lowercase()) || list.contains(&org.to_ascii_lowercase());
+    (!l.allowed_accounts.is_empty() && !listed(&l.allowed_accounts))
+        .then(|| format!("This MANTIS server only answers questions for approved accounts, and `{owner}` is not one of them."))
+}
+
+/// Daily question limit for this account (0 = unlimited; unlimited accounts skip it).
+pub fn daily_question_limit(l: &UsageLimits, owner: &str, org: &str) -> u32 {
+    let exempt = l.unlimited_accounts.contains(&owner.to_ascii_lowercase()) || l.unlimited_accounts.contains(&org.to_ascii_lowercase());
+    if exempt {
+        0
+    } else {
+        l.daily_questions
+    }
+}
+
+pub fn question_limit_message(l: &UsageLimits, a: mantis_db::chat::Admission) -> Option<String> {
+    use mantis_db::chat::Admission;
+    match a {
+        Admission::Admitted => None,
+        Admission::MonthlyLimit => Some(format!(
+            "This MANTIS server has answered its {} questions for this month. Questions resume on the 1st (UTC).",
+            l.monthly_questions
+        )),
+        Admission::DailyLimit => Some(format!(
+            "This account has asked {} questions in the last 24 hours, the limit on this MANTIS server. Try again later.",
+            l.daily_questions
+        )),
+    }
+}
+
+/// Admit one question for `repo`'s organization and store it, with its pending
+/// answer, in `thread_id` (see [`mantis_db::Db::admit_and_ask`]): the limits
+/// check and every write happen in one transaction. `Err(reason)` when blocked.
+pub async fn admit_and_ask(
+    state: &AppState,
+    repo: &RepoRow,
+    thread_id: uuid::Uuid,
+    question: &str,
+    key: Option<&str>,
+) -> Result<std::result::Result<(mantis_db::chat::ChatMessageRow, mantis_db::chat::ChatMessageRow), String>> {
+    let l = &state.cfg.limits;
+    let org = state.db.get_org(repo.org_id).await?;
+    if let Some(reason) = question_blocked_account(l, &repo.owner, &org.slug) {
+        return Ok(Err(reason));
+    }
+    let now = Utc::now();
+    let month_start = Utc.with_ymd_and_hms(now.year(), now.month(), 1, 0, 0, 0).single().unwrap_or(now);
+    let daily = daily_question_limit(l, &repo.owner, &org.slug);
+    let res = state
+        .db
+        .admit_and_ask(
+            repo.org_id,
+            thread_id,
+            question,
+            key,
+            now - Duration::hours(24),
+            i64::from(daily),
+            month_start,
+            i64::from(l.monthly_questions),
+        )
+        .await?;
+    Ok(res.map_err(|a| question_limit_message(l, a).unwrap_or_default()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -70,6 +136,8 @@ mod tests {
             unlimited_accounts: unlimited.iter().map(|s| s.to_string()).collect(),
             daily_per_account: daily,
             monthly,
+            daily_questions: daily,
+            monthly_questions: monthly,
         }
     }
 
@@ -93,5 +161,19 @@ mod tests {
         assert!(decide(&l, "alice", "alice", 10, 5).unwrap().contains("last 24 hours"));
         assert_eq!(decide(&l, "Ctrl-Joy", "ctrl-joy", 50, 5), None, "unlimited accounts skip the daily limit");
         assert!(decide(&l, "Ctrl-Joy", "ctrl-joy", 0, 300).unwrap().contains("this month"), "the monthly cap applies to everyone");
+    }
+
+    #[test]
+    fn question_limits() {
+        use mantis_db::chat::Admission;
+        let l = limits(&["ctrl-joy", "alice"], &["ctrl-joy"], 2, 5);
+        assert_eq!(question_blocked_account(&l, "alice", "alice"), None);
+        assert_eq!(question_blocked_account(&l, "facebook", "ctrl-joy"), None, "public repo added by an allowed org");
+        assert!(question_blocked_account(&l, "mallory", "mallory").unwrap().contains("approved accounts"));
+        assert_eq!(daily_question_limit(&l, "alice", "alice"), 2);
+        assert_eq!(daily_question_limit(&l, "facebook", "ctrl-joy"), 0, "unlimited org");
+        assert!(question_limit_message(&l, Admission::DailyLimit).unwrap().contains("last 24 hours"));
+        assert!(question_limit_message(&l, Admission::MonthlyLimit).unwrap().contains("this month"));
+        assert_eq!(question_limit_message(&l, Admission::Admitted), None);
     }
 }

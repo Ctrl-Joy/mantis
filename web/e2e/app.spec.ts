@@ -111,6 +111,20 @@ test.describe("repository", () => {
     await expect.poll(() => api.find("/api/repos").find((r) => r.method === "POST")?.body).toEqual({ provider: "github", owner: "some-org", name: "some-repo" });
   });
 
+  test("ask tab answers with cited code and sends follow-ups", async ({ page, api }) => {
+    await page.goto(`/repos/${repoApi}/ask`);
+    const chat = page.getByRole("region", { name: "Ask MANTIS" });
+    await expect(chat.getByText("Ask about example/fixture-api")).toBeVisible();
+    await chat.getByRole("button", { name: "Where is authentication handled?" }).click();
+    await expect.poll(() => api.find(`/api/repos/${repoApi}/chat`).find((r) => r.method === "POST")?.body).toEqual({ question: "Where is authentication handled?", thread_id: null, pr_id: null });
+    await expect(chat.getByRole("link", { name: "src/db/users.rs:4-9" })).toHaveAttribute("href", /\/files\?path=src%2Fdb%2Fusers\.rs&line=4/);
+    await expect(chat.getByLabel("Sources").getByRole("link")).toHaveCount(3);
+    await expect(chat.getByText("No AI model is configured")).toBeVisible();
+    await chat.getByLabel("Your question").fill("And where are sessions stored?");
+    await chat.getByLabel("Your question").press("Enter");
+    await expect.poll(() => api.find(`/api/repos/${repoApi}/chat`).filter((r) => r.method === "POST").at(-1)?.body).toEqual({ question: "And where are sessions stored?", thread_id: "00000000-0000-4000-8000-000000000070", pr_id: null });
+  });
+
   test("overview tab shows stats, languages and index runs", async ({ page }) => {
     await page.goto(`/repos/${repoApi}/overview`);
     await expect(page.getByText("example/fixture-api").first()).toBeVisible();

@@ -1,5 +1,6 @@
 //! HTTP API (architecture §7), all under `/api`.
 
+mod chat;
 mod code;
 mod core;
 mod dto;
@@ -7,6 +8,8 @@ mod reviews;
 mod scm_webhooks;
 mod sse;
 mod webhooks;
+
+pub use scm_webhooks::REPLY_MARKER;
 
 use crate::{auth, auth::Auth, error::ApiResult, state::AppState};
 use axum::{
@@ -47,6 +50,9 @@ pub fn router() -> Router<AppState> {
         .route("/repos/{id}/github-pulls", get(code::github_pulls))
         .route("/repos/{id}/pulls/review", post(code::review_pull_number))
         .route("/github/repos", get(code::github_repos))
+        .route("/repos/{id}/chat", post(chat::ask))
+        .route("/repos/{id}/chat/threads", get(chat::list_threads))
+        .route("/chat/threads/{id}", get(chat::get_thread).delete(chat::delete_thread))
         .route("/repos/{id}/knowledge", get(code::list_knowledge))
         .route("/repos/{id}/knowledge/rebuild", post(code::rebuild_knowledge))
         .route("/repos/{id}/knowledge/{slug}", get(code::get_knowledge).put(code::put_knowledge))
