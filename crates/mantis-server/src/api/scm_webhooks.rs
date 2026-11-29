@@ -55,14 +55,19 @@ struct Delivery<'a> {
 }
 
 /// Record the delivery, run `handle`, store its outcome; the response mirrors GitHub's.
-async fn process<F, Fut>(state: &AppState, d: Delivery<'_>, handle: F) -> ApiResult<(StatusCode, Json<Value>)>
+async fn process<F, Fut>(state: &AppState, d: Delivery<'_>, handle: F) -> ApiResult<axum::response::Response>
 where
     F: FnOnce() -> Fut,
     Fut: std::future::Future<Output = ApiResult<(&'static str, String)>>,
 {
     let (provider, delivery) = (d.provider, d.id);
-    if !state.db.record_webhook_delivery(&delivery, provider, d.event, d.action, d.repo_name, d.payload).await? {
-        return Ok((StatusCode::OK, Json(json!({"status": "duplicate", "delivery": delivery}))));
+    use axum::response::IntoResponse;
+    match state.db.claim_webhook_delivery(&delivery, provider, d.event, d.action, d.repo_name, d.payload).await? {
+        mantis_db::webhooks::DeliveryClaim::Process => {}
+        mantis_db::webhooks::DeliveryClaim::InProgress => return Ok(super::webhooks::retry_later(&delivery)),
+        mantis_db::webhooks::DeliveryClaim::Done => {
+            return Ok((StatusCode::OK, Json(json!({"status": "duplicate", "delivery": delivery}))).into_response())
+        }
     }
     let (status, detail, code) = match jobs::for_delivery(&delivery, handle()).await {
         Ok((s, d)) => (s, d, StatusCode::ACCEPTED),
@@ -72,8 +77,8 @@ where
             ("failed", e.0.to_string(), StatusCode::SERVICE_UNAVAILABLE)
         }
     };
-    state.db.set_webhook_status(&delivery, status, Some(&detail)).await?;
-    Ok((code, Json(json!({"status": status, "detail": detail, "delivery": delivery}))))
+    super::webhooks::store_status(state, &delivery, status, &detail).await;
+    Ok((code, Json(json!({"status": status, "detail": detail, "delivery": delivery}))).into_response())
 }
 
 /// Review trigger for a PR lifecycle event, applying the same gates as GitHub.
@@ -115,19 +120,22 @@ async fn closed(state: &AppState, repo: &RepoRow, number: u64, merged: bool) -> 
 
 /// Whether the comment author may add team rules (`@mantis remember`): write
 /// access at the provider. Unknown counts as no.
-async fn author_can_write(state: &AppState, repo: &RepoRow, author_id: Option<&str>) -> bool {
+/// Whether the comment author has write access, asked from the provider (GitHub:
+/// the collaborator-permission API by login; GitLab: member access level;
+/// Bitbucket: repository permission). Any failure counts as "no".
+pub(crate) async fn author_can_write(state: &AppState, repo: &RepoRow, author_id: Option<&str>) -> bool {
     let Some(id) = author_id.filter(|s| !s.is_empty()) else { return false };
     let provider = match crate::repo_access::scm_provider(state, repo).await {
         Ok(p) => p,
         Err(e) => {
-            tracing::warn!(error = %e, "remember: no provider client to check the author's access");
+            tracing::warn!(error = %e, "no provider client to check the author's access");
             return false;
         }
     };
     match provider.user_can_write(&mantis_integrations::RepoRef::new(&repo.owner, &repo.name), id).await {
         Ok(v) => v.unwrap_or(false),
         Err(e) => {
-            tracing::warn!(error = %e, "remember: could not check the author's access");
+            tracing::warn!(error = %e, "could not check the author's access");
             false
         }
     }
@@ -180,6 +188,13 @@ async fn command(
             jobs::enqueue_reply(state, jobs::ReplyPayload { repo_id: repo.id, pr_number, comment_id: Some(comment_id), body }).await?;
             Ok(("processed", "rule remembered".into()))
         }
+        MantisCommand::Fix { .. } => {
+            let body = format!(
+                "Autofix is GitHub-only for now. Use the *Fix in Cursor* or *Fix with your agent* link on a MANTIS comment instead.\n\n{REPLY_MARKER}"
+            );
+            jobs::enqueue_reply(state, jobs::ReplyPayload { repo_id: repo.id, pr_number, comment_id: Some(comment_id), body }).await?;
+            Ok(("ignored", "autofix is GitHub-only".into()))
+        }
         MantisCommand::Help | MantisCommand::Unknown(_) => {
             let body = format!("{}\n\n{REPLY_MARKER}", webhook::help_text(&state.cfg.bot_handle));
             jobs::enqueue_reply(state, jobs::ReplyPayload { repo_id: repo.id, pr_number, comment_id: Some(comment_id), body }).await?;
@@ -190,7 +205,7 @@ async fn command(
 
 // ───── GitLab ─────
 
-pub async fn gitlab(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> ApiResult<(StatusCode, Json<Value>)> {
+pub async fn gitlab(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> ApiResult<axum::response::Response> {
     let secret = state.cfg.gitlab.webhook_secret.expose();
     if secret.is_empty() {
         return Err(ApiError::forbidden("GITLAB_WEBHOOK_SECRET is not configured"));
@@ -251,7 +266,7 @@ async fn handle_gitlab(state: &AppState, ev: GitLabEvent) -> ApiResult<(&'static
 
 // ───── Bitbucket ─────
 
-pub async fn bitbucket(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> ApiResult<(StatusCode, Json<Value>)> {
+pub async fn bitbucket(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> ApiResult<axum::response::Response> {
     let secret = state.cfg.bitbucket.webhook_secret.expose();
     if secret.is_empty() {
         return Err(ApiError::forbidden("BITBUCKET_WEBHOOK_SECRET is not configured"));

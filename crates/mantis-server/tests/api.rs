@@ -278,6 +278,45 @@ async fn webhook_signature_and_idempotency() {
     assert_eq!(t.state.db.get_webhook_delivery(&delivery).await.unwrap().unwrap().status, "processed");
 }
 
+/// A delivery whose handler and final status write both failed stays `received`.
+/// A redelivery must not be swallowed as a duplicate: it gets 503 + Retry-After
+/// until the row is stale, then it is reclaimed and processed.
+#[tokio::test]
+async fn stuck_delivery_is_retried_not_swallowed() {
+    let t = setup().await;
+    let body = json!({"zen": "Keep it simple", "hook_id": 2}).to_string();
+    let sig = mantis_integrations::webhook::sign(b"test-webhook-secret", body.as_bytes());
+    let delivery = Uuid::new_v4().to_string();
+    // The first attempt claimed the delivery, then neither its work nor its status write landed.
+    assert!(t.state.db.record_webhook_delivery(&delivery, "github", "ping", None, None, &json!({})).await.unwrap());
+    let send = || {
+        let r = Request::builder()
+            .method("POST")
+            .uri("/api/webhooks/github")
+            .header("x-github-event", "ping")
+            .header("x-github-delivery", delivery.clone())
+            .header("x-hub-signature-256", sig.clone())
+            .header("content-type", "application/json")
+            .body(Body::from(body.clone()))
+            .unwrap();
+        t.app.clone().oneshot(r)
+    };
+    let early = send().await.unwrap();
+    assert_eq!(early.status().as_u16(), 503, "an early redelivery is asked to retry, not told it is a duplicate");
+    assert_eq!(early.headers().get("retry-after").and_then(|v| v.to_str().ok()), Some("60"));
+    assert_eq!(t.state.db.get_webhook_delivery(&delivery).await.unwrap().unwrap().status, "received");
+
+    sqlx::query("UPDATE webhook_deliveries SET received_at = now() - interval '11 minutes' WHERE delivery_id=$1")
+        .bind(&delivery)
+        .execute(&t.state.db.pool)
+        .await
+        .unwrap();
+    let late = send().await.unwrap();
+    assert_eq!(late.status().as_u16(), 202, "a stale delivery is reclaimed and processed");
+    assert_eq!(t.state.db.get_webhook_delivery(&delivery).await.unwrap().unwrap().status, "processed");
+    assert_eq!(send().await.unwrap().status().as_u16(), 200, "now a real duplicate");
+}
+
 #[tokio::test]
 async fn index_then_hybrid_search_uses_tantivy_pgvector_and_postgres() {
     let t = setup().await;

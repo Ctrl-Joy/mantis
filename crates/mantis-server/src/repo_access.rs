@@ -86,6 +86,19 @@ pub async fn scm_token(state: &AppState, repo: &RepoRow) -> Result<String> {
 
 /// The SCM client for a remote repository: GitHub (App installation), GitLab
 /// or Bitbucket (stored repo token).
+/// The concrete GitHub client for a GitHub-backed repository (for
+/// GitHub-only APIs such as the Git Data API used by autofix).
+pub async fn github_provider(state: &AppState, repo: &RepoRow) -> Result<mantis_integrations::GitHubProvider> {
+    if repo.provider != "github" {
+        return Err(MantisError::Invalid(format!("{} is not a GitHub repository", repo.full_name())));
+    }
+    let app = state.github_app.as_ref().ok_or_else(|| MantisError::Integration("GitHub App is not configured".into()))?;
+    let inst = installation_id(state, repo)
+        .await?
+        .ok_or_else(|| MantisError::Integration(format!("{} has no GitHub installation", repo.full_name())))?;
+    Ok(app.provider(inst))
+}
+
 pub async fn scm_provider(state: &AppState, repo: &RepoRow) -> Result<Box<dyn ScmProvider>> {
     match repo.provider.as_str() {
         "github" => {
@@ -163,19 +176,47 @@ pub async fn fetch_fork_head(state: &AppState, repo: &RepoRow, fork: &str, branc
     git.fetch_from(&format!("{origin}/{ws}/{name}.git"), &format!("+refs/heads/{branch}:refs/mantis/forks/{number}"), Some(&auth)).await
 }
 
+/// Whether a review's head commit can be read (see [`ensure_head_available`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HeadAvailability {
+    Present,
+    /// The commit is gone (e.g. the fork was force-pushed) and the PR now
+    /// points at `current`: the review is superseded by one of `current`.
+    Moved {
+        current: String,
+    },
+}
+
+/// What to do when, after fetching, the requested head may still be missing.
+/// Bitbucket reports 12-character hashes, so heads are compared by prefix.
+pub fn head_decision(present: bool, requested: &str, current: &str) -> Result<HeadAvailability> {
+    if present {
+        return Ok(HeadAvailability::Present);
+    }
+    let same = !current.is_empty() && (requested.starts_with(current) || current.starts_with(requested));
+    if !current.is_empty() && !same {
+        return Ok(HeadAvailability::Moved { current: current.to_string() });
+    }
+    Err(MantisError::NotFound(format!("commit {requested} is no longer available in the repository or its fork")))
+}
+
 /// Make sure a Bitbucket PR's head commit is in the clone before a review
 /// reads it. Every review path calls this (webhook, catch-up and manual), so a
 /// fork PR whose commits are not in the base repository is fetched from the
-/// fork. Other providers, and heads that are already present, need nothing.
-pub async fn ensure_head_available(state: &AppState, repo: &RepoRow, number: i32, head_sha: &str) -> Result<()> {
+/// fork. If the commit is still missing after the fetch (the fork was
+/// force-pushed), the PR's current head decides: moved → [`HeadAvailability::Moved`],
+/// unchanged → an explicit "no longer available" error. Other providers, and
+/// heads that are already present, need nothing.
+pub async fn ensure_head_available(state: &AppState, repo: &RepoRow, number: i32, head_sha: &str) -> Result<HeadAvailability> {
     if repo.provider != "bitbucket" || open_repo(state, repo)?.resolve(head_sha).is_ok() {
-        return Ok(());
+        return Ok(HeadAvailability::Present);
     }
     let m = scm_provider(state, repo).await?.get_pull_request(&RepoRef::new(&repo.owner, &repo.name), number as u64).await?;
     if let Some(fork) = &m.head_repo {
         fetch_fork_head(state, repo, fork, &m.head_ref, number).await?;
     }
-    Ok(())
+    let present = open_repo(state, repo)?.resolve(head_sha).is_ok();
+    head_decision(present, head_sha, &m.head_sha)
 }
 
 /// GitHub installation id for a repo, if it is GitHub-backed.
@@ -188,6 +229,20 @@ pub async fn installation_id(state: &AppState, repo: &RepoRow) -> Result<Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_heads_after_a_fetch() {
+        assert_eq!(head_decision(true, "abc", "def").unwrap(), HeadAvailability::Present);
+        // Force-pushed fork: the requested commit is gone and the PR moved on.
+        assert_eq!(
+            head_decision(false, "1111111111112222", "333333333333").unwrap(),
+            HeadAvailability::Moved { current: "333333333333".into() }
+        );
+        // Same head (Bitbucket's short hash) but the commit cannot be fetched: an explicit error.
+        let err = head_decision(false, "1111111111112222", "111111111111").unwrap_err();
+        assert!(err.to_string().contains("no longer available"), "{err}");
+        assert!(head_decision(false, "abc", "").is_err(), "unknown current head");
+    }
     #[test]
     fn local_path_validation() {
         let root = tempfile::tempdir().unwrap();

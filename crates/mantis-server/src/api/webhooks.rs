@@ -12,15 +12,38 @@ use axum::{
     http::{HeaderMap, StatusCode},
     Json,
 };
-use mantis_db::{pulls::UpsertPullRequest, RepoRow};
+use mantis_db::{pulls::UpsertPullRequest, webhooks::DeliveryClaim, RepoRow};
 use mantis_integrations::webhook::{self, MantisCommand, PullRequest, WebhookEvent};
 use serde_json::{json, Value};
+
+/// 503 + `Retry-After` for a redelivery that arrives while an earlier attempt
+/// of the same id is still `received`: the earlier one may be mid-flight, or
+/// may have lost both its work and its status write. Answering "duplicate"
+/// would stop the sender's retries; once the row is stale, a retry reclaims it.
+pub(super) fn retry_later(delivery: &str) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        [(axum::http::header::RETRY_AFTER, "60")],
+        Json(json!({"status": "in_progress", "delivery": delivery})),
+    )
+        .into_response()
+}
+
+/// Store a delivery's outcome. Best effort: if it fails, the row stays
+/// `received` and a redelivery reclaims it once it is stale.
+pub(super) async fn store_status(state: &AppState, delivery: &str, status: &str, detail: &str) {
+    if let Err(e) = state.db.set_webhook_status(delivery, status, Some(detail)).await {
+        tracing::error!(delivery, error = %e, "could not store the webhook delivery's status");
+    }
+}
 
 pub(super) fn header<'a>(h: &'a HeaderMap, k: &str) -> Option<&'a str> {
     h.get(k).and_then(|v| v.to_str().ok())
 }
 
-pub async fn github(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> ApiResult<(StatusCode, Json<Value>)> {
+pub async fn github(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> ApiResult<axum::response::Response> {
+    use axum::response::IntoResponse;
     let secret = state.cfg.github.webhook_secret.expose();
     if secret.is_empty() {
         return Err(ApiError::forbidden("GITHUB_WEBHOOK_SECRET is not configured"));
@@ -33,8 +56,10 @@ pub async fn github(State(state): State<AppState>, headers: HeaderMap, body: Byt
     let payload: Value = serde_json::from_slice(&body).map_err(|e| ApiError::invalid(format!("invalid JSON: {e}")))?;
     let action = payload.get("action").and_then(|a| a.as_str());
     let repo_name = payload.pointer("/repository/full_name").and_then(|a| a.as_str());
-    if !state.db.record_webhook_delivery(&delivery, "github", &event_name, action, repo_name, &payload).await? {
-        return Ok((StatusCode::OK, Json(json!({"status": "duplicate", "delivery": delivery}))));
+    match state.db.claim_webhook_delivery(&delivery, "github", &event_name, action, repo_name, &payload).await? {
+        DeliveryClaim::Process => {}
+        DeliveryClaim::InProgress => return Ok(retry_later(&delivery)),
+        DeliveryClaim::Done => return Ok((StatusCode::OK, Json(json!({"status": "duplicate", "delivery": delivery}))).into_response()),
     }
     let (status, detail, code) = match WebhookEvent::parse(&event_name, &body) {
         Ok(ev) => match jobs::for_delivery(&delivery, handle(&state, ev)).await {
@@ -47,8 +72,8 @@ pub async fn github(State(state): State<AppState>, headers: HeaderMap, body: Byt
         },
         Err(e) => ("failed", e.to_string(), StatusCode::ACCEPTED),
     };
-    state.db.set_webhook_status(&delivery, status, Some(&detail)).await?;
-    Ok((code, Json(json!({"status": status, "detail": detail, "delivery": delivery}))))
+    store_status(&state, &delivery, status, &detail).await;
+    Ok((code, Json(json!({"status": status, "detail": detail, "delivery": delivery}))).into_response())
 }
 
 async fn github_repo(state: &AppState, full_name: &str) -> ApiResult<Option<RepoRow>> {
@@ -173,9 +198,11 @@ async fn handle(state: &AppState, ev: WebhookEvent) -> ApiResult<(&'static str, 
                     .await?;
                     Ok(("processed", "review requested".into()))
                 }
-                MantisCommand::Remember(_) if !e.comment.author_is_maintainer() => {
+                MantisCommand::Remember(_)
+                    if !github_author_can_write(state, &repo, &e.comment.user.login, e.comment.author_is_maintainer()).await =>
+                {
                     let body = format!(
-                        "Only repository owners, members and collaborators can add team rules with `@{} remember`.",
+                        "Only people with write access to this repository can add team rules with `@{} remember`.",
                         state.cfg.bot_handle.trim_start_matches('@')
                     );
                     jobs::enqueue_reply(
@@ -193,6 +220,28 @@ async fn handle(state: &AppState, ev: WebhookEvent) -> ApiResult<(&'static str, 
                     )
                     .await?;
                     Ok(("processed", "rule remembered".into()))
+                }
+                MantisCommand::Fix { all: false } => {
+                    let h = state.cfg.bot_handle.trim_start_matches('@').to_string();
+                    let body = format!(
+                        "To fix one finding, reply `@{h} fix` on its MANTIS comment. To fix every open Medium+ finding, comment `@{h} fix all`."
+                    );
+                    jobs::enqueue_reply(
+                        state,
+                        jobs::ReplyPayload { repo_id: repo.id, pr_number: number, comment_id: Some(e.comment.id), body },
+                    )
+                    .await?;
+                    Ok(("ignored", "fix: no finding named".into()))
+                }
+                MantisCommand::Fix { all: true } => {
+                    let can_write = github_author_can_write(state, &repo, &e.comment.user.login, e.comment.author_is_maintainer()).await;
+                    queue_autofix(state, &repo, number, None, &e.comment.user.login, can_write).await?;
+                    jobs::enqueue_reply(
+                        state,
+                        jobs::ReplyPayload { repo_id: repo.id, pr_number: number, comment_id: Some(e.comment.id), body: String::new() },
+                    )
+                    .await?;
+                    Ok(("processed", "autofix requested".into()))
                 }
                 MantisCommand::Help | MantisCommand::Unknown(_) => {
                     let body = webhook::help_text(&state.cfg.bot_handle);
@@ -215,6 +264,13 @@ async fn handle(state: &AppState, ev: WebhookEvent) -> ApiResult<(&'static str, 
             };
             let parent = parent.to_string();
             let hit = state.db.posted_findings(repo.id, 1000).await?.into_iter().find(|f| f.posted_comment_id.as_deref() == Some(&parent));
+            // `@mantis fix` replied on a MANTIS comment: fix that finding (`fix all`: all of them).
+            if let (Some(f), Some(MantisCommand::Fix { all })) = (&hit, webhook::parse_command(&e.comment.body, &state.cfg.bot_handle)) {
+                let finding = if all { None } else { Some(f.id) };
+                let can_write = github_author_can_write(state, &repo, &e.comment.user.login, e.comment.author_is_maintainer()).await;
+                queue_autofix(state, &repo, e.pull_request.number as i32, finding, &e.comment.user.login, can_write).await?;
+                return Ok(("processed", "autofix requested".into()));
+            }
             match hit {
                 Some(f) => {
                     state.db.add_feedback(f.id, None, Some(&e.comment.user.login), "reply", Some(&e.comment.body)).await?;
@@ -236,6 +292,32 @@ async fn handle(state: &AppState, ev: WebhookEvent) -> ApiResult<(&'static str, 
         }
         WebhookEvent::Other(name) => Ok(("ignored", format!("event '{name}' not handled"))),
     }
+}
+
+/// Write access of a GitHub commenter. `author_association` is only a quick
+/// pre-filter: MEMBER and COLLABORATOR include read- and triage-only users, so
+/// the collaborator-permission API decides (write, maintain or admin).
+async fn github_author_can_write(state: &AppState, repo: &RepoRow, login: &str, association_ok: bool) -> bool {
+    association_ok && super::scm_webhooks::author_can_write(state, repo, Some(login)).await
+}
+
+/// Queue an autofix. The requester's write access is checked again by the
+/// job (with the PR's current state) and refused there with a reply, so
+/// every outcome is reported in one place.
+async fn queue_autofix(
+    state: &AppState,
+    repo: &RepoRow,
+    pr_number: i32,
+    finding_id: Option<uuid::Uuid>,
+    requester: &str,
+    requester_can_write: bool,
+) -> ApiResult<()> {
+    jobs::enqueue_autofix(
+        state,
+        jobs::AutofixPayload { repo_id: repo.id, pr_number, finding_id, requester: requester.to_string(), requester_can_write },
+    )
+    .await?;
+    Ok(())
 }
 
 /// Which org owns a new installation: the installer's org if they are a known

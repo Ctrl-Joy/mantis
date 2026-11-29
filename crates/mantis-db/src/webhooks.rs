@@ -4,17 +4,24 @@ use crate::{db_err, models::*, Db};
 use mantis_core::Result;
 use serde_json::Value;
 
+/// What to do with a webhook delivery (see [`Db::claim_webhook_delivery`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeliveryClaim {
+    /// New, failed or stale: handle it now.
+    Process,
+    /// An earlier attempt is `received` and not yet stale: ask the sender to retry later.
+    InProgress,
+    /// Already processed or ignored: a duplicate.
+    Done,
+}
+
 /// How long a delivery may stay `received` before a redelivery reclaims it.
 /// Handlers only enqueue jobs and finish in well under a second.
 pub const STALE_DELIVERY: &str = "10 minutes";
 
 impl Db {
-    /// Returns `true` if this delivery should be processed: it is new, an
-    /// earlier attempt with the same id failed, or an earlier attempt has been
-    /// `received` for longer than [`STALE_DELIVERY`] (its final status write
-    /// never happened, e.g. the process died). `false` for a delivery that was
-    /// processed, ignored, or is still being handled. Jobs a reclaimed delivery
-    /// already enqueued are not enqueued again (see [`Db::enqueue_for_delivery`]).
+    /// `true` if this delivery should be processed now (see [`Db::claim_webhook_delivery`]).
+    #[allow(clippy::too_many_arguments)]
     pub async fn record_webhook_delivery(
         &self,
         delivery_id: &str,
@@ -24,6 +31,27 @@ impl Db {
         repo_full_name: Option<&str>,
         payload: &Value,
     ) -> Result<bool> {
+        Ok(self.claim_webhook_delivery(delivery_id, provider, event, action, repo_full_name, payload).await? == DeliveryClaim::Process)
+    }
+
+    /// Record a delivery and decide what to do with it: process it if it is
+    /// new, if an earlier attempt failed, or if an earlier attempt has been
+    /// `received` for longer than [`STALE_DELIVERY`] (its final status write
+    /// never happened). A delivery still `received` within that time may be
+    /// mid-flight, or may have lost both its handler and its status write:
+    /// [`DeliveryClaim::InProgress`] tells the caller to ask the sender to retry
+    /// later, so a redelivery is never mistaken for finished work. Processed and
+    /// ignored deliveries are [`DeliveryClaim::Done`]. Jobs a reclaimed delivery
+    /// already enqueued are not enqueued again (see [`Db::enqueue_for_delivery`]).
+    pub async fn claim_webhook_delivery(
+        &self,
+        delivery_id: &str,
+        provider: &str,
+        event: &str,
+        action: Option<&str>,
+        repo_full_name: Option<&str>,
+        payload: &Value,
+    ) -> Result<DeliveryClaim> {
         let r = sqlx::query(
             "INSERT INTO webhook_deliveries (delivery_id, provider, event, action, repo_full_name, payload)
              VALUES ($1,$2,$3,$4,$5,$6)
@@ -42,7 +70,18 @@ impl Db {
         .execute(&self.pool)
         .await
         .map_err(db_err)?;
-        Ok(r.rows_affected() == 1)
+        if r.rows_affected() == 1 {
+            return Ok(DeliveryClaim::Process);
+        }
+        let status: Option<String> = sqlx::query_scalar("SELECT status FROM webhook_deliveries WHERE delivery_id=$1")
+            .bind(delivery_id)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(db_err)?;
+        Ok(match status.as_deref() {
+            Some("received") => DeliveryClaim::InProgress,
+            _ => DeliveryClaim::Done,
+        })
     }
 
     pub async fn set_webhook_status(&self, delivery_id: &str, status: &str, detail: Option<&str>) -> Result<()> {

@@ -106,6 +106,16 @@ max_tokens = 4096
 provider = "gemini"
 model = "gemini-3.8-flash"
 
+# `@mantis fix`: a minimal line replacement near one finding (when the finding
+# has no ready-made suggestion).
+[[roles.fix]]
+provider = "anthropic"
+model = "claude-sonnet-5-5"
+max_tokens = 2048
+[[roles.fix]]
+provider = "gemini"
+model = "gemini-3.8-flash"
+
 [[roles.knowledge]]
 provider = "gemini"
 model = "gemini-3.8-flash"

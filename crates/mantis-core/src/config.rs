@@ -112,6 +112,9 @@ pub struct ReviewConfig {
     /// Resolve our inline-comment threads on the SCM once their finding is
     /// fixed by a later push (GitHub: GraphQL `resolveReviewThread`).
     pub resolve_fixed_threads: bool,
+    /// Allow `@mantis fix` / `@mantis fix all` to push fix commits to the PR's
+    /// branch (GitHub; same-repository branches; needs Contents: write).
+    pub autofix: bool,
     /// Add "Fix in Cursor" / "Fix in MANTIS" links to comments.
     pub fix_links: bool,
     /// How missing tests are reported (see [`MissingTestsMode`]).
@@ -142,6 +145,7 @@ impl Default for ReviewConfig {
             runtime_validation: false,
             rules: vec![],
             resolve_fixed_threads: true,
+            autofix: true,
             fix_links: true,
             missing_tests: MissingTestsMode::Summary,
             large_pr_lines: 500,

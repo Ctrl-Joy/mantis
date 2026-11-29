@@ -14,6 +14,8 @@ pub const SYNC_INSTALLATION: &str = "sync_installation";
 pub const REBUILD_KNOWLEDGE: &str = "rebuild_knowledge";
 pub const POLL_REACTIONS: &str = "poll_reactions";
 pub const REPLY_COMMAND: &str = "reply_command";
+/// `@mantis fix` / `@mantis fix all`: commit fixes to the PR branch.
+pub const AUTOFIX: &str = "autofix";
 /// Reconcile open PRs with reviews (catches webhooks missed while asleep/down).
 pub const CATCH_UP: &str = "catch_up_reviews";
 
@@ -64,6 +66,19 @@ pub struct ReplyPayload {
     pub pr_number: i32,
     pub comment_id: Option<i64>,
     pub body: String,
+}
+
+/// `@mantis fix`: which findings to fix and who asked.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AutofixPayload {
+    pub repo_id: Uuid,
+    pub pr_number: i32,
+    /// The finding whose comment the request replied to; `None` = `fix all`.
+    pub finding_id: Option<Uuid>,
+    /// Login of the requester (the commit's co-author).
+    pub requester: String,
+    /// The requester may change the repository (checked when the command arrived).
+    pub requester_can_write: bool,
 }
 
 /// Redis channel workers listen on to pick up new jobs immediately (polling
@@ -142,6 +157,12 @@ pub async fn enqueue_sync_installation(state: &AppState, integration_id: Uuid) -
         &NewJob::new(SYNC_INSTALLATION, json!({"integration_id": integration_id})).dedupe(format!("sync:{integration_id}")).priority(6),
     )
     .await
+}
+
+/// One autofix per PR at a time: a second request while one runs gets the running job.
+pub async fn enqueue_autofix(state: &AppState, p: AutofixPayload) -> Result<(Job, bool)> {
+    let key = format!("autofix:{}:{}", p.repo_id, p.pr_number);
+    enqueue(state, &NewJob::new(AUTOFIX, serde_json::to_value(p).expect("json")).dedupe(key).priority(7).max_attempts(1)).await
 }
 
 pub async fn enqueue_reply(state: &AppState, p: ReplyPayload) -> Result<(Job, bool)> {

@@ -2,6 +2,7 @@
 //! `MANTIS_WORKER_CONCURRENCY`, heartbeats them (a cancelled job cancels its
 //! token), reaps stale locks, retries with backoff, and shuts down gracefully.
 
+mod autofix;
 mod github;
 
 use crate::{jobs, pipeline, state::AppState};
@@ -161,6 +162,7 @@ async fn dispatch(state: &AppState, job: &Job, cancel: CancellationToken) -> Res
         jobs::REBUILD_KNOWLEDGE => pipeline::knowledge::rebuild(state, payload::<jobs::RepoPayload>(job)?.repo_id).await.map(|_| ()),
         jobs::POLL_REACTIONS => github::poll_reactions(state, payload::<jobs::RepoPayload>(job)?.repo_id).await,
         jobs::REPLY_COMMAND => github::reply(state, payload(job)?).await,
+        jobs::AUTOFIX => autofix::run(state, payload(job)?).await,
         jobs::CATCH_UP => github::catch_up(state, payload::<jobs::RepoPayload>(job)?.repo_id).await,
         other => Err(MantisError::Invalid(format!("unknown job kind '{other}'"))),
     }

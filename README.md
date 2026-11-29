@@ -94,6 +94,11 @@ Borrowed, deliberately, from the best reviewers (sources in `docs/research/compe
 - **One click from comment to fix (Cursor Bugbot).** Every comment has *Fix in Cursor* (a prompt deeplink;
   Cursor asks before running it) and *Fix with your agent* (MANTIS page: copy the prompt or a
   `claude '<prompt>'` command, or download a `git apply`-able patch). The summary has *Fix all in Cursor*.
+  On GitHub, reply `@mantis fix` on a comment (or comment `@mantis fix all`) and MANTIS commits the fix to the
+  PR branch: the finding's own suggestion, or a small model-written change inside that finding's file. It only
+  does this for people with write access, on branches in the same repository (never forks or the default
+  branch), when the branch is still at the reviewed commit, and it never force-pushes. Turn it off with
+  `autofix: false`. It needs the GitHub App permission *Contents: Read and write*.
 - **Small PRs (Graphite).** Every review records the PR's size (XS ≤ 50, S ≤ 200, M ≤ 500, L ≤ 1000,
   XL more). Above `largePrLines` (500) or `largePrFiles` (10), the summary suggests a split into a stack of
   smaller PRs, ordered by the import graph, with `gt split --by-file` commands. `skipReviewAboveLines`
@@ -101,7 +106,7 @@ Borrowed, deliberately, from the best reviewers (sources in `docs/research/compe
 
 ## Screenshots
 
-From the fixture-backed UI (fake data; regenerate with `cd web && pnpm screenshots:docs`, then
+From the fixture-backed UI (fake data; regenerate with `(cd web && pnpm screenshots:docs)`, then
 `python3 scripts/compress-screenshots.py docs/screenshots`).
 
 | | |

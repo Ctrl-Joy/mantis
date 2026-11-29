@@ -8,6 +8,12 @@ fn git(args: &[&str]) -> Option<String> {
 }
 
 fn main() {
+    // Declaring any rerun-if-changed turns off Cargo's default "rerun when the
+    // package changes", so list the sources too: an edit must refresh `-dirty`.
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for p in ["crates", "migrations", "Cargo.toml", "Cargo.lock"] {
+        println!("cargo:rerun-if-changed={}", root.join(p).display());
+    }
     if let Some(dir) = git(&["rev-parse", "--git-dir"]) {
         println!("cargo:rerun-if-changed={dir}/HEAD");
         println!("cargo:rerun-if-changed={dir}/index");

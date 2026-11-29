@@ -73,7 +73,16 @@ pub async fn prepare(state: &AppState, review_id: Uuid, cancel: &CancellationTok
     let repo = state.db.get_repo(repo.id).await?;
     // Bitbucket fork PRs: the head commit lives in the fork (manual reviews and
     // retries reach this without the webhook path's fetch).
-    repo_access::ensure_head_available(state, &repo, pr.number, &review.head_sha).await?;
+    if let repo_access::HeadAvailability::Moved { current } =
+        repo_access::ensure_head_available(state, &repo, pr.number, &review.head_sha).await?
+    {
+        // The fork was force-pushed: this commit is gone. Review the PR's current head instead.
+        let msg = format!("superseded: the pull request moved from {} to {current}", review.head_sha);
+        state.db.set_review_status(review.id, "cancelled", Some(&msg)).await?;
+        crate::jobs::enqueue_review_by_number(state, repo.id, pr.number, "superseded", false).await?;
+        tracing::info!(review = %review.id, %msg);
+        return Err(MantisError::Cancelled);
+    }
     let git = Arc::new(repo_access::open_repo(state, &repo)?);
 
     // Config: defaults → org → repo settings → mantis.json at head.
@@ -202,7 +211,10 @@ pub async fn run(state: &AppState, review_id: Uuid, cancel: CancellationToken) -
         Err(e) => {
             let cancelled = matches!(e, MantisError::Cancelled) || cancel.is_cancelled();
             let status = if cancelled { "cancelled" } else { "failed" };
-            state.db.set_review_status(review_id, status, Some(&e.to_string())).await?;
+            // A superseded review already stored its status and reason.
+            if !(cancelled && state.db.review_status(review_id).await? == "cancelled") {
+                state.db.set_review_status(review_id, status, Some(&e.to_string())).await?;
+            }
             emit(state, &review, repo.org_id, ProgressEvent::Failed { error: e.to_string() }).await;
         }
     }

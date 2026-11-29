@@ -268,6 +268,20 @@ impl GitRepo {
         Self::read_in(&tree, path)
     }
 
+    /// Git mode of a regular file at a commit (`100644` or `100755`), or
+    /// `None` if the path is not a regular file there.
+    pub fn file_mode(&self, sha: &str, path: &str) -> Result<Option<&'static str>> {
+        let repo = self.repo();
+        let tree = Self::tree_of(&repo, sha)?;
+        let Some(entry) = tree.lookup_entry_by_path(path).map_err(git_err)? else { return Ok(None) };
+        let mode = entry.mode();
+        Ok(match (mode.is_blob(), mode.is_executable()) {
+            (true, true) => Some("100755"),
+            (true, false) => Some("100644"),
+            _ => None,
+        })
+    }
+
     /// Batch variant of [`read_file`](Self::read_file) that resolves the tree once.
     pub fn read_files(&self, sha: &str, paths: &[String]) -> Result<Vec<Option<Vec<u8>>>> {
         let repo = self.repo();

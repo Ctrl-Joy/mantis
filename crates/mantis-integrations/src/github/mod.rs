@@ -4,7 +4,7 @@
 mod provider;
 pub mod ratelimit;
 
-pub use provider::{extract_fingerprint, GitHubProvider, OpenPull, ReviewThread};
+pub use provider::{extract_fingerprint, FileWrite, GitHubProvider, OpenPull, PullHead, ReviewThread};
 pub use ratelimit::RetryPolicy;
 use reqwest::Method;
 
