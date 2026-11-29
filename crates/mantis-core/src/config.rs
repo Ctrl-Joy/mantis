@@ -14,9 +14,64 @@ pub enum Strictness {
     High,
 }
 
+/// How much is posted inline (CodeRabbit-style review profiles). Strictness
+/// decides what is reported at all; the profile decides what earns an inline
+/// comment, everything else goes to collapsed sections of the summary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReviewProfile {
+    /// Inline only Critical and High findings.
+    Quiet,
+    /// Critical, High and Medium inline; beyond `maxComments` the rest collapse.
+    #[default]
+    Chill,
+    /// Every severity inline, including Low and Info.
+    Assertive,
+}
+
+impl ReviewProfile {
+    pub fn inline_min_severity(self) -> Severity {
+        match self {
+            ReviewProfile::Quiet => Severity::High,
+            ReviewProfile::Chill => Severity::Medium,
+            ReviewProfile::Assertive => Severity::Info,
+        }
+    }
+}
+
+/// Files skipped by default (lock files, generated code, minified/bundled
+/// output — the same classes CodeRabbit skips). `linguist-generated` paths
+/// from `.gitattributes` are added at review time.
+pub fn default_ignore_patterns() -> Vec<String> {
+    [
+        "**/*.lock",
+        "**/package-lock.json",
+        "**/yarn.lock",
+        "**/pnpm-lock.yaml",
+        "**/bun.lockb",
+        "**/Package.resolved",
+        "**/go.sum",
+        "**/generated/**",
+        "**/gen/**",
+        "**/__generated__/**",
+        "**/*.generated.*",
+        "**/*.tsbuildinfo",
+        "**/dist/**",
+        "**/vendor/**",
+        "**/*.min.js",
+        "**/*.min.css",
+        "**/*.map",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect()
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ReviewConfig {
+    /// What is posted inline (see [`ReviewProfile`]).
+    pub profile: ReviewProfile,
     pub strictness: Strictness,
     /// Glob patterns excluded from review (still indexed for context).
     pub ignore_patterns: Vec<String>,
@@ -25,6 +80,7 @@ pub struct ReviewConfig {
     pub review_drafts: bool,
     /// Re-review on each push to an open PR.
     pub trigger_on_updates: bool,
+    /// Maximum inline comments per review (overflow goes to the summary).
     pub max_comments: u32,
     pub min_severity: Severity,
     /// Findings below this confidence are dropped.
@@ -39,24 +95,26 @@ pub struct ReviewConfig {
     /// Resolve our inline-comment threads on the SCM once their finding is
     /// fixed by a later push (GitHub: GraphQL `resolveReviewThread`).
     pub resolve_fixed_threads: bool,
+    /// Add "Fix in Cursor" / "Fix in MANTIS" links to comments.
+    pub fix_links: bool,
+    /// A PR above this many changed lines (or `largePrFiles` files) gets a
+    /// "large PR" note with a suggested split (Graphite: flag > 500 lines / > 10 files).
+    pub large_pr_lines: u32,
+    pub large_pr_files: u32,
+    /// Skip the review (and ask to split) above this many changed lines; 0 = never skip.
+    pub skip_review_above_lines: u32,
 }
 
 impl Default for ReviewConfig {
     fn default() -> Self {
         Self {
             strictness: Strictness::Medium,
-            ignore_patterns: vec![
-                "**/*.lock".into(),
-                "**/package-lock.json".into(),
-                "**/dist/**".into(),
-                "**/vendor/**".into(),
-                "**/*.min.js".into(),
-            ],
+            ignore_patterns: default_ignore_patterns(),
             enabled_agents: AgentKind::ALL.to_vec(),
             auto_review: true,
             review_drafts: false,
             trigger_on_updates: true,
-            max_comments: 25,
+            max_comments: 20,
             min_severity: Severity::Low,
             min_confidence: 0.5,
             post_summary: true,
@@ -65,6 +123,11 @@ impl Default for ReviewConfig {
             runtime_validation: false,
             rules: vec![],
             resolve_fixed_threads: true,
+            fix_links: true,
+            large_pr_lines: 500,
+            large_pr_files: 10,
+            skip_review_above_lines: 0,
+            profile: ReviewProfile::Chill,
         }
     }
 }

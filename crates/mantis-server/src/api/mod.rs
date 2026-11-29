@@ -61,6 +61,7 @@ pub fn router() -> Router<AppState> {
         .route("/findings", get(reviews::list_findings))
         .route("/findings/{id}", patch(reviews::patch_finding))
         .route("/findings/{id}/feedback", post(reviews::finding_feedback))
+        .route("/findings/{id}/fix", get(reviews::finding_fix))
         .route("/rules", get(reviews::list_rules).post(reviews::create_rule))
         .route("/rules/{id}", patch(reviews::patch_rule).delete(reviews::delete_rule))
         // analytics

@@ -154,11 +154,13 @@ impl<'a> Validator<'a> {
             ));
         }
 
-        // 5. confidence / severity thresholds per strictness
-        let min_conf = match cfg.strictness {
+        // 5. confidence / severity thresholds per strictness (👍'd kinds of comment get a lower bar)
+        let base_conf = match cfg.strictness {
             Strictness::Low => cfg.min_confidence.max(0.7),
             _ => cfg.min_confidence,
         };
+        let endorsed = self.req.tuning.endorsed_match(f.category, &f.title).is_some();
+        let min_conf = if endorsed { (base_conf - mantis_core::feedback::ENDORSED_CONFIDENCE_BONUS).max(0.0) } else { base_conf };
         let c = f.confidence.value();
         checks.push(check("min_confidence", c + 1e-6 >= min_conf, format!("confidence {c:.2} vs minimum {min_conf:.2}")));
         let min_sev = match cfg.strictness {
@@ -178,12 +180,28 @@ impl<'a> Validator<'a> {
             format!("{:?} vs minimum {min_sev:?} (strictness {:?})", f.severity, cfg.strictness),
         ));
 
-        // 6. learned suppression (never for logic/security)
-        let suppressed = self.req.suppressed_categories.contains(&f.category) && !is_protected(f.category);
+        // 6. learned suppression (never for logic/security; critical findings always surface)
+        let critical = f.severity == Severity::Critical;
+        let suppressed = self.req.suppressed_categories.contains(&f.category) && !is_protected(f.category) && !critical;
         checks.push(check(
             "suppressed_category",
             !suppressed,
             if suppressed { format!("{:?} is suppressed for this repository", f.category) } else { "not suppressed".to_string() },
+        ));
+        // 6b. similar to a comment the team downvoted ("stop making these comments")
+        let rejected = if is_protected(f.category) || critical { None } else { self.req.tuning.rejected_match(f.category, &f.title) };
+        checks.push(check(
+            "feedback_memory",
+            rejected.is_none(),
+            match rejected {
+                Some(e) => format!(
+                    "similar to a comment your team downvoted: \"{}\"{}",
+                    e.title,
+                    e.reason.as_deref().map(|r| format!(" ({r})")).unwrap_or_default()
+                ),
+                None if endorsed => "similar to a comment your team upvoted (confidence bar lowered)".into(),
+                None => "no similar downvoted comment".into(),
+            },
         ));
 
         // 7. enabled agents

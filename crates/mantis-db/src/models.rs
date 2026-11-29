@@ -275,9 +275,14 @@ pub struct ReviewRow {
     pub started_at: Option<DateTime<Utc>>,
     pub finished_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
+    /// [`mantis_core::PrSizeReport`] as JSON (NULL for reviews before migration 0004).
+    pub size_report: Option<Value>,
 }
 
 impl ReviewRow {
+    pub fn size(&self) -> Option<mantis_core::PrSizeReport> {
+        self.size_report.clone().and_then(|v| serde_json::from_value(v).ok())
+    }
     /// True when any provider used was the deterministic mock.
     pub fn is_mock(&self) -> bool {
         self.providers.is_empty() || self.providers.iter().any(|p| p.starts_with("mock:"))

@@ -172,6 +172,15 @@ async fn handle(state: &AppState, ev: WebhookEvent) -> ApiResult<(&'static str, 
                     .await?;
                     Ok(("processed", "review requested".into()))
                 }
+                MantisCommand::Remember(text) => {
+                    let body = remember(state, &repo, &text).await?;
+                    jobs::enqueue_reply(
+                        state,
+                        jobs::ReplyPayload { repo_id: repo.id, pr_number: number, comment_id: Some(e.comment.id), body },
+                    )
+                    .await?;
+                    Ok(("processed", "rule remembered".into()))
+                }
                 MantisCommand::Help | MantisCommand::Unknown(_) => {
                     let body = webhook::help_text(&state.cfg.bot_handle);
                     jobs::enqueue_reply(
@@ -237,4 +246,27 @@ async fn installation_org(state: &AppState, sender_github_id: i64, account: &str
 
 async fn sqlx_free_lookup(state: &AppState, github_id: i64) -> ApiResult<Option<uuid::Uuid>> {
     Ok(state.db.get_user_by_github_id(github_id).await?.map(|u| u.id))
+}
+
+/// `@mantis remember <rule>`: store a learned repository rule (Bugbot-style
+/// "remember"); it is applied to every later review of the repository.
+async fn remember(state: &AppState, repo: &mantis_db::RepoRow, text: &str) -> mantis_core::Result<String> {
+    let rule = state
+        .db
+        .create_rule(&mantis_db::rules::NewRule {
+            org_id: repo.org_id,
+            repo_id: Some(repo.id),
+            text: text.to_string(),
+            scope: vec![],
+            severity: mantis_core::Severity::Medium,
+            enabled: true,
+            origin: "learned".into(),
+            created_by: None,
+        })
+        .await?;
+    Ok(format!(
+        "Got it — I'll remember this for future reviews of this repository:\n\n> {}\n\n<sub>Rule `{}` · manage rules in MANTIS settings.</sub>",
+        text.replace('\n', "\n> "),
+        rule.id
+    ))
 }

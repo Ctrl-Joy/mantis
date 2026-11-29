@@ -398,16 +398,59 @@ impl Db {
             .map_err(db_err)
     }
 
-    /// Categories to suppress: made ≥ 5, addressed/made < 0.1, downvotes > upvotes,
-    /// and only categories in [`SUPPRESSIBLE_CATEGORIES`] (never logic/security).
+    /// Categories to suppress (Greptile-style learning), only among
+    /// [`SUPPRESSIBLE_CATEGORIES`] (never logic/security):
+    /// * ignored: made ≥ 3 with < 20% addressed and no net positive votes, or
+    /// * explicitly rejected: ≥ 2 downvotes outnumbering upvotes.
+    ///
+    /// Critical findings bypass this in the validator.
     pub async fn suppressed_categories(&self, repo_id: Uuid) -> Result<Vec<FindingCategory>> {
         let stats = self.learning_stats(repo_id).await?;
         Ok(stats
             .into_iter()
-            .filter(|s| s.made >= 5 && (s.addressed as f64) / (s.made as f64) < 0.1 && s.downvotes > s.upvotes)
+            .filter(|s| {
+                let ignored = s.made >= 3 && (s.addressed as f64) / (s.made as f64) < 0.2 && s.downvotes >= s.upvotes;
+                let rejected = s.downvotes >= 2 && s.downvotes > s.upvotes;
+                ignored || rejected
+            })
             .filter_map(|s| parse_enum::<FindingCategory>(&s.category).ok())
             .filter(|c| SUPPRESSIBLE_CATEGORIES.contains(c))
             .collect())
+    }
+}
+
+impl Db {
+    /// What votes on this repository's past findings teach the next review:
+    /// net-downvoted (or dismissed) findings become "rejected" examples,
+    /// net-upvoted ones "endorsed". The latest reason given (vote comment or
+    /// a reply) is attached. Most recent first, capped.
+    pub async fn feedback_tuning(&self, repo_id: Uuid) -> Result<mantis_core::FeedbackTuning> {
+        let rows: Vec<(String, String, String, i64, i64, Option<String>)> = sqlx::query_as(
+            "SELECT f.category, f.title, f.path,
+                    count(*) FILTER (WHERE fb.kind = 'upvote') AS up,
+                    count(*) FILTER (WHERE fb.kind IN ('downvote', 'dismissed')) AS down,
+                    (array_agg(fb.comment ORDER BY fb.created_at DESC) FILTER (WHERE fb.comment IS NOT NULL AND fb.comment <> ''))[1] AS reason
+             FROM findings f JOIN finding_feedback fb ON fb.finding_id = f.id
+             WHERE f.repo_id = $1
+             GROUP BY f.id
+             ORDER BY max(fb.created_at) DESC
+             LIMIT 400",
+        )
+        .bind(repo_id)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db_err)?;
+        let mut t = mantis_core::FeedbackTuning::default();
+        for (category, title, path, up, down, reason) in rows {
+            let Ok(category) = parse_enum::<FindingCategory>(&category) else { continue };
+            let ex = mantis_core::FeedbackExample { category, title, path, reason };
+            if down > up && t.rejected.len() < 100 {
+                t.rejected.push(ex);
+            } else if up > down && t.endorsed.len() < 100 {
+                t.endorsed.push(ex);
+            }
+        }
+        Ok(t)
     }
 }
 
