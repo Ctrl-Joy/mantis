@@ -44,7 +44,8 @@ impl LinguistGenerated {
                 _ => state,
             });
             let Some(state) = state else { continue };
-            rules.push((crate::PathMatcher::new(&[glob_of(pattern)]), state));
+            let Some(glob) = glob_of(pattern) else { continue };
+            rules.push((crate::PathMatcher::new(&[glob]), state));
         }
         Self { rules }
     }
@@ -59,17 +60,14 @@ impl LinguistGenerated {
     }
 }
 
-/// gitattributes pattern → glob: no slash (or only a trailing one) matches at
-/// any depth; a trailing slash matches everything below.
-fn glob_of(pattern: &str) -> String {
-    let mut p = pattern.trim_start_matches('/').to_string();
-    if !pattern.contains('/') || pattern.ends_with('/') && pattern.matches('/').count() == 1 {
-        p = format!("**/{p}");
-    }
-    if p.ends_with('/') {
-        p.push_str("**");
-    }
-    p
+/// gitattributes pattern → glob, with git's rules: a pattern with no slash
+/// matches the file name at any depth; one with a slash (leading or inside) is
+/// relative to the repository root, so `/schema.rs` matches only the root file.
+/// A pattern ending in `/` names a directory, and git does not apply
+/// attributes recursively from one (`dir/**` does that), so it marks no file:
+/// `None`.
+fn glob_of(pattern: &str) -> Option<String> {
+    (!pattern.ends_with('/')).then(|| pattern.to_string())
 }
 
 fn module_of(path: &str) -> String {
@@ -275,12 +273,15 @@ mod tests {
 
     #[test]
     fn gitattributes_generated_patterns() {
-        let ga = "# comment\n*.pb.go linguist-generated=true\napi/gen/ linguist-generated\n/docs/** linguist-documentation\nweb/schema.ts linguist-generated -diff\n";
+        let ga = "# comment\n*.pb.go linguist-generated=true\napi/gen/ linguist-generated\nproto/** linguist-generated\n\
+                  /docs/** linguist-documentation\nweb/schema.ts linguist-generated -diff\n/schema.rs linguist-generated\n";
         let g = LinguistGenerated::parse(ga);
-        for p in ["x/y.pb.go", "api/gen/a.rs", "web/schema.ts"] {
+        for p in ["x/y.pb.go", "proto/a/b.rs", "web/schema.ts", "schema.rs"] {
             assert!(g.is_generated(p), "{p}");
         }
-        for p in ["docs/a.md", "web/other.ts", "src/main.rs"] {
+        // `api/gen/` is directory-only: git does not apply it to files below it.
+        // `/schema.rs` is anchored to the root.
+        for p in ["docs/a.md", "web/other.ts", "src/main.rs", "api/gen/a.rs", "src/schema.rs"] {
             assert!(!g.is_generated(p), "{p}");
         }
     }

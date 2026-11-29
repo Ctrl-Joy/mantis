@@ -196,27 +196,52 @@ pub(crate) fn finding_fingerprints(body: &str) -> Vec<&str> {
         .collect()
 }
 
-/// Comments MANTIS already created on a PR (a previous, partly failed attempt
-/// of the same post): the review note for `commit_sha`, and finding
-/// fingerprint → comment id. The summary comment is not considered.
+/// Hidden marker on the note that lists inline comments which could not be
+/// anchored. Fingerprints in it are already rendered, but are not inline
+/// comments (they have no resolvable thread).
+pub(crate) const FALLBACK_NOTE_MARKER: &str = "<!-- mantis:fallback-note -->";
+
+/// What an earlier, partly failed attempt of the same post already created.
+#[derive(Debug, Default)]
+pub(crate) struct PriorPosts {
+    /// The review note for this commit.
+    pub note: Option<String>,
+    /// Finding fingerprint → id of its own inline comment.
+    pub inline: std::collections::HashMap<String, String>,
+    /// Every fingerprint already rendered somewhere (inline comment or fallback note).
+    pub rendered: std::collections::HashSet<String>,
+}
+
+/// Find comments MANTIS already created on a PR, from `(id, author, body)`.
+/// Only comments written by `bot` (the token's own account) count: anyone who
+/// can comment could otherwise paste a marker and suppress the review. When the
+/// bot identity is unknown, nothing is trusted (a retry may then duplicate a
+/// comment, which is the safe failure). The summary comment is not considered.
 pub(crate) fn already_posted<'a>(
-    comments: impl IntoIterator<Item = (String, &'a str)>,
+    comments: impl IntoIterator<Item = (String, Option<&'a str>, &'a str)>,
+    bot: Option<&str>,
     commit_sha: &str,
-) -> (Option<String>, std::collections::HashMap<String, String>) {
+) -> PriorPosts {
+    let mut out = PriorPosts::default();
+    let Some(bot) = bot.filter(|b| !b.is_empty()) else { return out };
     let marker = review_note_marker(commit_sha);
-    let (mut note, mut by_fp) = (None, std::collections::HashMap::new());
-    for (id, body) in comments {
-        if body.contains(render::SUMMARY_MARKER) {
+    for (id, author, body) in comments {
+        if author != Some(bot) || body.contains(render::SUMMARY_MARKER) {
             continue;
         }
-        if note.is_none() && body.contains(&marker) {
-            note = Some(id.clone());
+        let is_note = body.contains(&marker);
+        if is_note && out.note.is_none() {
+            out.note = Some(id.clone());
         }
+        let inline = !is_note && !body.contains(FALLBACK_NOTE_MARKER);
         for fp in finding_fingerprints(body) {
-            by_fp.entry(fp.to_string()).or_insert_with(|| id.clone());
+            out.rendered.insert(fp.to_string());
+            if inline {
+                out.inline.entry(fp.to_string()).or_insert_with(|| id.clone());
+            }
         }
     }
-    (note, by_fp)
+    out
 }
 
 /// Provider base URLs must be `https://`, except on loopback hosts (local
@@ -267,18 +292,38 @@ mod helper_tests {
 
     #[test]
     fn finds_comments_of_a_previous_attempt() {
+        let bot = Some("bot");
         let note = format!("MANTIS found 2 issue(s)\n\n{}", review_note_marker("abc"));
         let a = "<!-- mantis:finding:fp1 -->\n**P1** x";
-        let fallback = "Inline comments\n<!-- mantis:finding:fp2 -->\nA\n<!-- mantis:finding:fp3 -->\nB";
+        let fallback = format!("{FALLBACK_NOTE_MARKER}\nInline comments\n<!-- mantis:finding:fp2 -->\nA\n<!-- mantis:finding:fp3 -->\nB");
         let summary = format!("{}\n<!-- mantis:finding:fp9 -->", render::SUMMARY_MARKER);
-        let (n, fps) = already_posted(
-            vec![("1".into(), note.as_str()), ("2".into(), a), ("3".into(), fallback), ("4".into(), summary.as_str())],
+        let p = already_posted(
+            vec![
+                ("1".into(), bot, note.as_str()),
+                ("2".into(), bot, a),
+                ("3".into(), bot, fallback.as_str()),
+                ("4".into(), bot, summary.as_str()),
+            ],
+            bot,
             "abc",
         );
-        assert_eq!(n.as_deref(), Some("1"));
-        assert_eq!(fps.get("fp1").map(String::as_str), Some("2"));
-        assert_eq!(fps.get("fp3").map(String::as_str), Some("3"));
-        assert!(!fps.contains_key("fp9"), "summary findings are not inline comments");
-        assert_eq!(already_posted(vec![("1".into(), note.as_str())], "other").0, None, "another head's note");
+        assert_eq!(p.note.as_deref(), Some("1"));
+        assert_eq!(p.inline.get("fp1").map(String::as_str), Some("2"));
+        assert!(!p.inline.contains_key("fp3"), "a fallback note is not an inline comment");
+        assert!(p.rendered.contains("fp3") && p.rendered.contains("fp1"), "but its findings are not posted again");
+        assert!(!p.rendered.contains("fp9"), "summary findings are not inline comments");
+        assert_eq!(already_posted(vec![("1".into(), bot, note.as_str())], bot, "other").note, None, "another head's note");
+    }
+
+    #[test]
+    fn markers_from_other_authors_are_ignored() {
+        let note = format!("fake\n{}", review_note_marker("abc"));
+        let forged = "<!-- mantis:finding:fp1 -->";
+        let comments =
+            || vec![("1".into(), Some("someone"), note.as_str()), ("2".into(), Some("someone"), forged), ("3".into(), None, forged)];
+        let p = already_posted(comments(), Some("bot"), "abc");
+        assert!(p.note.is_none() && p.inline.is_empty() && p.rendered.is_empty(), "{p:?}");
+        let p = already_posted(comments(), None, "abc");
+        assert!(p.note.is_none() && p.rendered.is_empty(), "unknown bot identity trusts nothing");
     }
 }

@@ -37,7 +37,7 @@ pub async fn github(State(state): State<AppState>, headers: HeaderMap, body: Byt
         return Ok((StatusCode::OK, Json(json!({"status": "duplicate", "delivery": delivery}))));
     }
     let (status, detail, code) = match WebhookEvent::parse(&event_name, &body) {
-        Ok(ev) => match handle(&state, ev).await {
+        Ok(ev) => match jobs::for_delivery(&delivery, handle(&state, ev)).await {
             Ok((s, d)) => (s, d, StatusCode::ACCEPTED),
             Err(e) => {
                 tracing::error!(delivery, error = %e.0, "webhook handling failed");

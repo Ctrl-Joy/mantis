@@ -4,11 +4,17 @@ use crate::{db_err, models::*, Db};
 use mantis_core::Result;
 use serde_json::Value;
 
+/// How long a delivery may stay `received` before a redelivery reclaims it.
+/// Handlers only enqueue jobs and finish in well under a second.
+pub const STALE_DELIVERY: &str = "10 minutes";
+
 impl Db {
-    /// Returns `true` if this delivery should be processed: it is new, or an
-    /// earlier attempt with the same id failed (redeliveries of failed
-    /// deliveries are reclaimed). `false` for a delivery that was already
-    /// received, processed or ignored.
+    /// Returns `true` if this delivery should be processed: it is new, an
+    /// earlier attempt with the same id failed, or an earlier attempt has been
+    /// `received` for longer than [`STALE_DELIVERY`] (its final status write
+    /// never happened, e.g. the process died). `false` for a delivery that was
+    /// processed, ignored, or is still being handled. Jobs a reclaimed delivery
+    /// already enqueued are not enqueued again (see [`Db::enqueue_for_delivery`]).
     pub async fn record_webhook_delivery(
         &self,
         delivery_id: &str,
@@ -23,7 +29,8 @@ impl Db {
              VALUES ($1,$2,$3,$4,$5,$6)
              ON CONFLICT (delivery_id) DO UPDATE SET
                status = 'received', detail = NULL, payload = EXCLUDED.payload, received_at = now()
-             WHERE webhook_deliveries.status = 'failed'",
+             WHERE webhook_deliveries.status = 'failed'
+                OR (webhook_deliveries.status = 'received' AND webhook_deliveries.received_at < now() - $7::interval)",
         )
         .bind(delivery_id)
         .bind(provider)
@@ -31,6 +38,7 @@ impl Db {
         .bind(action)
         .bind(repo_full_name)
         .bind(payload)
+        .bind(STALE_DELIVERY)
         .execute(&self.pool)
         .await
         .map_err(db_err)?;
@@ -62,5 +70,69 @@ impl Db {
             .fetch_all(&self.pool)
             .await
             .map_err(db_err)
+    }
+
+    /// Enqueue `j` as effect `effect` of webhook delivery `delivery_id`, once:
+    /// if that delivery already enqueued this effect (an earlier attempt that
+    /// failed later on), returns that job and `false` instead. The job and the
+    /// effect record are written in one transaction.
+    pub async fn enqueue_for_delivery(&self, delivery_id: &str, effect: &str, j: &crate::jobs::NewJob) -> Result<(crate::jobs::Job, bool)> {
+        use crate::jobs::Job;
+        let mut tx = self.pool.begin().await.map_err(db_err)?;
+        let done: Option<uuid::Uuid> =
+            sqlx::query_scalar("SELECT job_id FROM webhook_effects WHERE delivery_id=$1 AND effect=$2 FOR UPDATE")
+                .bind(delivery_id)
+                .bind(effect)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(db_err)?;
+        if let Some(id) = done {
+            let job = sqlx::query_as::<_, Job>("SELECT * FROM jobs WHERE id=$1").bind(id).fetch_optional(&mut *tx).await.map_err(db_err)?;
+            tx.commit().await.map_err(db_err)?;
+            if let Some(job) = job {
+                return Ok((job, false));
+            }
+            // The job row is gone (pruned): treat the effect as done.
+            return Err(mantis_core::MantisError::Conflict(format!("effect {effect} of delivery {delivery_id} already ran")));
+        }
+        let inserted = sqlx::query_as::<_, Job>(
+            "INSERT INTO jobs (id, kind, payload, status, priority, max_attempts, run_at, dedupe_key)
+             VALUES ($1,$2,$3,'queued',$4,$5,COALESCE($6, now()),$7)
+             ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL AND status IN ('queued','running')
+             DO NOTHING
+             RETURNING *",
+        )
+        .bind(uuid::Uuid::new_v4())
+        .bind(&j.kind)
+        .bind(&j.payload)
+        .bind(j.priority)
+        .bind(j.max_attempts.max(1))
+        .bind(j.run_at)
+        .bind(&j.dedupe_key)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db_err)?;
+        let (job, fresh) = match inserted {
+            Some(job) => (job, true),
+            None => {
+                let existing =
+                    sqlx::query_as::<_, Job>("SELECT * FROM jobs WHERE dedupe_key=$1 AND status IN ('queued','running') LIMIT 1")
+                        .bind(&j.dedupe_key)
+                        .fetch_optional(&mut *tx)
+                        .await
+                        .map_err(db_err)?
+                        .ok_or_else(|| mantis_core::MantisError::Conflict("enqueue raced on dedupe key".into()))?;
+                (existing, false)
+            }
+        };
+        sqlx::query("INSERT INTO webhook_effects (delivery_id, effect, job_id) VALUES ($1,$2,$3)")
+            .bind(delivery_id)
+            .bind(effect)
+            .bind(job.id)
+            .execute(&mut *tx)
+            .await
+            .map_err(db_err)?;
+        tx.commit().await.map_err(db_err)?;
+        Ok((job, fresh))
     }
 }

@@ -107,6 +107,9 @@ async fn handler(State(m): State<Mock>, method: Method, uri: Uri, headers: Heade
         ("GET", Some("/comments"), _) => match page {
             None => ok(json!({"pagelen": 2, "values": [
                     {"id": 1, "content": {"raw": "LGTM"}, "deleted": false},
+                    // Pasted by a user: must not stand in for MANTIS's review note.
+                    {"id": 5, "content": {"raw": "<!-- mantis:review-note:a1b2c3d4e5f6 -->\n<!-- mantis:finding:fpA -->"},
+                     "deleted": false, "user": {"uuid": "{someone}"}},
                     {"id": 2, "content": {"raw": "<!-- mantis:summary --> old"}, "deleted": true}],
                 "next": format!("{base}{PR}/comments?page=2")})),
             Some(_) => ok(json!({"pagelen": 2, "values": [
@@ -124,6 +127,7 @@ async fn handler(State(m): State<Mock>, method: Method, uri: Uri, headers: Heade
         ("POST", _, "/2.0/repositories/ws/app/commit/a1b2c3d4e5f6/statuses/build") => {
             created(json!({"type": "commitstatus", "key": body_json["key"], "state": body_json["state"]}))
         }
+        ("GET", _, "/2.0/user") => ok(json!({"uuid": "{mantis-bot}", "display_name": "MANTIS"})),
         ("GET", _, "/2.0/repositories/ws/app") => ok(json!({
             "type": "repository", "uuid": "{r1}", "full_name": "ws/app", "name": "app", "slug": "app", "is_private": true,
             "mainbranch": {"type": "branch", "name": "trunk"},
@@ -267,6 +271,9 @@ async fn review_comments_summary_upsert_status_and_threads() {
     assert_eq!(comments[2].body["inline"], json!({"path": "stale.rs", "to": 9}));
     let fallback = comments[3].body["content"]["raw"].as_str().unwrap();
     assert!(fallback.contains("could not be anchored") && fallback.contains("`stale.rs:9`"), "{fallback}");
+    assert!(fallback.starts_with("<!-- mantis:fallback-note -->"), "{fallback}");
+    // Comment 5 has the note marker and fpA's marker, but a user wrote it: both were still posted.
+    assert!(reqs.iter().any(|r| r.method == "GET" && r.path == "/2.0/user"), "the bot's own account is looked up");
     let put = reqs.iter().find(|r| r.method == "PUT" && r.path.ends_with("/comments/4")).unwrap();
     assert_eq!(put.body, json!({"content": {"raw": "new"}}));
     let statuses: Vec<&Req> = reqs.iter().filter(|r| r.path.ends_with("/statuses/build")).collect();
