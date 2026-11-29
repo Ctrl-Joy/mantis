@@ -98,7 +98,7 @@ impl Db {
 
     pub async fn add_chat_message(&self, thread_id: Uuid, role: &str, content: &str, status: &str) -> Result<ChatMessageRow> {
         let row = sqlx::query_as::<_, ChatMessageRow>(
-            "INSERT INTO chat_messages (id, thread_id, role, content, status) VALUES ($1,$2,$3,$4,$5) RETURNING *",
+            "INSERT INTO chat_messages (id, thread_id, role, content, status, created_at) VALUES ($1,$2,$3,$4,$5, clock_timestamp()) RETURNING *",
         )
         .bind(Uuid::new_v4())
         .bind(thread_id)
@@ -136,11 +136,13 @@ impl Db {
     }
 
     pub async fn chat_messages(&self, thread_id: Uuid) -> Result<Vec<ChatMessageRow>> {
-        sqlx::query_as::<_, ChatMessageRow>("SELECT * FROM chat_messages WHERE thread_id=$1 ORDER BY created_at, id")
-            .bind(thread_id)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(db_err)
+        sqlx::query_as::<_, ChatMessageRow>(
+            "SELECT * FROM chat_messages WHERE thread_id=$1 ORDER BY created_at, CASE role WHEN 'user' THEN 0 ELSE 1 END, id",
+        )
+        .bind(thread_id)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db_err)
     }
 
     /// Admit one question and store it with its pending answer, in one
@@ -190,7 +192,8 @@ impl Db {
             .await
             .map_err(db_err)?;
         let q = sqlx::query_as::<_, ChatMessageRow>(
-            "INSERT INTO chat_messages (id, thread_id, role, content, status, external_key) VALUES ($1,$2,'user',$3,'done',$4) RETURNING *",
+            "INSERT INTO chat_messages (id, thread_id, role, content, status, external_key, created_at)
+             VALUES ($1,$2,'user',$3,'done',$4, clock_timestamp()) RETURNING *",
         )
         .bind(Uuid::new_v4())
         .bind(thread_id)
@@ -200,7 +203,8 @@ impl Db {
         .await
         .map_err(db_err)?;
         let a = sqlx::query_as::<_, ChatMessageRow>(
-            "INSERT INTO chat_messages (id, thread_id, role, content, status, answer_to) VALUES ($1,$2,'assistant','','pending',$3) RETURNING *",
+            "INSERT INTO chat_messages (id, thread_id, role, content, status, answer_to, created_at)
+             VALUES ($1,$2,'assistant','','pending',$3, clock_timestamp()) RETURNING *",
         )
         .bind(Uuid::new_v4())
         .bind(thread_id)
@@ -225,7 +229,8 @@ impl Db {
     /// Start a new pending answer for `question_id` (a retry whose earlier answer is missing).
     pub async fn add_chat_answer(&self, thread_id: Uuid, question_id: Uuid) -> Result<ChatMessageRow> {
         sqlx::query_as::<_, ChatMessageRow>(
-            "INSERT INTO chat_messages (id, thread_id, role, content, status, answer_to) VALUES ($1,$2,'assistant','','pending',$3)
+            "INSERT INTO chat_messages (id, thread_id, role, content, status, answer_to, created_at)
+             VALUES ($1,$2,'assistant','','pending',$3, clock_timestamp())
              ON CONFLICT (answer_to) WHERE answer_to IS NOT NULL DO UPDATE SET status = chat_messages.status RETURNING *",
         )
         .bind(Uuid::new_v4())

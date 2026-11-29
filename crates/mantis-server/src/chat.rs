@@ -394,12 +394,16 @@ pub async fn answer_on_pull_request(state: &AppState, p: crate::jobs::AskPayload
                     state.db.create_chat_thread(repo.org_id, repo.id, pr.as_ref().map(|x| x.id), None, &repo.provider, &p.question).await?
                 }
             };
-            match crate::pipeline::limits::admit_and_ask(state, &repo, thread.id, &p.question, Some(&key)).await? {
+            let admitted = crate::pipeline::limits::admit_and_ask(state, &repo, thread.id, &p.question, Some(&key)).await;
+            if created && !matches!(admitted, Ok(Ok(_))) {
+                // Nothing was stored in a conversation created for this question: remove it.
+                if let Err(e) = state.db.delete_chat_thread(thread.id).await {
+                    tracing::warn!(error = %e, "removing an empty chat thread failed");
+                }
+            }
+            match admitted? {
                 Ok((q, a)) => (thread.id, q.id, a.id),
                 Err(reason) => {
-                    if created {
-                        state.db.delete_chat_thread(thread.id).await?;
-                    }
                     crate::jobs::enqueue_reply(state, reply(reason)).await?;
                     return Ok(());
                 }

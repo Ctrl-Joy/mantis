@@ -76,12 +76,16 @@ pub async fn ask(
         None => None,
     };
     let history = state.db.chat_messages(thread.id).await?;
-    let (user_msg, pending) = match crate::pipeline::limits::admit_and_ask(&state, &repo, thread.id, &question, None).await? {
+    let admitted = crate::pipeline::limits::admit_and_ask(&state, &repo, thread.id, &question, None).await;
+    if created && !matches!(admitted, Ok(Ok(_))) {
+        // Nothing was stored in a conversation created for this question: remove it.
+        if let Err(e) = state.db.delete_chat_thread(thread.id).await {
+            tracing::warn!(error = %e, "removing an empty chat thread failed");
+        }
+    }
+    let (user_msg, pending) = match admitted? {
         Ok(pair) => pair,
         Err(reason) => {
-            if created {
-                state.db.delete_chat_thread(thread.id).await?;
-            }
             return Err(ApiError::forbidden(reason));
         }
     };
