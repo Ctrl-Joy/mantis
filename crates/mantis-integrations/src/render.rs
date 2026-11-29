@@ -61,14 +61,12 @@ pub fn is_mock_provider(p: Option<&str>) -> bool {
     p.is_some_and(|p| p.starts_with("mock:"))
 }
 
-/// e.g. "static analysis", "model analysis (anthropic:claude-x)", "reproduced in sandbox · mock analysis".
+/// e.g. "static analysis", "model analysis", "reproduced in sandbox · mock analysis".
+/// The model's name is deliberately not shown in posted comments.
 pub fn source_label(f: &Finding) -> String {
     let base = match f.source {
         FindingSource::Static => "static analysis".to_string(),
-        FindingSource::Llm => match &f.provider {
-            Some(p) if !is_mock_provider(Some(p)) => format!("model analysis ({p})"),
-            _ => "model analysis".to_string(),
-        },
+        FindingSource::Llm => "model analysis".to_string(),
         FindingSource::RuntimeReproduced => "reproduced in sandbox".to_string(),
     };
     if is_mock_provider(f.provider.as_deref()) {
@@ -550,10 +548,11 @@ pub fn render_summary(i: &SummaryInput<'_>) -> String {
     let short = &i.reviewed_sha[..i.reviewed_sha.len().min(7)];
     s.push_str("---\n");
     s.push_str(&format!(
-        "<sub>MANTIS · review #{} · last reviewed commit `{}` · providers: {}{} · comment `@{} review` to re-run</sub>\n",
+        "<sub>MANTIS · review #{} · last reviewed commit `{}`{}{} · comment `@{} review` to re-run</sub>\n",
         i.review_count.max(1),
         short,
-        if i.providers.is_empty() { "mock:deterministic".to_string() } else { i.providers.join(", ") },
+        // Only the mock provider is named (it is a disclosure); real model names are not shown.
+        if mock { " · mock AI" } else { "" },
         i.details_url.map(|u| format!(" · [details]({u})")).unwrap_or_default(),
         i.bot_handle.trim_start_matches('@'),
     ));
@@ -664,7 +663,7 @@ let u = find_user(id).ok_or(Error::NotFound)?;
     fn llm_source_label_real_provider() {
         let mut f = sample(Severity::Low, 3, None, "anthropic:claude-x");
         f.source = FindingSource::Llm;
-        assert_eq!(source_label(&f), "model analysis (anthropic:claude-x)");
+        assert_eq!(source_label(&f), "model analysis");
         f.provider = Some("mock:deterministic".into());
         assert_eq!(source_label(&f), "model analysis · mock analysis");
     }
@@ -725,7 +724,7 @@ let u = find_user(id).ok_or(Error::NotFound)?;
         assert!(s.contains("Pipe \\| in title _(outside diff)_"));
         assert!(s.contains("<details><summary>Findings outside the diff (1)</summary>"));
         assert!(s.contains("```mermaid\nsequenceDiagram\n  A->>B: call\n```"));
-        assert!(s.contains("review #3 · last reviewed commit `0123456` · providers: mock:deterministic · [details](http://localhost:5173/reviews/1) · comment `@mantis review` to re-run"));
+        assert!(s.contains("review #3 · last reviewed commit `0123456` · mock AI · [details](http://localhost:5173/reviews/1) · comment `@mantis review` to re-run"));
     }
 
     #[test]
@@ -831,5 +830,7 @@ let u = find_user(id).ok_or(Error::NotFound)?;
         assert!(s.contains("<summary>Minor notes (1)</summary>"));
         assert!(s.contains("[Fix all in Cursor](https://cursor.com/link/prompt?text=all)"));
         assert!(s.contains("🧠 2 comments hidden based on your team's 👍/👎 feedback"));
+        assert!(!s.contains("claude-opus") && !s.contains("providers:"), "model name must not be posted: {s}");
+        assert!(!s.contains("mock AI"));
     }
 }
