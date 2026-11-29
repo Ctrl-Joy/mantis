@@ -1,0 +1,613 @@
+{
+  "meta": {
+    "tool": "mantis",
+    "label": "holdout-mantis-mock-v1.1-2026-11-29",
+    "started_at": "2026-11-29T10:25:13.347571399+00:00",
+    "cases": 24,
+    "cases_digest": "81067d88ec3cf4f758e723cf",
+    "mantis_commit": "7a2a7cc",
+    "providers": [
+      "mock:deterministic"
+    ],
+    "mock_only": true,
+    "line_tolerance": 3
+  },
+  "metrics": {
+    "recall": {
+      "hit": 2,
+      "total": 20
+    },
+    "precision": {
+      "hit": 2,
+      "total": 6
+    },
+    "f1": 0.15384615384615388,
+    "near_misses": 0,
+    "clean_pr_false_alarm": {
+      "hit": 2,
+      "total": 4
+    },
+    "findings_per_pr": 0.25,
+    "errors": 0,
+    "recall_by_language": {
+      "go": {
+        "hit": 1,
+        "total": 3
+      },
+      "java": {
+        "hit": 0,
+        "total": 2
+      },
+      "javascript": {
+        "hit": 1,
+        "total": 4
+      },
+      "python": {
+        "hit": 0,
+        "total": 5
+      },
+      "rust": {
+        "hit": 0,
+        "total": 2
+      },
+      "typescript": {
+        "hit": 0,
+        "total": 4
+      }
+    },
+    "recall_by_category": {
+      "api_contract": {
+        "hit": 0,
+        "total": 4
+      },
+      "auth_z": {
+        "hit": 0,
+        "total": 2
+      },
+      "concurrency": {
+        "hit": 0,
+        "total": 2
+      },
+      "error_handling": {
+        "hit": 1,
+        "total": 2
+      },
+      "injection": {
+        "hit": 0,
+        "total": 3
+      },
+      "insecure_config": {
+        "hit": 0,
+        "total": 1
+      },
+      "logic_error": {
+        "hit": 0,
+        "total": 3
+      },
+      "performance": {
+        "hit": 1,
+        "total": 2
+      },
+      "secret_exposure": {
+        "hit": 0,
+        "total": 1
+      }
+    }
+  },
+  "metrics_medium_plus": {
+    "recall": {
+      "hit": 2,
+      "total": 20
+    },
+    "precision": {
+      "hit": 2,
+      "total": 4
+    },
+    "f1": 0.16666666666666669,
+    "near_misses": 0,
+    "clean_pr_false_alarm": {
+      "hit": 1,
+      "total": 4
+    },
+    "findings_per_pr": 0.16666666666666666,
+    "errors": 0,
+    "recall_by_language": {
+      "go": {
+        "hit": 1,
+        "total": 3
+      },
+      "java": {
+        "hit": 0,
+        "total": 2
+      },
+      "javascript": {
+        "hit": 1,
+        "total": 4
+      },
+      "python": {
+        "hit": 0,
+        "total": 5
+      },
+      "rust": {
+        "hit": 0,
+        "total": 2
+      },
+      "typescript": {
+        "hit": 0,
+        "total": 4
+      }
+    },
+    "recall_by_category": {
+      "api_contract": {
+        "hit": 0,
+        "total": 4
+      },
+      "auth_z": {
+        "hit": 0,
+        "total": 2
+      },
+      "concurrency": {
+        "hit": 0,
+        "total": 2
+      },
+      "error_handling": {
+        "hit": 1,
+        "total": 2
+      },
+      "injection": {
+        "hit": 0,
+        "total": 3
+      },
+      "insecure_config": {
+        "hit": 0,
+        "total": 1
+      },
+      "logic_error": {
+        "hit": 0,
+        "total": 3
+      },
+      "performance": {
+        "hit": 1,
+        "total": 2
+      },
+      "secret_exposure": {
+        "hit": 0,
+        "total": 1
+      }
+    }
+  },
+  "results": [
+    {
+      "id": "ho-go-clean-backoff-jitter-001",
+      "language": "go",
+      "kind": "clean",
+      "categories": [],
+      "detected": false,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "ho-go-goroutine-leak-001",
+      "language": "go",
+      "kind": "bug",
+      "categories": [
+        "concurrency",
+        "resource_leak"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "ho-go-ignored-copy-error-001",
+      "language": "go",
+      "kind": "bug",
+      "categories": [
+        "error_handling",
+        "edge_case"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 2,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": "Error returned by `io.Copy` is discarded"
+    },
+    {
+      "id": "ho-go-range-length-001",
+      "language": "go",
+      "kind": "bug",
+      "categories": [
+        "api_contract",
+        "regression",
+        "logic_error"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "ho-java-boxed-compare-001",
+      "language": "java",
+      "kind": "bug",
+      "categories": [
+        "logic_error",
+        "edge_case"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "ho-java-clean-in-clause-001",
+      "language": "java",
+      "kind": "clean",
+      "categories": [],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "ho-java-deserialize-001",
+      "language": "java",
+      "kind": "bug",
+      "categories": [
+        "injection",
+        "insecure_config"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "ho-js-date-utc-parse-001",
+      "language": "javascript",
+      "kind": "bug",
+      "categories": [
+        "logic_error",
+        "edge_case"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "ho-js-n-plus-one-001",
+      "language": "javascript",
+      "kind": "bug",
+      "categories": [
+        "performance",
+        "database"
+      ],
+      "detected": true,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": "Database query inside a loop (N+1)"
+    },
+    {
+      "id": "ho-js-nosql-operator-001",
+      "language": "javascript",
+      "kind": "bug",
+      "categories": [
+        "injection",
+        "auth_n"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "ho-js-spread-reduce-001",
+      "language": "javascript",
+      "kind": "bug",
+      "categories": [
+        "performance"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "ho-py-cache-key-tenant-001",
+      "language": "python",
+      "kind": "bug",
+      "categories": [
+        "auth_z",
+        "state_management",
+        "logic_error"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "ho-py-clean-slug-tests-001",
+      "language": "python",
+      "kind": "clean",
+      "categories": [],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "ho-py-open-redirect-001",
+      "language": "python",
+      "kind": "bug",
+      "categories": [
+        "insecure_config",
+        "injection",
+        "logic_error"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "ho-py-page-base-contract-001",
+      "language": "python",
+      "kind": "bug",
+      "categories": [
+        "api_contract",
+        "logic_error",
+        "regression"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "ho-py-renamed-key-001",
+      "language": "python",
+      "kind": "bug",
+      "categories": [
+        "api_contract",
+        "regression",
+        "error_handling"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "ho-py-yaml-load-001",
+      "language": "python",
+      "kind": "bug",
+      "categories": [
+        "injection",
+        "insecure_config"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "ho-rs-debug-secret-log-001",
+      "language": "rust",
+      "kind": "bug",
+      "categories": [
+        "secret_exposure",
+        "insecure_config"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "ho-rs-slice-panic-001",
+      "language": "rust",
+      "kind": "bug",
+      "categories": [
+        "error_handling",
+        "edge_case"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "ho-ts-check-then-act-001",
+      "language": "typescript",
+      "kind": "bug",
+      "categories": [
+        "concurrency",
+        "database",
+        "state_management"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "ho-ts-clean-param-rename-001",
+      "language": "typescript",
+      "kind": "clean",
+      "categories": [],
+      "detected": false,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "ho-ts-cursor-direction-001",
+      "language": "typescript",
+      "kind": "bug",
+      "categories": [
+        "logic_error",
+        "edge_case"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "ho-ts-flag-inverted-001",
+      "language": "typescript",
+      "kind": "bug",
+      "categories": [
+        "api_contract",
+        "logic_error",
+        "regression"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 1,
+      "false_positives": 1,
+      "error": null,
+      "matched_title": null
+    },
+    {
+      "id": "ho-ts-idor-wrong-scope-001",
+      "language": "typescript",
+      "kind": "bug",
+      "categories": [
+        "auth_z"
+      ],
+      "detected": false,
+      "near_miss": false,
+      "findings": 0,
+      "false_positives": 0,
+      "error": null,
+      "matched_title": null
+    }
+  ],
+  "findings": {
+    "ho-go-clean-backoff-jitter-001": [
+      {
+        "path": "internal/webhook/deliver.go",
+        "line": 52,
+        "end_line": 52,
+        "category": "error_handling",
+        "severity": "medium",
+        "title": "Error returned by `io.Copy` is discarded"
+      }
+    ],
+    "ho-go-goroutine-leak-001": [],
+    "ho-go-ignored-copy-error-001": [
+      {
+        "path": "internal/attachments/upload.go",
+        "line": 34,
+        "end_line": 34,
+        "category": "error_handling",
+        "severity": "medium",
+        "title": "Error returned by `rand.Read` is discarded"
+      },
+      {
+        "path": "internal/attachments/upload.go",
+        "line": 48,
+        "end_line": 48,
+        "category": "error_handling",
+        "severity": "medium",
+        "title": "Error returned by `io.Copy` is discarded"
+      }
+    ],
+    "ho-go-range-length-001": [],
+    "ho-java-boxed-compare-001": [],
+    "ho-java-clean-in-clause-001": [],
+    "ho-java-deserialize-001": [],
+    "ho-js-date-utc-parse-001": [],
+    "ho-js-n-plus-one-001": [
+      {
+        "path": "server/routes/comments.js",
+        "line": 13,
+        "end_line": 13,
+        "category": "performance",
+        "severity": "medium",
+        "title": "Database query inside a loop (N+1)"
+      }
+    ],
+    "ho-js-nosql-operator-001": [],
+    "ho-js-spread-reduce-001": [],
+    "ho-py-cache-key-tenant-001": [],
+    "ho-py-clean-slug-tests-001": [],
+    "ho-py-open-redirect-001": [],
+    "ho-py-page-base-contract-001": [],
+    "ho-py-renamed-key-001": [],
+    "ho-py-yaml-load-001": [],
+    "ho-rs-debug-secret-log-001": [],
+    "ho-rs-slice-panic-001": [],
+    "ho-ts-check-then-act-001": [],
+    "ho-ts-clean-param-rename-001": [
+      {
+        "path": "src/users/list.ts",
+        "line": 17,
+        "end_line": 17,
+        "category": "api_contract",
+        "severity": "low",
+        "title": "Public API `listUsers` signature changed"
+      }
+    ],
+    "ho-ts-cursor-direction-001": [],
+    "ho-ts-flag-inverted-001": [
+      {
+        "path": "src/members/repo.ts",
+        "line": 14,
+        "end_line": 14,
+        "category": "api_contract",
+        "severity": "low",
+        "title": "Public API `listMembers` signature changed"
+      }
+    ],
+    "ho-ts-idor-wrong-scope-001": []
+  }
+}
