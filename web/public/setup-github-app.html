@@ -13,7 +13,7 @@
   label { display: block; margin: 1rem 0 .3rem; font-size: .9rem; color: #aab1ba; }
   input { width: 100%; box-sizing: border-box; padding: .6rem .7rem; border-radius: 8px; border: 1px solid #2b323b; background: #151a20; color: inherit; font: inherit; }
   button { margin-top: 1.2rem; padding: .7rem 1.1rem; border: 0; border-radius: 8px; background: #22c55e; color: #052e14; font: 600 1rem system-ui, sans-serif; cursor: pointer; }
-  code { display: block; margin-top: .6rem; padding: .8rem; border-radius: 8px; background: #151a20; word-break: break-all; font-size: 1.1rem; }
+  code { display: block; white-space: pre-wrap; margin-top: .6rem; padding: .8rem; border-radius: 8px; background: #151a20; word-break: break-all; font-size: 1.1rem; }
 </style>
 </head>
 <body>
@@ -24,9 +24,44 @@
   var params = new URLSearchParams(location.search);
   var code = params.get("code");
   if (code) {
-    app.innerHTML = '<h1>GitHub App created</h1><p>Send this one-time code to Claude in the chat. It expires in one hour and works once.</p><code></code>';
-    app.querySelector("code").textContent = code;
+    history.replaceState(null, "", location.pathname);
+    app.innerHTML = "<h1>Finishing…</h1><p>Fetching the new app's keys from GitHub.</p>";
+    fetch("https://api.github.com/app-manifests/" + encodeURIComponent(code) + "/conversions", { method: "POST" })
+      .then(function (r) { if (!r.ok) throw new Error("GitHub answered " + r.status); return r.json(); })
+      .then(show)
+      .catch(function (e) {
+        app.innerHTML = "<h1>Could not fetch the keys</h1><p></p>";
+        app.querySelector("p").textContent = e.message + ". The app was created; open it on GitHub (Settings → Developer settings → GitHub Apps) to generate a client secret and private key by hand.";
+      });
     return;
+  }
+  function row(label, value, secret) {
+    var d = document.createElement("div");
+    d.innerHTML = "<label></label><code></code><button type=button>Copy</button>";
+    d.querySelector("label").textContent = label + (secret ? " (secret)" : "");
+    d.querySelector("code").textContent = value;
+    d.querySelector("button").onclick = function () { navigator.clipboard.writeText(value); this.textContent = "Copied"; };
+    return d;
+  }
+  function show(a) {
+    app.innerHTML = "<h1>GitHub App created</h1>" +
+      "<p><b>1.</b> In Render → mantis → Environment, add these two variables:</p><div id=s></div>" +
+      "<p><b>2.</b> In Render → mantis → Environment → Secret Files, add a file named <b>github-app.pem</b> with the key below:</p><div id=k></div>" +
+      "<p><b>3.</b> Copy this line into the Claude chat (nothing secret in it):</p><div id=c></div>" +
+      "<p>This page does not store anything; keep it open until you are done.</p>";
+    var s = app.querySelector("#s");
+    s.appendChild(row("GITHUB_CLIENT_SECRET", a.client_secret, true));
+    s.appendChild(row("GITHUB_WEBHOOK_SECRET", a.webhook_secret, true));
+    var k = app.querySelector("#k");
+    k.appendChild(row("github-app.pem", a.pem, true));
+    var dl = document.createElement("button");
+    dl.textContent = "Download github-app.pem";
+    dl.onclick = function () {
+      var u = URL.createObjectURL(new Blob([a.pem], { type: "application/x-pem-file" }));
+      var l = document.createElement("a"); l.href = u; l.download = "github-app.pem"; l.click(); URL.revokeObjectURL(u);
+    };
+    k.appendChild(dl);
+    app.querySelector("#c").appendChild(row("For Claude", "app id " + a.id + ", slug " + a.slug + ", client id " + a.client_id + ", owner " + (a.owner && a.owner.login), false));
   }
   var api = params.get("api") || "https://mantis-k0ex.onrender.com";
   var site = location.origin;
