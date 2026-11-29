@@ -559,6 +559,8 @@ export interface Repository {
   clone_url: string;
   default_branch: string;
   private: boolean;
+  /** Set when the GitHub App (or a GitLab/Bitbucket token) covers the repository; null for read-only public repos. */
+  integration_id?: Uuid | null;
   status: RepoStatus;
   last_indexed_sha: string | null;
   last_indexed_at: Timestamp | null;
@@ -589,6 +591,38 @@ export interface RepositoryDetail extends Repository {
 export type ConnectRepoRequest =
   | { provider: "local"; path: string }
   | { provider: "github"; owner: string; name: string };
+
+/** GET /github/repos: the signed-in user's public repositories and those of their public organizations. */
+export interface GithubUserRepo {
+  owner: string;
+  name: string;
+  description?: string | null;
+  private: boolean;
+  fork: boolean;
+  language?: string | null;
+  stars?: number | null;
+  pushed_at?: Timestamp | null;
+  /** connected: in this organization · elsewhere: connected by another MANTIS account · available */
+  status: "connected" | "elsewhere" | "available";
+  repo_id?: Uuid | null;
+  /** GitHub page that installs the App with this repository preselected. */
+  install_url?: string | null;
+}
+
+export interface GithubUserReposResponse {
+  login: string;
+  repositories: GithubUserRepo[];
+}
+
+/** GET /repos/:id/github-pulls */
+export interface GithubOpenPull {
+  number: number;
+  title: string;
+  author?: string | null;
+  draft?: boolean | null;
+  updated_at?: Timestamp | null;
+  url?: string | null;
+}
 
 export type IndexRunStatus = "queued" | "running" | "succeeded" | "failed";
 

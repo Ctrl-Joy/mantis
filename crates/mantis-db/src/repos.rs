@@ -56,6 +56,10 @@ impl Db {
                 default_branch, external_id, private)
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
              ON CONFLICT (provider, owner, name) DO UPDATE SET
+                -- A read-only row (no integration) moves to the org of the installation
+                -- that now covers the repository: its owner, not whoever added it first.
+                org_id = CASE WHEN repositories.integration_id IS NULL AND EXCLUDED.integration_id IS NOT NULL
+                              THEN EXCLUDED.org_id ELSE repositories.org_id END,
                 integration_id = EXCLUDED.integration_id, clone_url = EXCLUDED.clone_url,
                 default_branch = EXCLUDED.default_branch, external_id = EXCLUDED.external_id,
                 private = EXCLUDED.private,

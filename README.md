@@ -71,6 +71,15 @@ comment saying why; `@mantis review` runs it once the limit allows. Repositories
 not cloned or indexed. Someone who installs the App before logging in to the dashboard joins the installation's
 organization on their first login.
 
+**Connecting repositories (Greptile-style).** After signing in with GitHub, *Connect repository → Your repositories*
+lists your repositories and those of your public organizations. **Install app** opens GitHub with that repository
+preselected (reviews then run on every pull request and are posted on GitHub); **Add read-only** indexes a public
+repository right away without installing anything, and *Any public repository* takes any `owner/name` or GitHub link.
+Read-only repositories get no webhooks: their *Pull requests* tab lists open PRs from GitHub with a **Review** button,
+and results stay in the dashboard. When the owner later installs the App, the repository moves to the owner's
+organization. `GITHUB_PUBLIC_TOKEN` (optional) raises GitHub's rate limit for read-only repositories;
+`MANTIS_MAX_PUBLIC_REPO_MB` (default 300) caps their size.
+
 Per-repo configuration: `mantis.json` or `.mantis/config.json` (camelCase `ReviewConfig` + `rules`), layered
 over org settings and repo settings from the UI.
 

@@ -52,6 +52,11 @@ pub struct GitHubSettings {
     pub client_secret: Secret,
     pub api_base: String,
     pub web_base: String,
+    /// `GITHUB_PUBLIC_TOKEN`: optional token for reading public repositories that
+    /// have no installation (read-only repos). Without it, GitHub's anonymous rate limit applies.
+    pub public_token: Secret,
+    /// `MANTIS_MAX_PUBLIC_REPO_MB`: largest public repository that may be added read-only.
+    pub max_public_repo_mb: u64,
 }
 
 /// GitLab (gitlab.com or self-managed). Tokens are per repository (stored encrypted).
@@ -238,6 +243,8 @@ impl AppConfig {
                 client_secret: Secret::new(var("GITHUB_CLIENT_SECRET").unwrap_or_default()),
                 api_base: var("GITHUB_API_URL").unwrap_or_else(|| "https://api.github.com".into()),
                 web_base: var("GITHUB_WEB_URL").unwrap_or_else(|| "https://github.com".into()),
+                public_token: Secret::new(var("GITHUB_PUBLIC_TOKEN").unwrap_or_default()),
+                max_public_repo_mb: parse_or::<u64>("MANTIS_MAX_PUBLIC_REPO_MB", 300)?,
             },
             gitlab: GitLabSettings {
                 url: var("GITLAB_URL").unwrap_or_else(|| "https://gitlab.com".into()).trim_end_matches('/').to_string(),
@@ -310,6 +317,8 @@ impl AppConfig {
                 client_secret: Secret::default(),
                 api_base: "http://127.0.0.1:9".into(),
                 web_base: "http://127.0.0.1:9".into(),
+                public_token: Secret::default(),
+                max_public_repo_mb: 300,
             },
             gitlab: GitLabSettings { url: "http://127.0.0.1:9".into(), webhook_secret: Secret::new("test-gitlab-token") },
             bitbucket: BitbucketSettings { api_url: "http://127.0.0.1:9/2.0".into(), webhook_secret: Secret::new("test-bitbucket-secret") },

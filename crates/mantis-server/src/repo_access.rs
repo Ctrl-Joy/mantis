@@ -92,22 +92,26 @@ pub async fn github_provider(state: &AppState, repo: &RepoRow) -> Result<mantis_
     if repo.provider != "github" {
         return Err(MantisError::Invalid(format!("{} is not a GitHub repository", repo.full_name())));
     }
-    let app = state.github_app.as_ref().ok_or_else(|| MantisError::Integration("GitHub App is not configured".into()))?;
-    let inst = installation_id(state, repo)
-        .await?
-        .ok_or_else(|| MantisError::Integration(format!("{} has no GitHub installation", repo.full_name())))?;
-    Ok(app.provider(inst))
+    match installation_id(state, repo).await? {
+        Some(inst) => {
+            let app = state.github_app.as_ref().ok_or_else(|| MantisError::Integration("GitHub App is not configured".into()))?;
+            Ok(app.provider(inst))
+        }
+        // A public repository added read-only (no installation): read public data only.
+        None if !repo.private => public_github(state),
+        None => Err(MantisError::Integration(format!("{} has no GitHub installation", repo.full_name()))),
+    }
+}
+
+/// Read-only GitHub client for public data (`GITHUB_PUBLIC_TOKEN`, or anonymous).
+pub fn public_github(state: &AppState) -> Result<mantis_integrations::GitHubProvider> {
+    let token = Some(state.cfg.github.public_token.expose().to_string());
+    mantis_integrations::GitHubProvider::public_reader(&state.cfg.github.api_base, token)
 }
 
 pub async fn scm_provider(state: &AppState, repo: &RepoRow) -> Result<Box<dyn ScmProvider>> {
     match repo.provider.as_str() {
-        "github" => {
-            let app = state.github_app.as_ref().ok_or_else(|| MantisError::Integration("GitHub App is not configured".into()))?;
-            let inst = installation_id(state, repo)
-                .await?
-                .ok_or_else(|| MantisError::Integration(format!("{} has no GitHub installation", repo.full_name())))?;
-            Ok(Box::new(app.provider(inst)))
-        }
+        "github" => Ok(Box::new(github_provider(state, repo).await?)),
         "gitlab" => Ok(Box::new(GitLabProvider::new(&state.cfg.gitlab.url, scm_token(state, repo).await?)?)),
         "bitbucket" => Ok(Box::new(BitbucketProvider::new(&state.cfg.bitbucket.api_url, scm_token(state, repo).await?)?)),
         other => Err(MantisError::Integration(format!("provider '{other}' has no SCM API"))),
@@ -117,7 +121,8 @@ pub async fn scm_provider(state: &AppState, repo: &RepoRow) -> Result<Box<dyn Sc
 /// Whether reviews of this repository can be posted back to its SCM.
 pub fn can_post(state: &AppState, repo: &RepoRow) -> bool {
     match repo.provider.as_str() {
-        "github" => state.github_app.is_some(),
+        // Read-only repositories (no installation) keep their reviews in the dashboard.
+        "github" => state.github_app.is_some() && repo.integration_id.is_some(),
         "gitlab" | "bitbucket" => repo.integration_id.is_some(),
         _ => false,
     }

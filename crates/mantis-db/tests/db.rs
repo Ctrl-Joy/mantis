@@ -758,3 +758,33 @@ async fn usage_counts_and_installer_orgs() {
 fn rand_u16() -> u16 {
     (Uuid::new_v4().as_u128() & 0xffff) as u16
 }
+
+#[tokio::test]
+async fn installation_takes_over_a_read_only_repo() {
+    let db = db().await;
+    let adder = db.create_org("Adder", &uniq("adder")).await.unwrap().id;
+    let owner_org = db.create_org("Owner", &uniq("owner")).await.unwrap().id;
+    let (owner, name) = (uniq("o"), uniq("r"));
+    let new = |org: Uuid, integration_id: Option<Uuid>| NewRepo {
+        org_id: org,
+        integration_id,
+        provider: "github".into(),
+        owner: owner.clone(),
+        name: name.clone(),
+        clone_url: "https://example.invalid/x.git".into(),
+        default_branch: "main".into(),
+        external_id: None,
+        private: false,
+    };
+    // Someone adds the public repository read-only.
+    let ro = db.create_repo(&new(adder, None)).await.unwrap();
+    assert_eq!(ro.org_id, adder);
+    // Its owner installs the App: the row moves to the installation's org.
+    let i = db.upsert_integration(owner_org, "github", &uniq("inst"), Some(&owner), "active", &serde_json::json!({})).await.unwrap();
+    let moved = db.upsert_repo(&new(owner_org, Some(i.id))).await.unwrap();
+    assert_eq!((moved.id, moved.org_id, moved.integration_id), (ro.id, owner_org, Some(i.id)));
+    // An installed repository never moves to another org.
+    let other = db.create_org("Other", &uniq("other")).await.unwrap().id;
+    let j = db.upsert_integration(other, "github", &uniq("inst"), Some(&owner), "active", &serde_json::json!({})).await.unwrap();
+    assert_eq!(db.upsert_repo(&new(other, Some(j.id))).await.unwrap().org_id, owner_org);
+}

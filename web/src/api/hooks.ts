@@ -17,6 +17,8 @@ import type {
   Health,
   IndexRun,
   IntegrationsResponse,
+  GithubOpenPull,
+  GithubUserReposResponse,
   Job,
   KnowledgeDoc,
   LearningResetResult,
@@ -134,11 +136,29 @@ export const useRepos = () => useQuery({ queryKey: qk.repos, queryFn: () => api.
 export const useRepo = (id: string) =>
   useQuery({ queryKey: qk.repo(id), queryFn: () => api.get<RepositoryDetail>(`/repos/${enc(id)}`), enabled: !!id });
 
+export const useGithubUserRepos = (enabled = true) =>
+  useQuery({ queryKey: ["github", "repos"], queryFn: () => api.get<GithubUserReposResponse>("/github/repos"), enabled, staleTime: 60_000 });
+
+export const useGithubPulls = (repoId: string, enabled = true) =>
+  useQuery({
+    queryKey: ["repos", repoId, "github-pulls"],
+    queryFn: () => api.get<{ read_only: boolean; pulls: GithubOpenPull[] }>(`/repos/${repoId}/github-pulls`),
+    enabled,
+  });
+
+export function useReviewPullNumber(repoId: string) {
+  const inv = useInvalidate();
+  return useMutation({
+    mutationFn: (number: number) => api.post<{ job: string }>(`/repos/${repoId}/pulls/review`, { number }),
+    onSuccess: () => inv(["pulls"]),
+  });
+}
+
 export function useConnectRepo() {
   const inv = useInvalidate();
   return useMutation({
     mutationFn: (b: ConnectRepoRequest) => api.post<Repository>("/repos", b),
-    onSuccess: () => inv(qk.repos, qk.integrations),
+    onSuccess: () => inv(qk.repos, qk.integrations, ["github", "repos"]),
   });
 }
 export function useDeleteRepo() {

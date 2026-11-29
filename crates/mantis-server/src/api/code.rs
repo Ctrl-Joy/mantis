@@ -84,14 +84,17 @@ pub async fn create_repo(
                 (Some(o), Some(n)) => (o, n),
                 _ => return Err(ApiError::invalid("`owner` and `name` are required for provider github")),
             };
-            let r =
-                state.db.find_repo("github", owner, name).await?.filter(|r| r.org_id == auth.org_id()).ok_or_else(|| {
-                    ApiError::invalid(format!("{owner}/{name} is not accessible: install the MANTIS GitHub App on it first"))
-                })?;
-            if r.status == "disabled" {
-                state.db.set_repo_status(r.id, "pending").await?;
+            match state.db.find_repo("github", owner, name).await? {
+                Some(r) if r.org_id == auth.org_id() => {
+                    if r.status == "disabled" {
+                        state.db.set_repo_status(r.id, "pending").await?;
+                    }
+                    r
+                }
+                Some(_) => return Err(ApiError::conflict(format!("{owner}/{name} is already connected by another MANTIS account"))),
+                // Not installed: add a public repository read-only.
+                None => add_public_github_repo(&state, &auth, owner, name).await?,
             }
-            r
         }
         "gitlab" | "bitbucket" => connect_token_repo(&state, &auth, &b).await?,
         other => return Err(ApiError::invalid(format!("unknown provider '{other}'"))),
@@ -99,6 +102,155 @@ pub async fn create_repo(
     let (job, _) = jobs::enqueue_index(&state, repo.id, None).await?;
     state.db.audit(Some(auth.org_id()), Some(auth.user.id), "repo.connect", Some(&repo.full_name()), None).await?;
     Ok((StatusCode::CREATED, Json(with(to_value(&repo), json!({"index_job": job.id})))))
+}
+
+/// Add a public GitHub repository without the App installed: MANTIS clones and
+/// indexes it, and reviews of its pull requests (by number) stay in the dashboard.
+/// Private repositories need the App, which is the only way to get access to them.
+async fn add_public_github_repo(state: &AppState, auth: &Auth, owner: &str, name: &str) -> ApiResult<RepoRow> {
+    crate::validation::scm_name(name).map_err(|e| ApiError::invalid(format!("field `name` {}", e.message.unwrap_or_default())))?;
+    let gh = repo_access::public_github(state)?;
+    let not_public = || {
+        ApiError::invalid(format!(
+            "{owner}/{name} was not found or is private. To connect a private repository, install the MANTIS GitHub App on it."
+        ))
+    };
+    let meta = gh.get_value(&format!("/repos/{owner}/{name}")).await.map_err(|e| match e {
+        MantisError::NotFound(_) | MantisError::Unauthorized(_) | MantisError::Forbidden(_) => not_public(),
+        other => ApiError(other),
+    })?;
+    if meta["private"].as_bool() != Some(false) {
+        return Err(not_public());
+    }
+    let size_mb = meta["size"].as_u64().unwrap_or(0) / 1024;
+    if size_mb > state.cfg.github.max_public_repo_mb {
+        return Err(ApiError::invalid(format!(
+            "{owner}/{name} is about {size_mb} MB, above this server's limit of {} MB for read-only repositories",
+            state.cfg.github.max_public_repo_mb
+        )));
+    }
+    // Canonical spelling from GitHub, so a later installation finds the same row.
+    let (owner, name) = match meta["full_name"].as_str().and_then(|f| f.split_once('/')) {
+        Some((o, n)) => (o.to_string(), n.to_string()),
+        None => (owner.to_string(), name.to_string()),
+    };
+    if let Some(r) = state.db.find_repo("github", &owner, &name).await? {
+        return if r.org_id == auth.org_id() {
+            Ok(r)
+        } else {
+            Err(ApiError::conflict(format!("{owner}/{name} is already connected by another MANTIS account")))
+        };
+    }
+    let clone_url =
+        meta["clone_url"].as_str().map(String::from).unwrap_or_else(|| format!("{}/{owner}/{name}.git", state.cfg.github.web_base));
+    Ok(state
+        .db
+        .create_repo(&NewRepo {
+            org_id: auth.org_id(),
+            integration_id: None,
+            provider: "github".into(),
+            owner,
+            name,
+            clone_url,
+            default_branch: meta["default_branch"].as_str().unwrap_or("main").to_string(),
+            external_id: meta["id"].as_i64().map(|i| i.to_string()),
+            private: false,
+        })
+        .await?)
+}
+
+/// The signed-in user's public GitHub repositories (and those of their public
+/// organizations), for the "Your repositories" list. Private repositories are
+/// listed through the App installations instead (see `/integrations`).
+pub async fn github_repos(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<Value>> {
+    let login = auth.user.login.clone();
+    if auth.user.github_id.is_none() {
+        return Ok(Json(json!({"login": login, "repositories": []})));
+    }
+    let gh = repo_access::public_github(&state)?;
+    let mut owners = vec![login.clone()];
+    if let Ok(orgs) = gh.get_value(&format!("/users/{login}/orgs?per_page=10")).await {
+        owners.extend(orgs.as_array().into_iter().flatten().filter_map(|o| o["login"].as_str().map(String::from)).take(5));
+    }
+    let slug = state.cfg.github.app_slug.clone();
+    let mut out = Vec::new();
+    for (i, owner) in owners.iter().enumerate() {
+        let path = if i == 0 {
+            format!("/users/{owner}/repos?type=owner&sort=pushed&per_page=100")
+        } else {
+            format!("/orgs/{owner}/repos?type=public&sort=pushed&per_page=50")
+        };
+        let Ok(list) = gh.get_value(&path).await else { continue };
+        for r in list.as_array().into_iter().flatten() {
+            let (Some(o), Some(n)) = (r["owner"]["login"].as_str(), r["name"].as_str()) else { continue };
+            let existing = state.db.find_repo("github", o, n).await?;
+            let status = match &existing {
+                Some(e) if e.org_id == auth.org_id() => "connected",
+                Some(_) => "elsewhere",
+                None => "available",
+            };
+            let install_url = slug.as_ref().map(|s| {
+                format!(
+                    "{}/apps/{s}/installations/new/permissions?suggested_target_id={}&repository_ids[]={}",
+                    state.cfg.github.web_base,
+                    r["owner"]["id"].as_i64().unwrap_or_default(),
+                    r["id"].as_i64().unwrap_or_default()
+                )
+            });
+            out.push(json!({
+                "owner": o, "name": n, "description": r["description"], "private": r["private"].as_bool().unwrap_or(false),
+                "fork": r["fork"].as_bool().unwrap_or(false), "language": r["language"], "stars": r["stargazers_count"],
+                "pushed_at": r["pushed_at"], "status": status, "repo_id": existing.filter(|e| e.org_id == auth.org_id()).map(|e| e.id),
+                "install_url": install_url,
+            }));
+        }
+    }
+    Ok(Json(json!({"login": login, "repositories": out})))
+}
+
+/// Open pull requests of a GitHub repository, read from GitHub (works for
+/// read-only repositories, which get no webhooks).
+pub async fn github_pulls(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
+    let repo = repo_for(&state, &auth, id).await?;
+    if repo.provider != "github" {
+        return Err(ApiError::invalid("only GitHub repositories list pull requests from GitHub"));
+    }
+    let gh = repo_access::github_provider(&state, &repo).await?;
+    let list =
+        gh.get_value(&format!("/repos/{}/{}/pulls?state=open&sort=updated&direction=desc&per_page=30", repo.owner, repo.name)).await?;
+    let pulls: Vec<Value> = list
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|p| {
+            json!({"number": p["number"], "title": p["title"], "author": p["user"]["login"], "draft": p["draft"],
+                   "updated_at": p["updated_at"], "url": p["html_url"]})
+        })
+        .collect();
+    Ok(Json(json!({"read_only": repo.integration_id.is_none(), "pulls": pulls})))
+}
+
+#[derive(Deserialize, Validate)]
+pub struct ReviewNumberBody {
+    #[validate(range(min = 1, max = 10_000_000))]
+    number: i32,
+}
+
+/// Review a pull request of this repository by number (fetched from GitHub).
+/// For read-only repositories this is the way to start a review.
+pub async fn review_pull_number(
+    State(state): State<AppState>,
+    auth: Auth,
+    Path(id): Path<Uuid>,
+    JsonBody(b): JsonBody<ReviewNumberBody>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    auth.require(Role::Member)?;
+    let repo = repo_for(&state, &auth, id).await?;
+    if repo.provider != "github" {
+        return Err(ApiError::invalid("reviews by pull request number are available for GitHub repositories"));
+    }
+    let (job, _) = jobs::enqueue_review_by_number(&state, repo.id, b.number, "manual", true).await?;
+    Ok((StatusCode::ACCEPTED, Json(json!({"job": job.id}))))
 }
 
 /// Connect a GitLab / Bitbucket repository with an access token: check the token
