@@ -1,0 +1,115 @@
+id = "ho-js-n-plus-one-001"
+language = "javascript"
+kind = "bug"
+title = "Include author display names in the comments API"
+description = "The comment thread UI had to make its own user lookups to show who wrote each comment. `GET /posts/:postId/comments` now returns `authorName` with every comment (\"deleted user\" when the account is gone)."
+
+[[files]]
+path = "server/db/users.js"
+base = '''
+const pool = require("./pool");
+
+async function findById(id) {
+  const { rows } = await pool.query(
+    "SELECT id, display_name AS \"displayName\", email FROM users WHERE id = $1",
+    [id],
+  );
+  return rows[0] || null;
+}
+
+async function findByIds(ids) {
+  if (ids.length === 0) return [];
+  const { rows } = await pool.query(
+    "SELECT id, display_name AS \"displayName\" FROM users WHERE id = ANY($1::bigint[])",
+    [ids],
+  );
+  return rows;
+}
+
+module.exports = { findById, findByIds };
+'''
+head = '''
+const pool = require("./pool");
+
+async function findById(id) {
+  const { rows } = await pool.query(
+    "SELECT id, display_name AS \"displayName\", email FROM users WHERE id = $1",
+    [id],
+  );
+  return rows[0] || null;
+}
+
+async function findByIds(ids) {
+  if (ids.length === 0) return [];
+  const { rows } = await pool.query(
+    "SELECT id, display_name AS \"displayName\" FROM users WHERE id = ANY($1::bigint[])",
+    [ids],
+  );
+  return rows;
+}
+
+module.exports = { findById, findByIds };
+'''
+
+[[files]]
+path = "server/routes/comments.js"
+base = '''
+const express = require("express");
+const comments = require("../db/comments");
+const { requireUser } = require("../middleware/auth");
+
+const router = express.Router();
+
+router.get("/posts/:postId/comments", requireUser, async (req, res, next) => {
+  try {
+    const list = await comments.listByPost(req.params.postId, { limit: 200 });
+    res.json(list.map((c) => ({
+      id: c.id,
+      body: c.body,
+      authorId: c.authorId,
+      createdAt: c.createdAt,
+    })));
+  } catch (err) {
+    next(err);
+  }
+});
+
+module.exports = router;
+'''
+head = '''
+const express = require("express");
+const comments = require("../db/comments");
+const users = require("../db/users");
+const { requireUser } = require("../middleware/auth");
+
+const router = express.Router();
+
+router.get("/posts/:postId/comments", requireUser, async (req, res, next) => {
+  try {
+    const list = await comments.listByPost(req.params.postId, { limit: 200 });
+    const result = [];
+    for (const c of list) {
+      const author = await users.findById(c.authorId);
+      result.push({
+        id: c.id,
+        body: c.body,
+        authorId: c.authorId,
+        authorName: author ? author.displayName : "deleted user",
+        createdAt: c.createdAt,
+      });
+    }
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+module.exports = router;
+'''
+
+[[bugs]]
+path = "server/routes/comments.js"
+line_contains = "const author = await users.findById(c.authorId);"
+categories = ["performance", "database"]
+severity = "medium"
+summary = "The handler issues one sequential `users.findById` query per comment (up to 200 round trips per request, N+1); `users.findByIds` already exists to load all authors in one query."

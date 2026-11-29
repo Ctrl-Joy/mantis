@@ -1,0 +1,83 @@
+id = "ho-ts-idor-wrong-scope-001"
+language = "typescript"
+kind = "bug"
+title = "Add invoice PDF download"
+description = "Workspace members can now download any of their workspace's invoices as a PDF from the billing page. Non-members get 403, unknown invoices 404. The PDF is rendered on demand and not cached."
+
+[[files]]
+path = "src/routes/invoices.ts"
+base = '''
+import { Router } from "express";
+import { db } from "../db";
+import { requireAuth } from "../middleware/auth";
+import { isWorkspaceMember } from "../workspaces/membership";
+
+export const invoicesRouter = Router();
+
+invoicesRouter.get("/workspaces/:workspaceId/invoices", requireAuth, async (req, res, next) => {
+  try {
+    const { workspaceId } = req.params;
+    if (!(await isWorkspaceMember(req.user!.id, workspaceId))) {
+      return res.status(403).json({ error: "forbidden" });
+    }
+    const invoices = await db.invoice.findMany({
+      where: { workspaceId },
+      orderBy: { issuedAt: "desc" },
+    });
+    res.json(invoices);
+  } catch (err) {
+    next(err);
+  }
+});
+'''
+head = '''
+import { Router } from "express";
+import { db } from "../db";
+import { requireAuth } from "../middleware/auth";
+import { renderInvoicePdf } from "../billing/pdf";
+import { isWorkspaceMember } from "../workspaces/membership";
+
+export const invoicesRouter = Router();
+
+invoicesRouter.get("/workspaces/:workspaceId/invoices", requireAuth, async (req, res, next) => {
+  try {
+    const { workspaceId } = req.params;
+    if (!(await isWorkspaceMember(req.user!.id, workspaceId))) {
+      return res.status(403).json({ error: "forbidden" });
+    }
+    const invoices = await db.invoice.findMany({
+      where: { workspaceId },
+      orderBy: { issuedAt: "desc" },
+    });
+    res.json(invoices);
+  } catch (err) {
+    next(err);
+  }
+});
+
+invoicesRouter.get("/workspaces/:workspaceId/invoices/:invoiceId/pdf", requireAuth, async (req, res, next) => {
+  try {
+    const { workspaceId, invoiceId } = req.params;
+    if (!(await isWorkspaceMember(req.user!.id, workspaceId))) {
+      return res.status(403).json({ error: "forbidden" });
+    }
+    const invoice = await db.invoice.findUnique({ where: { id: invoiceId } });
+    if (!invoice) {
+      return res.status(404).json({ error: "not found" });
+    }
+    const pdf = await renderInvoicePdf(invoice);
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `attachment; filename="invoice-${invoice.number}.pdf"`);
+    res.send(pdf);
+  } catch (err) {
+    next(err);
+  }
+});
+'''
+
+[[bugs]]
+path = "src/routes/invoices.ts"
+line_contains = "const invoice = await db.invoice.findUnique({ where: { id: invoiceId } });"
+categories = ["auth_z"]
+severity = "high"
+summary = "The membership check is on the workspace in the URL, but the invoice is loaded by id alone and never checked to belong to that workspace, so any user can download any workspace's invoice by putting their own workspace id in the path (IDOR)."

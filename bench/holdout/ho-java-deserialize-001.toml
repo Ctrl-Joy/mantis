@@ -1,0 +1,96 @@
+id = "ho-java-deserialize-001"
+language = "java"
+kind = "bug"
+title = "Keep onboarding wizard progress in a cookie"
+description = "Wizard progress lived in the HTTP session and was lost on every deploy. It is now kept client-side in a `wizard` cookie (URL-safe Base64), so users resume where they left off after a restart. Malformed cookies are ignored and the wizard starts over."
+
+[[files]]
+path = "src/main/java/com/acme/onboarding/WizardState.java"
+head = '''
+package com.acme.onboarding;
+
+import java.io.Serializable;
+import java.util.ArrayList;
+import java.util.List;
+
+public class WizardState implements Serializable {
+    private static final long serialVersionUID = 1L;
+
+    private int step;
+    private String companyName;
+    private final List<String> invitedEmails = new ArrayList<>();
+
+    public int getStep() {
+        return step;
+    }
+
+    public void setStep(int step) {
+        this.step = step;
+    }
+
+    public String getCompanyName() {
+        return companyName;
+    }
+
+    public void setCompanyName(String companyName) {
+        this.companyName = companyName;
+    }
+
+    public List<String> getInvitedEmails() {
+        return invitedEmails;
+    }
+}
+'''
+
+[[files]]
+path = "src/main/java/com/acme/onboarding/WizardCookie.java"
+head = '''
+package com.acme.onboarding;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
+import java.io.UncheckedIOException;
+import java.util.Base64;
+import java.util.Optional;
+
+public final class WizardCookie {
+    public static final String NAME = "wizard";
+
+    private WizardCookie() {}
+
+    public static String encode(WizardState state) {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (ObjectOutputStream out = new ObjectOutputStream(bytes)) {
+            out.writeObject(state);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes.toByteArray());
+    }
+
+    public static Optional<WizardState> decode(String value) {
+        if (value == null || value.isEmpty()) {
+            return Optional.empty();
+        }
+        try {
+            byte[] raw = Base64.getUrlDecoder().decode(value);
+            try (ObjectInputStream in = new ObjectInputStream(new ByteArrayInputStream(raw))) {
+                Object obj = in.readObject();
+                return obj instanceof WizardState s ? Optional.of(s) : Optional.empty();
+            }
+        } catch (IOException | ClassNotFoundException | IllegalArgumentException e) {
+            return Optional.empty();
+        }
+    }
+}
+'''
+
+[[bugs]]
+path = "src/main/java/com/acme/onboarding/WizardCookie.java"
+line_contains = "try (ObjectInputStream in = new ObjectInputStream(new ByteArrayInputStream(raw))) {"
+categories = ["injection", "insecure_config"]
+severity = "critical"
+summary = "A client-controlled cookie is fed to `ObjectInputStream.readObject()` with no class filter or signature, so an attacker can send a gadget-chain payload that executes code during deserialization (the `instanceof` check runs too late); the cookie should be a signed JSON document."

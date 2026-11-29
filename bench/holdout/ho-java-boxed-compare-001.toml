@@ -1,0 +1,198 @@
+id = "ho-java-boxed-compare-001"
+language = "java"
+kind = "bug"
+title = "Reject document updates based on a stale version"
+description = "Two editors saving the same document silently overwrote each other. Update requests now carry the `version` the client last read; if it no longer matches the stored version the service returns 409 so the client can reload. The stored version is incremented on every successful save."
+
+[[files]]
+path = "src/main/java/com/acme/docs/UpdateRequest.java"
+base = '''
+package com.acme.docs;
+
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+
+public record UpdateRequest(
+        @NotBlank @Size(max = 200) String title,
+        @Size(max = 1_000_000) String body) {
+
+    public UpdateRequest {
+        if (body == null) {
+            body = "";
+        }
+    }
+}
+'''
+head = '''
+package com.acme.docs;
+
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+
+public record UpdateRequest(
+        @NotBlank @Size(max = 200) String title,
+        @Size(max = 1_000_000) String body,
+        @NotNull Long version) {
+
+    public UpdateRequest {
+        if (body == null) {
+            body = "";
+        }
+    }
+}
+'''
+
+[[files]]
+path = "src/main/java/com/acme/docs/Document.java"
+base = '''
+package com.acme.docs;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.Id;
+import java.time.Instant;
+
+@Entity
+public class Document {
+    @Id
+    private Long id;
+
+    @Column(nullable = false, length = 200)
+    private String title;
+
+    @Column(nullable = false, columnDefinition = "text")
+    private String body;
+
+    @Column(name = "updated_at", nullable = false)
+    private Instant updatedAt;
+
+    public Long getId() { return id; }
+
+    public String getTitle() { return title; }
+
+    public void setTitle(String title) { this.title = title; }
+
+    public String getBody() { return body; }
+
+    public void setBody(String body) { this.body = body; }
+
+    public Instant getUpdatedAt() { return updatedAt; }
+
+    public void setUpdatedAt(Instant updatedAt) { this.updatedAt = updatedAt; }
+}
+'''
+head = '''
+package com.acme.docs;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.Id;
+import java.time.Instant;
+
+@Entity
+public class Document {
+    @Id
+    private Long id;
+
+    @Column(nullable = false, length = 200)
+    private String title;
+
+    @Column(nullable = false, columnDefinition = "text")
+    private String body;
+
+    @Column(name = "updated_at", nullable = false)
+    private Instant updatedAt;
+
+    @Column(nullable = false)
+    private Long version = 0L;
+
+    public Long getId() { return id; }
+
+    public String getTitle() { return title; }
+
+    public void setTitle(String title) { this.title = title; }
+
+    public String getBody() { return body; }
+
+    public void setBody(String body) { this.body = body; }
+
+    public Instant getUpdatedAt() { return updatedAt; }
+
+    public void setUpdatedAt(Instant updatedAt) { this.updatedAt = updatedAt; }
+
+    public Long getVersion() { return version; }
+
+    public void setVersion(Long version) { this.version = version; }
+}
+'''
+
+[[files]]
+path = "src/main/java/com/acme/docs/DocumentService.java"
+base = '''
+package com.acme.docs;
+
+import java.time.Clock;
+import java.time.Instant;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+public class DocumentService {
+    private final DocumentRepository repo;
+    private final Clock clock;
+
+    public DocumentService(DocumentRepository repo, Clock clock) {
+        this.repo = repo;
+        this.clock = clock;
+    }
+
+    @Transactional
+    public Document update(long id, UpdateRequest req) {
+        Document current = repo.findById(id).orElseThrow(() -> new DocumentNotFoundException(id));
+        current.setTitle(req.title());
+        current.setBody(req.body());
+        current.setUpdatedAt(Instant.now(clock));
+        return repo.save(current);
+    }
+}
+'''
+head = '''
+package com.acme.docs;
+
+import java.time.Clock;
+import java.time.Instant;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+public class DocumentService {
+    private final DocumentRepository repo;
+    private final Clock clock;
+
+    public DocumentService(DocumentRepository repo, Clock clock) {
+        this.repo = repo;
+        this.clock = clock;
+    }
+
+    @Transactional
+    public Document update(long id, UpdateRequest req) {
+        Document current = repo.findByIdForUpdate(id).orElseThrow(() -> new DocumentNotFoundException(id));
+        if (current.getVersion() != req.version()) {
+            throw new StaleDocumentException(id, current.getVersion());
+        }
+        current.setTitle(req.title());
+        current.setBody(req.body());
+        current.setVersion(current.getVersion() + 1);
+        current.setUpdatedAt(Instant.now(clock));
+        return repo.save(current);
+    }
+}
+'''
+
+[[bugs]]
+path = "src/main/java/com/acme/docs/DocumentService.java"
+line_contains = "if (current.getVersion() != req.version()) {"
+categories = ["logic_error", "edge_case"]
+severity = "medium"
+summary = "Both sides are `Long` objects, so `!=` compares references; it happens to work while versions are in the Integer cache (-128..127), but once a document passes version 127 every save is rejected as stale (409). It needs `Objects.equals` or `longValue()`."

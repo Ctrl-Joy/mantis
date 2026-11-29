@@ -1,0 +1,49 @@
+id = "ho-ts-check-then-act-001"
+language = "typescript"
+kind = "bug"
+title = "Allow paying with gift card balance at checkout"
+description = "Customers can apply a gift card code at checkout. `redeemGiftCard` checks the card has enough balance, deducts the amount and records a redemption linked to the order so refunds can restore it."
+
+[[files]]
+path = "src/giftcards/redeem.ts"
+head = '''
+import { db } from "../db";
+
+export class GiftCardError extends Error {}
+
+export interface Redemption {
+  id: string;
+  cardCode: string;
+  orderId: string;
+  amountCents: number;
+}
+
+export async function redeemGiftCard(
+  cardCode: string,
+  amountCents: number,
+  orderId: string,
+): Promise<Redemption> {
+  if (!Number.isInteger(amountCents) || amountCents <= 0) {
+    throw new GiftCardError("amount must be a positive whole number of cents");
+  }
+  const card = await db.giftCard.findUnique({ where: { code: cardCode } });
+  if (!card || card.disabledAt !== null) {
+    throw new GiftCardError("gift card not found");
+  }
+  if (card.balanceCents < amountCents) {
+    throw new GiftCardError("insufficient gift card balance");
+  }
+  await db.giftCard.update({
+    where: { code: cardCode },
+    data: { balanceCents: card.balanceCents - amountCents },
+  });
+  return db.redemption.create({ data: { cardCode, orderId, amountCents } });
+}
+'''
+
+[[bugs]]
+path = "src/giftcards/redeem.ts"
+line_contains = "data: { balanceCents: card.balanceCents - amountCents },"
+categories = ["concurrency", "database", "state_management"]
+severity = "high"
+summary = "The balance is read, checked and then written back as an absolute value outside a transaction, so two concurrent redemptions both pass the check and both succeed while only one deduction sticks (lost update): a card can be spent several times over. It needs an atomic conditional decrement or a locked transaction."

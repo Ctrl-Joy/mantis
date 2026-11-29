@@ -1,0 +1,89 @@
+id = "ho-py-clean-slug-tests-001"
+language = "python"
+kind = "clean"
+title = "Transliterate accented titles in slugs and add tests for text helpers"
+description = "Titles like \"Crème brûlée\" lost their accented letters entirely (`cr-me-br-l-e`). `slugify` now decomposes accented characters to ASCII first and no longer leaves a trailing dash when truncating. Adds the first tests for `slugify` and `reading_time`."
+
+[[files]]
+path = "blog/text.py"
+base = '''
+import math
+import re
+
+_NON_WORD = re.compile(r"[^a-z0-9]+")
+WORDS_PER_MINUTE = 200
+
+
+def slugify(title: str, max_length: int = 60) -> str:
+    """Turn a post title into a URL slug."""
+    slug = _NON_WORD.sub("-", title.lower()).strip("-")
+    return slug[:max_length]
+
+
+def reading_time(text: str) -> int:
+    """Estimated reading time in whole minutes, at least 1."""
+    words = len(text.split())
+    return max(1, math.ceil(words / WORDS_PER_MINUTE))
+'''
+head = '''
+import math
+import re
+import unicodedata
+
+_NON_WORD = re.compile(r"[^a-z0-9]+")
+WORDS_PER_MINUTE = 200
+
+
+def slugify(title: str, max_length: int = 60) -> str:
+    """Turn a post title into an ASCII URL slug of at most ``max_length`` characters."""
+    ascii_title = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode("ascii")
+    slug = _NON_WORD.sub("-", ascii_title.lower()).strip("-")
+    return slug[:max_length].rstrip("-")
+
+
+def reading_time(text: str) -> int:
+    """Estimated reading time in whole minutes, at least 1."""
+    words = len(text.split())
+    return max(1, math.ceil(words / WORDS_PER_MINUTE))
+'''
+
+[[files]]
+path = "tests/test_text.py"
+head = '''
+import pytest
+
+from blog.text import reading_time, slugify
+
+
+@pytest.mark.parametrize(
+    "title, expected",
+    [
+        ("Hello, World!", "hello-world"),
+        ("  Leading and trailing  ", "leading-and-trailing"),
+        ("Crème brûlée recipes", "creme-brulee-recipes"),
+        ("Ünïcödé & ASCII", "unicode-ascii"),
+        ("C++ vs. Rust (2026)", "c-vs-rust-2026"),
+        ("!!!", ""),
+        ("", ""),
+    ],
+)
+def test_slugify(title, expected):
+    assert slugify(title) == expected
+
+
+def test_slugify_truncates_without_trailing_dash():
+    title = "a" * 59 + " bcd"
+    assert slugify(title) == "a" * 59
+    assert len(slugify("word " * 40)) <= 60
+
+
+def test_slugify_respects_custom_length():
+    assert slugify("one two three", max_length=7) == "one-two"
+
+
+def test_reading_time_rounds_up_and_has_a_minimum():
+    assert reading_time("") == 1
+    assert reading_time("word " * 200) == 1
+    assert reading_time("word " * 201) == 2
+    assert reading_time("word " * 450) == 3
+'''

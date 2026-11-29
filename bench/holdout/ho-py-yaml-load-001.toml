@@ -1,0 +1,76 @@
+id = "ho-py-yaml-load-001"
+language = "python"
+kind = "bug"
+title = "Accept YAML pipeline definitions on import"
+description = "Most users keep pipeline definitions in YAML next to their code. The import endpoint now accepts `application/yaml` (and the common aliases) as well as JSON, and rejects documents that are not a mapping before validation."
+
+[[files]]
+path = "app/pipelines.py"
+base = '''
+import json
+
+from flask import Blueprint, abort, g, jsonify, request
+
+from app.models import Pipeline, db
+from app.validation import validate_pipeline
+
+bp = Blueprint("pipelines", __name__)
+
+
+@bp.post("/pipelines/import")
+def import_pipeline():
+    try:
+        spec = json.loads(request.get_data())
+    except ValueError:
+        abort(400, "pipeline definition is not valid JSON")
+    errors = validate_pipeline(spec)
+    if errors:
+        return jsonify({"errors": errors}), 422
+    pipeline = Pipeline(owner_id=g.user.id, name=spec["name"], spec=spec)
+    db.session.add(pipeline)
+    db.session.commit()
+    return jsonify({"id": pipeline.id}), 201
+'''
+head = '''
+import json
+
+import yaml
+from flask import Blueprint, abort, g, jsonify, request
+
+from app.models import Pipeline, db
+from app.validation import validate_pipeline
+
+bp = Blueprint("pipelines", __name__)
+
+YAML_TYPES = {"application/yaml", "application/x-yaml", "text/yaml"}
+
+
+def _parse_definition(body: bytes, content_type: str):
+    if content_type in YAML_TYPES:
+        return yaml.load(body, Loader=yaml.Loader)
+    return json.loads(body)
+
+
+@bp.post("/pipelines/import")
+def import_pipeline():
+    try:
+        spec = _parse_definition(request.get_data(), request.mimetype)
+    except (ValueError, yaml.YAMLError):
+        abort(400, "pipeline definition could not be parsed")
+    if not isinstance(spec, dict):
+        abort(400, "pipeline definition must be a mapping")
+    errors = validate_pipeline(spec)
+    if errors:
+        return jsonify({"errors": errors}), 422
+    pipeline = Pipeline(owner_id=g.user.id, name=spec["name"], spec=spec)
+    db.session.add(pipeline)
+    db.session.commit()
+    return jsonify({"id": pipeline.id}), 201
+'''
+
+[[bugs]]
+path = "app/pipelines.py"
+line_contains = "return yaml.load(body, Loader=yaml.Loader)"
+categories = ["injection", "insecure_config"]
+severity = "critical"
+summary = "Request bodies are parsed with PyYAML's full `yaml.Loader`, which constructs arbitrary Python objects (`!!python/object/apply`), giving any authenticated user remote code execution; `yaml.safe_load` is required."

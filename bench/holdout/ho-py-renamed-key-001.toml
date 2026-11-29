@@ -1,0 +1,139 @@
+id = "ho-py-renamed-key-001"
+language = "python"
+kind = "bug"
+title = "Make invoice amount units explicit; digest shows only unpaid invoices"
+description = "The invoice payload field `amount` is renamed to `total_cents` so the unit is obvious to API consumers, and the CSV export column follows. The weekly digest email now totals only the invoices that are still unpaid and reports how many there are."
+
+[[files]]
+path = "billing/serializers.py"
+base = '''
+from billing.models import Invoice
+
+
+def invoice_to_dict(inv: Invoice) -> dict:
+    return {
+        "id": inv.id,
+        "number": inv.number,
+        "customer": inv.customer.name,
+        "amount": inv.total_cents,
+        "paid": inv.paid_at is not None,
+        "issued": inv.issued_on.isoformat(),
+    }
+
+
+def invoices_to_list(invoices) -> list[dict]:
+    return [invoice_to_dict(i) for i in invoices]
+'''
+head = '''
+from billing.models import Invoice
+
+
+def invoice_to_dict(inv: Invoice) -> dict:
+    return {
+        "id": inv.id,
+        "number": inv.number,
+        "customer": inv.customer.name,
+        "total_cents": inv.total_cents,
+        "paid": inv.paid_at is not None,
+        "issued": inv.issued_on.isoformat(),
+    }
+
+
+def invoices_to_list(invoices) -> list[dict]:
+    return [invoice_to_dict(i) for i in invoices]
+'''
+
+[[files]]
+path = "billing/csv_export.py"
+base = '''
+import csv
+import io
+
+from billing.serializers import invoices_to_list
+
+COLUMNS = ["number", "customer", "amount", "paid", "issued"]
+
+
+def export_invoices(invoices) -> str:
+    buf = io.StringIO()
+    writer = csv.DictWriter(buf, fieldnames=COLUMNS, extrasaction="ignore")
+    writer.writeheader()
+    for row in invoices_to_list(invoices):
+        writer.writerow(row)
+    return buf.getvalue()
+'''
+head = '''
+import csv
+import io
+
+from billing.serializers import invoices_to_list
+
+COLUMNS = ["number", "customer", "total_cents", "paid", "issued"]
+
+
+def export_invoices(invoices) -> str:
+    buf = io.StringIO()
+    writer = csv.DictWriter(buf, fieldnames=COLUMNS, extrasaction="ignore")
+    writer.writeheader()
+    for row in invoices_to_list(invoices):
+        writer.writerow(row)
+    return buf.getvalue()
+'''
+
+[[files]]
+path = "notifications/digest.py"
+base = '''
+from billing.serializers import invoices_to_list
+from notifications.mailer import send_template
+
+
+def format_cents(cents: int) -> str:
+    return f"{cents / 100:,.2f}"
+
+
+def send_weekly_digest(account) -> None:
+    invoices = invoices_to_list(account.invoices_issued_this_week())
+    if not invoices:
+        return
+    outstanding = sum(inv["amount"] for inv in invoices)
+    send_template(
+        to=account.billing_email,
+        template="weekly_digest",
+        context={
+            "count": len(invoices),
+            "outstanding": format_cents(outstanding),
+        },
+    )
+'''
+head = '''
+from billing.serializers import invoices_to_list
+from notifications.mailer import send_template
+
+
+def format_cents(cents: int) -> str:
+    return f"{cents / 100:,.2f}"
+
+
+def send_weekly_digest(account) -> None:
+    invoices = invoices_to_list(account.invoices_issued_this_week())
+    if not invoices:
+        return
+    unpaid = [inv for inv in invoices if not inv["paid"]]
+    outstanding = sum(inv["amount"] for inv in unpaid)
+    send_template(
+        to=account.billing_email,
+        template="weekly_digest",
+        context={
+            "count": len(invoices),
+            "unpaid_count": len(unpaid),
+            "outstanding": format_cents(outstanding),
+        },
+    )
+'''
+
+[[bugs]]
+path = "notifications/digest.py"
+line_contains = "outstanding = sum(inv[\"amount\"] for inv in unpaid)"
+categories = ["api_contract", "regression", "error_handling"]
+severity = "medium"
+summary = "The serializer renamed `amount` to `total_cents`, but the digest still reads `inv[\"amount\"]`, so every digest for an account with an unpaid invoice raises KeyError and the weekly email is never sent."
