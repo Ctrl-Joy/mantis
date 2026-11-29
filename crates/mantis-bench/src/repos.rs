@@ -21,7 +21,8 @@ pub fn opaque(case_id: &str) -> String {
 /// Environment variables through which a caller's git configuration could
 /// reach the bench's git commands (`GIT_CONFIG_COUNT` and its numbered
 /// `GIT_CONFIG_KEY_n` / `GIT_CONFIG_VALUE_n`, `-c` style `GIT_CONFIG_PARAMETERS`,
-/// an explicit `GIT_CONFIG` file, ...).
+/// an explicit `GIT_CONFIG` file, ...) or redirect where the repository lives
+/// (`GIT_DIR`, `GIT_OBJECT_DIRECTORY`, `GIT_COMMON_DIR`, ...).
 fn inherited_git_config_vars() -> Vec<std::ffi::OsString> {
     std::env::vars_os()
         .map(|(k, _)| k)
@@ -35,6 +36,12 @@ fn inherited_git_config_vars() -> Vec<std::ffi::OsString> {
                 || k == "GIT_DIR"
                 || k == "GIT_WORK_TREE"
                 || k == "GIT_INDEX_FILE"
+                || k == "GIT_OBJECT_DIRECTORY"
+                || k == "GIT_ALTERNATE_OBJECT_DIRECTORIES"
+                || k == "GIT_COMMON_DIR"
+                || k == "GIT_NAMESPACE"
+                || k == "GIT_CEILING_DIRECTORIES"
+                || k == "GIT_DISCOVERY_ACROSS_FILESYSTEM"
         })
         .collect()
 }
@@ -130,5 +137,36 @@ mod tests {
         for k in ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"] {
             std::env::remove_var(k);
         }
+    }
+
+    #[test]
+    fn repository_location_overrides_from_the_caller_are_not_inherited() {
+        // With GIT_OBJECT_DIRECTORY inherited, git would write the bench repo's
+        // objects into this directory, leaving a repo nobody else can read.
+        let elsewhere = tempfile::tempdir().unwrap();
+        std::env::set_var("GIT_OBJECT_DIRECTORY", elsewhere.path());
+        std::env::set_var("GIT_COMMON_DIR", elsewhere.path());
+        let vars: Vec<String> = inherited_git_config_vars().into_iter().map(|k| k.to_string_lossy().into_owned()).collect();
+        for k in ["GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR"] {
+            assert!(vars.iter().any(|v| v == k), "{k} must be cleared: {vars:?}");
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        git(tmp.path(), &["init", "-q", "-b", "main"]).unwrap();
+        std::fs::write(tmp.path().join("a.txt"), "a\n").unwrap();
+        git(tmp.path(), &["add", "-A"]).unwrap();
+        git(tmp.path(), &["commit", "-qm", "base"]).unwrap();
+        std::env::remove_var("GIT_OBJECT_DIRECTORY");
+        std::env::remove_var("GIT_COMMON_DIR");
+        // The repo is self-contained: its own object store has the commit and
+        // nothing was written to the redirected directory.
+        assert!(std::fs::read_dir(tmp.path().join(".git/objects")).unwrap().count() > 2, "objects live in the repo");
+        assert_eq!(std::fs::read_dir(elsewhere.path()).unwrap().count(), 0, "nothing written elsewhere");
+        let out = Command::new("git")
+            .args(["-C", &tmp.path().to_string_lossy(), "--git-dir", &tmp.path().join(".git").to_string_lossy(), "cat-file", "-t", "HEAD"])
+            .env_remove("GIT_OBJECT_DIRECTORY")
+            .env_remove("GIT_COMMON_DIR")
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "commit");
     }
 }

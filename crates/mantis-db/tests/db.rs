@@ -488,6 +488,35 @@ async fn rules_webhooks_tasks_testruns() {
         .unwrap();
     assert!(fresh3 && j3.id != j1.id, "the step that had not run yet does run");
 
+    // Two attempts of one delivery recording the same new step at once (a
+    // redelivery racing an original that resumed): the delivery row lock makes
+    // them take turns, so exactly one inserts and the other gets that job back
+    // instead of a duplicate-key error.
+    let job4 = mantis_db::jobs::NewJob::new("post_review", serde_json::json!({"y": 1}));
+    let (a, b) = tokio::join!(db.enqueue_for_delivery(&s, "2:post_review", &job4), db.enqueue_for_delivery(&s, "2:post_review", &job4));
+    let (a, b) = (a.expect("first attempt"), b.expect("second attempt"));
+    assert_eq!(a.0.id, b.0.id, "both attempts see the same job");
+    assert!(a.1 ^ b.1, "exactly one attempt inserted it");
+
+    // `@mantis remember` is a delivery effect too: a redelivery reuses the rule.
+    let new_rule = NewRule {
+        org_id: repo.org_id,
+        repo_id: Some(repo.id),
+        text: "prefer explicit error types".into(),
+        scope: vec![],
+        severity: Severity::Medium,
+        enabled: true,
+        origin: "learned".into(),
+        created_by: None,
+    };
+    let (r1, made1) = db.create_rule_for_delivery(&s, "3:rule", &new_rule).await.unwrap();
+    let (r2, made2) = db.create_rule_for_delivery(&s, "3:rule", &new_rule).await.unwrap();
+    assert!(made1 && !made2, "the rule is created once");
+    assert_eq!(r1.id, r2.id);
+    let same_text =
+        db.list_rules(repo.org_id, Some(repo.id)).await.unwrap().into_iter().filter(|r| r.text == "prefer explicit error types").count();
+    assert_eq!(same_text, 1, "a redelivery does not add a second rule");
+
     let pr = pr(&db, repo.id).await;
     let rv = db.create_review(pr.id, repo.id, "h", "b", "api").await.unwrap();
     let task = AgentTask {

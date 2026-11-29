@@ -118,8 +118,9 @@ impl Db {
     pub async fn enqueue_for_delivery(&self, delivery_id: &str, effect: &str, j: &crate::jobs::NewJob) -> Result<(crate::jobs::Job, bool)> {
         use crate::jobs::Job;
         let mut tx = self.pool.begin().await.map_err(db_err)?;
+        lock_delivery(&mut tx, delivery_id).await?;
         let done: Option<uuid::Uuid> =
-            sqlx::query_scalar("SELECT job_id FROM webhook_effects WHERE delivery_id=$1 AND effect=$2 FOR UPDATE")
+            sqlx::query_scalar("SELECT job_id FROM webhook_effects WHERE delivery_id=$1 AND effect=$2 AND job_id IS NOT NULL")
                 .bind(delivery_id)
                 .bind(effect)
                 .fetch_optional(&mut *tx)
@@ -174,4 +175,75 @@ impl Db {
         tx.commit().await.map_err(db_err)?;
         Ok((job, fresh))
     }
+
+    /// Create rule `r` as effect `effect` of webhook delivery `delivery_id`,
+    /// once: if that delivery already created it (an earlier attempt that
+    /// failed later on), returns that rule and `false` instead. The rule and
+    /// the effect record are written in one transaction.
+    pub async fn create_rule_for_delivery(&self, delivery_id: &str, effect: &str, r: &crate::rules::NewRule) -> Result<(RuleRow, bool)> {
+        if r.text.trim().is_empty() {
+            return Err(mantis_core::MantisError::Invalid("rule text must not be empty".into()));
+        }
+        let mut tx = self.pool.begin().await.map_err(db_err)?;
+        lock_delivery(&mut tx, delivery_id).await?;
+        let done: Option<Option<uuid::Uuid>> = sqlx::query_scalar("SELECT rule_id FROM webhook_effects WHERE delivery_id=$1 AND effect=$2")
+            .bind(delivery_id)
+            .bind(effect)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(db_err)?;
+        if let Some(rule_id) = done {
+            let rule = match rule_id {
+                Some(id) => sqlx::query_as::<_, RuleRow>("SELECT * FROM rules WHERE id=$1")
+                    .bind(id)
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .map_err(db_err)?,
+                None => None,
+            };
+            tx.commit().await.map_err(db_err)?;
+            // `None`: the rule was created and later deleted; don't bring it back.
+            return rule
+                .map(|r| (r, false))
+                .ok_or_else(|| mantis_core::MantisError::Conflict(format!("effect {effect} of delivery {delivery_id} already ran")));
+        }
+        let rule = sqlx::query_as::<_, RuleRow>(
+            "INSERT INTO rules (id, org_id, repo_id, text, scope, severity, enabled, origin, created_by)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *",
+        )
+        .bind(uuid::Uuid::new_v4())
+        .bind(r.org_id)
+        .bind(r.repo_id)
+        .bind(r.text.trim())
+        .bind(&r.scope)
+        .bind(crate::enum_str(&r.severity))
+        .bind(r.enabled)
+        .bind(&r.origin)
+        .bind(r.created_by)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(db_err)?;
+        sqlx::query("INSERT INTO webhook_effects (delivery_id, effect, rule_id) VALUES ($1,$2,$3)")
+            .bind(delivery_id)
+            .bind(effect)
+            .bind(rule.id)
+            .execute(&mut *tx)
+            .await
+            .map_err(db_err)?;
+        tx.commit().await.map_err(db_err)?;
+        Ok((rule, true))
+    }
+}
+
+/// Lock the delivery's row for the rest of the transaction, so two attempts of
+/// the same delivery (a redelivery racing an original that resumed) record each
+/// effect one after the other: the second sees the first's effect instead of
+/// failing on its primary key.
+async fn lock_delivery(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, delivery_id: &str) -> Result<()> {
+    sqlx::query("SELECT 1 FROM webhook_deliveries WHERE delivery_id=$1 FOR UPDATE")
+        .bind(delivery_id)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(db_err)?;
+    Ok(())
 }

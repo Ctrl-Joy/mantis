@@ -102,6 +102,13 @@ pub async fn for_delivery<F: std::future::Future>(delivery_id: &str, f: F) -> F:
     DELIVERY.scope(DeliveryScope { id: delivery_id.to_string(), next: Default::default() }, f).await
 }
 
+/// Inside [`for_delivery`], claim the next delivery step for a non-job effect
+/// (e.g. a rule): returns the delivery id and the effect key `<n>:<kind>`.
+/// Outside a delivery, `None`.
+pub fn delivery_step(kind: &str) -> Option<(String, String)> {
+    DELIVERY.try_with(|d| (d.id.clone(), format!("{}:{kind}", d.next.fetch_add(1, std::sync::atomic::Ordering::SeqCst)))).ok()
+}
+
 /// Persist a job (Postgres is the queue of record) and wake idle workers.
 /// Inside [`for_delivery`], the job is enqueued at most once per delivery step.
 pub async fn enqueue(state: &AppState, job: &NewJob) -> Result<(Job, bool)> {
