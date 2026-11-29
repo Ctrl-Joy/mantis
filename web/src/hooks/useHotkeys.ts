@@ -14,7 +14,7 @@ export function useHotkeys(map: Record<string, (e: KeyboardEvent) => void>, enab
     if (!enabled) return;
     const fn = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || isTypingTarget(e.target)) return;
-      if (document.querySelector("[role=dialog]")) return;
+      if (document.querySelector("[role=dialog], [role=menu]")) return;
       const h = ref.current[e.key];
       if (h) {
         e.preventDefault();

@@ -45,4 +45,13 @@ describe("pull workspace store", () => {
     localStorage.setItem(DIFF_MODE_KEY, "weird");
     expect(createPullWorkspaceStore().getState().diffMode).toBe("unified");
   });
+
+  it("tracks which finding's Fix menu a deep link should open", () => {
+    const s = createPullWorkspaceStore();
+    expect(s.getState().fixMenuFor).toBeNull();
+    s.getState().setFixMenuFor("f1");
+    expect(s.getState().fixMenuFor).toBe("f1");
+    s.getState().setFixMenuFor(null);
+    expect(s.getState().fixMenuFor).toBeNull();
+  });
 });

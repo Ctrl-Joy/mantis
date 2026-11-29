@@ -4,6 +4,8 @@ import { usePulls, useRepos } from "@/api/hooks";
 import { MergeScoreBadge, SeverityCounts, StatusPill, TimeAgo } from "@/components/domain";
 import { Badge, ButtonLink, EmptyState, ErrorState, Page, PageHeader, Panel, Select, SkeletonRows } from "@/components/ui";
 import { isMockProvider } from "@/lib/severity";
+import { PrSizeBadge } from "@/components/PrSize";
+import { estimateFromCounts } from "@/lib/prSize";
 
 export function PullsPage() {
   const [params, setParams] = useSearchParams();
@@ -59,6 +61,7 @@ export function PullsPage() {
                   <th>Title</th>
                   <th className="w-16">#</th>
                   <th className="w-32">Author</th>
+                  <th className="w-40">Size</th>
                   <th className="w-20">Score</th>
                   <th className="w-44">Findings</th>
                   <th className="w-32">Last review</th>
@@ -83,6 +86,7 @@ export function PullsPage() {
                       </td>
                       <td className="font-mono text-xs text-fg-muted">#{p.number}</td>
                       <td className="truncate text-xs">{p.author}</td>
+                      <td>{r?.size_report ? <PrSizeBadge report={r.size_report} /> : <PrSizeBadge report={estimateFromCounts(p.additions, p.deletions, p.changed_files)} estimated />}</td>
                       <td>{r ? <MergeScoreBadge score={r.merge_score} size="sm" /> : <span className="text-xs text-fg-subtle">—</span>}</td>
                       <td>{r ? <SeverityCounts counts={r.finding_counts} /> : <span className="text-xs text-fg-subtle">—</span>}</td>
                       <td>{r ? <StatusPill status={r.status} /> : <span className="text-xs text-fg-subtle">not reviewed</span>}</td>

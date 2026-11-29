@@ -1,4 +1,4 @@
-import { Pencil, Plus, Scale, Trash2 } from "lucide-react";
+import { Brain, Pencil, Plus, Scale, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useCreateRule, useDeleteRule, useRepos, useRules, useUpdateRule } from "@/api/hooks";
@@ -13,7 +13,7 @@ const ORIGIN_TIP: Record<string, string> = {
   user: "Created in the dashboard",
   config_file: "From mantis.json / .mantis/config.json in the repository",
   instruction_file: "Extracted from an instruction file (AGENTS.md, CLAUDE.md, …)",
-  learned: "Learned from team feedback on past reviews",
+  learned: "Learned: recorded from an “@mantis remember …” comment on a pull request",
 };
 
 export function RulesPage() {
@@ -35,7 +35,7 @@ export function RulesPage() {
     <>
       <PageHeader
         title="Rules"
-        subtitle="Natural-language review rules enforced by the Code Quality agent, scoped by glob"
+        subtitle={<>Natural-language review rules enforced by the Code Quality agent, scoped by glob. Comment <code className="font-mono">@mantis remember …</code> on a pull request to add a learned rule.</>}
         actions={<Button variant="primary" icon={<Plus className="h-4 w-4" />} onClick={() => setEditing("new")}>New rule</Button>}
       />
       <Page>
@@ -86,7 +86,15 @@ export function RulesPage() {
                     </td>
                     <td><SeverityBadge severity={r.severity} /></td>
                     <td className="text-xs">{r.repo_id ? <span className="font-mono">{repoName(r.repo_id)}</span> : <Badge tone="neutral">Org-wide</Badge>}</td>
-                    <td><Tooltip content={ORIGIN_TIP[r.origin] ?? r.origin}><span className="text-xs text-fg-muted">{r.origin.replace(/_/g, " ")}</span></Tooltip></td>
+                    <td>
+                      <Tooltip content={ORIGIN_TIP[r.origin] ?? r.origin}>
+                        {r.origin === "learned" ? (
+                          <span tabIndex={0}><Badge tone="accent"><Brain className="h-3 w-3" />learned</Badge></span>
+                        ) : (
+                          <span className="text-xs text-fg-muted">{r.origin.replace(/_/g, " ")}</span>
+                        )}
+                      </Tooltip>
+                    </td>
                     <td className="text-right text-xs tabular-nums">{formatNumber(r.hits)}</td>
                     <td className="text-right whitespace-nowrap">
                       <IconButton label="Edit rule" size="sm" onClick={() => setEditing(r)}><Pencil className="h-3.5 w-3.5" /></IconButton>

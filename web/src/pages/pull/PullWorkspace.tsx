@@ -12,6 +12,7 @@ import { cn, formatDuration, relativeTime } from "@/lib/format";
 import type { ReviewLive } from "@/lib/reviewProgress";
 import { MERGE_SCORE_MEANING } from "@/lib/severity";
 import { StreamDot } from "@/components/LiveJobs";
+import { PrSizeBadge } from "@/components/PrSize";
 import { usePullWorkspaceStore } from "@/stores/pullWorkspace";
 import { SummaryTab } from "./SummaryTab";
 import { PullFilesTab } from "./PullFilesTab";
@@ -76,6 +77,19 @@ export default function PullWorkspace() {
   const resetLive = usePullWorkspaceStore((s) => s.resetLive);
   const applyProgress = usePullWorkspaceStore((s) => s.applyProgress);
   useEffect(() => resetLive(reviewId), [reviewId, resetLive]);
+
+  // Deep link from a GitHub comment (/reviews/:id?finding=…, see ReviewRedirect): `fix=1`
+  // asks the focused finding's thread to open its Fix menu once. The flag is consumed so
+  // later j/k navigation does not reopen it.
+  const setFixMenuFor = usePullWorkspaceStore((s) => s.setFixMenuFor);
+  const fixParam = params.get("fix");
+  const findingParam = params.get("finding");
+  useEffect(() => {
+    if (!fixParam) return;
+    if (findingParam) setFixMenuFor(findingParam);
+    setParam("fix", null);
+  }, [fixParam, findingParam, setFixMenuFor, setParam]);
+  useEffect(() => () => setFixMenuFor(null), [setFixMenuFor]);
   const refreshTimer = useRef<number | null>(null);
   const stream = useEventStream<ProgressEvent>(
     running && reviewId ? `/api/reviews/${encodeURIComponent(reviewId)}/stream` : null,
@@ -114,6 +128,7 @@ export default function PullWorkspace() {
                   {p.repo && <Link to={`/repos/${p.repo_id}`} className="hover:underline">{p.repo.owner}/{p.repo.name}</Link>}
                   <StatusPill status={p.state} />
                   {p.draft && <Badge tone="neutral">Draft</Badge>}
+                  {r?.size_report && <PrSizeBadge report={r.size_report} />}
                   {p.url && <a href={p.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 hover:text-fg"><Github className="h-3.5 w-3.5" />View on GitHub<ExternalLink className="h-3 w-3" /></a>}
                 </div>
                 <h1 className="mt-1 truncate text-base font-semibold">
