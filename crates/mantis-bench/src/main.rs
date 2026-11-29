@@ -9,6 +9,7 @@
 //! See `bench/README.md` for the methodology and the findings file format.
 
 mod case;
+mod import;
 mod report;
 mod repos;
 mod run;
@@ -197,6 +198,18 @@ async fn main() -> Result<()> {
             write_report(&args.path("out", "bench/results"), &rep)?;
             let _ = std::fs::remove_dir_all(&work);
         }
+        "import-github" => {
+            let repo = args.opts.get("repo").context("--repo OWNER/NAME is required")?;
+            let bot = args.opts.get("bot").context("--bot LOGIN is required (e.g. coderabbitai[bot])")?;
+            let out = args.opts.get("out").map(PathBuf::from).context("--out FILE.json is required")?;
+            let token = std::env::var("GITHUB_TOKEN").context("GITHUB_TOKEN must be set (read access to the repository)")?;
+            let api = args.opts.get("api").cloned().unwrap_or_else(|| "https://api.github.com".into());
+            let findings = import::import(&api, repo, bot, &token).await?;
+            let n: usize = findings.values().map(Vec::len).sum();
+            std::fs::write(&out, serde_json::to_string_pretty(&findings)?)?;
+            println!("imported {n} inline comments by {bot} across {} cases → {}", findings.len(), out.display());
+            println!("next: mantis-bench score --findings {} --tool <name>", out.display());
+        }
         "score" => {
             let cases = case::load_dir(&cases_dir)?;
             let file = args.opts.get("findings").context("--findings FILE.json is required")?;
@@ -237,7 +250,9 @@ async fn main() -> Result<()> {
                  generate --out DIR [--cases DIR]           write one git repo per case (main = base, pr = the change)\n\
                  run [--cases DIR] [--out DIR] [--label N] [--only ID,..] [--models mock|env]\n\
                  \x20                                          review every case with MANTIS and score it (models: mock by default)\n\
-                 score --findings F.json --tool NAME [--cases DIR] [--out DIR] [--label N]   score another tool's findings\n\n\
+                 score --findings F.json --tool NAME [--cases DIR] [--out DIR] [--label N]   score another tool's findings\n\
+                 import-github --repo OWNER/NAME --bot LOGIN --out F.json [--api URL]\n\
+                 \x20                                          read a reviewer's inline PR comments (GITHUB_TOKEN) as findings\n\n\
                  See bench/README.md."
             );
         }

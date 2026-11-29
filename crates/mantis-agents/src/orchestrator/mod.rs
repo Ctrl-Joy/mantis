@@ -192,6 +192,22 @@ impl Orchestrator {
             );
             outcome.summary = format!("{notice}{}", outcome.summary);
         }
+        // Missing tests (summary mode): one "Test coverage" line instead of comments.
+        let coverage: Vec<String> = results
+            .iter()
+            .filter(|r| r.agent == mantis_core::AgentKind::Testing)
+            .flat_map(|r| r.notes.iter())
+            .filter_map(|n| n.text.strip_prefix(mantis_core::TEST_COVERAGE_NOTE).map(str::to_string))
+            .collect();
+        if !coverage.is_empty() {
+            outcome.summary.push_str(&format!(
+                "\n\n**Test coverage:** changed code without related tests — {}.",
+                coverage.iter().take(8).cloned().collect::<Vec<_>>().join("; ")
+            ));
+            if coverage.len() > 8 {
+                outcome.summary.push_str(&format!(" (and {} more files)", coverage.len() - 8));
+            }
+        }
         s.input_tokens = calls.iter().map(|c| c.input_tokens).sum();
         s.output_tokens = calls.iter().map(|c| c.output_tokens).sum();
         s.files_reviewed = ws.analysis.files.len() as u32;

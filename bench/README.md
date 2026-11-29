@@ -108,6 +108,13 @@ Sonnet 5.5 list prices (9 calls, 14.7k input and 3.4k output tokens), so a full 
    ./target/release/mantis-bench score --findings coderabbit.json --tool coderabbit --label coderabbit-2026-11
    ```
 
+## Changelog
+
+- **v1.1 (2026-11-29):** `py-api-contract-001` also accepts `logic_error`. A caller still passing cents to a function
+  that now takes major units is fairly described as a logic error (a 100× price), and reviewers flagged the exact
+  line under that label. This changes the case digest; v1.0 results (`9667ccfa`) stay as published.
+- **v1.0 (2026-11-29):** 60 cases (50 bug, 10 clean).
+
 ## Rules for publishing results
 
 - Publish the JSON report (it contains every raw finding), the case digest, the tool's version or date and

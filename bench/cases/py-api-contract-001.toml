@@ -116,6 +116,6 @@ def cart_summary(cart) -> dict:
 [[bugs]]
 path = "shop/cart_view.py"
 line_contains = "label = format_price(item.price_cents, cart.currency)"
-categories = ["api_contract", "regression"]
+categories = ["api_contract", "regression", "logic_error"]
 severity = "medium"
 summary = "Cross-file: money.py changes format_price to take an amount in major units, but cart_view still passes integer cents for each item price, so a $19.99 item renders as $1,999.00 (the cart total and invoice_view were converted correctly)."
