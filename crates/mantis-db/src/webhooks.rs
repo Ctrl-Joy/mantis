@@ -5,7 +5,10 @@ use mantis_core::Result;
 use serde_json::Value;
 
 impl Db {
-    /// Returns `true` if this delivery is new, `false` if it was already recorded.
+    /// Returns `true` if this delivery should be processed: it is new, or an
+    /// earlier attempt with the same id failed (redeliveries of failed
+    /// deliveries are reclaimed). `false` for a delivery that was already
+    /// received, processed or ignored.
     pub async fn record_webhook_delivery(
         &self,
         delivery_id: &str,
@@ -17,7 +20,10 @@ impl Db {
     ) -> Result<bool> {
         let r = sqlx::query(
             "INSERT INTO webhook_deliveries (delivery_id, provider, event, action, repo_full_name, payload)
-             VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (delivery_id) DO NOTHING",
+             VALUES ($1,$2,$3,$4,$5,$6)
+             ON CONFLICT (delivery_id) DO UPDATE SET
+               status = 'received', detail = NULL, payload = EXCLUDED.payload, received_at = now()
+             WHERE webhook_deliveries.status = 'failed'",
         )
         .bind(delivery_id)
         .bind(provider)

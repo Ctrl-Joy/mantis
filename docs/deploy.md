@@ -45,19 +45,21 @@ Merge requests are reviewed on open/reopen, when marked ready, and on new commit
 | Variable | Default | Meaning |
 |---|---|---|
 | `BITBUCKET_API_URL` | `https://api.bitbucket.org/2.0` | REST base. |
-| `BITBUCKET_WEBHOOK_SECRET` | — | HMAC-SHA256 key for `X-Hub-Signature`. When set, unsigned or mis-signed deliveries get 401. When unset, deliveries are accepted unsigned (a warning is logged) — set it. Reviews are always re-read from the API with the stored token, never taken from the payload. |
+| `BITBUCKET_WEBHOOK_SECRET` | — | **Required** for Bitbucket webhooks: HMAC-SHA256 key for `X-Hub-Signature`. Unsigned or mis-signed deliveries get 401; while it is unset, `/api/webhooks/bitbucket` rejects every delivery (403). Review contents are always re-read from the API with the stored token; the signature is what stops forged triggers. |
 
 1. Create a **repository access token** (or workspace / app token) with *Repositories: Read* and *Pull requests: Write* (add *Repositories: Write* if posting build statuses is refused; this has not been verified against a live account).
 2. Connect: `POST /api/repos {"provider":"bitbucket","owner":"<workspace>","name":"<repo_slug>","token":"…"}` (stored encrypted, as above). Git uses the token as `x-token-auth` over HTTPS.
 3. Repository settings → Webhooks: URL `MANTIS_PUBLIC_URL/api/webhooks/bitbucket`, **Secret** = `BITBUCKET_WEBHOOK_SECRET`, triggers *Pull request: Created, Updated, Comment created* (optionally *Merged, Declined* to keep PR state current).
 
-Summaries are PR comments updated in place, inline comments use `inline: {path, to}`, the result is a commit build status keyed `MANTIS-REVIEW`, and fixed findings' comment threads are resolved. Bitbucket has no reactions API, so 👍/👎 feedback is not collected there (replies to MANTIS inline comments are). PRs from forks are not fetched (only the repository's own branches are cloned).
+Summaries are PR comments updated in place, inline comments use `inline: {path, to}`, the result is a commit build status keyed `MANTIS-REVIEW`, and fixed findings' comment threads are resolved. Bitbucket has no reactions API, so 👍/👎 feedback is not collected there (replies to MANTIS inline comments are). For PRs from forks, the fork's branch is fetched with the same token, so the token needs read access to the fork. Inline comments are anchored only when the PR head is still the reviewed commit; otherwise they are listed in one comment.
+
+`@mantis remember` needs the comment author's write access to be confirmed by the provider. GitLab: project membership with Developer role or higher (`/projects/:id/members/all/:user`). Bitbucket: an explicit *write* or *admin* user permission on the repository, readable only by a token with repository admin scope; access through groups cannot be confirmed, so such users add rules in the web app.
 
 Tokens are only ever sent in HTTP headers (`PRIVATE-TOKEN` / `Authorization: Bearer` for the APIs, `http.extraHeader` through `GIT_CONFIG_*` env for git) — never in argv, clone URLs or logs. All provider requests share GitHub's rate-limit handling (`Retry-After`, `RateLimit-Reset`/`X-RateLimit-Reset`, 5xx retries for idempotent requests only).
 
 ## Split option: frontend on Vercel, backend on a Docker host
 **Frontend (Vercel).** Import the repository with root directory `web/` (`web/vercel.json` sets the Vite
-build, SPA fallback and asset caching). Replace `https://mantis-api.example.com` in `web/vercel.json` with
+build, SPA fallback and asset caching). Replace the backend URL in `web/vercel.json` with
 the backend's public URL: Vercel proxies `/api/*` there, so the browser stays same-origin and the
 `SameSite=Lax` session cookie keeps working (SSE streams included). On the backend set:
 - `MANTIS_WEB_ORIGIN=https://<app>.vercel.app` (CORS + CSRF origin check, post-login redirect);

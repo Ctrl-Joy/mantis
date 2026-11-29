@@ -135,6 +135,34 @@ pub async fn sync_repo(state: &AppState, repo: &RepoRow) -> Result<GitRepo> {
     }
 }
 
+/// Bitbucket keeps a fork's commits out of the base repository (there are no
+/// pull-request refs), so fetch the fork's branch into the clone as
+/// `refs/mantis/forks/<number>`. GitHub and GitLab fork heads arrive with the
+/// regular fetch (`refs/pull/*`, `refs/merge-requests/*`).
+pub async fn fetch_fork_head(state: &AppState, repo: &RepoRow, fork: &str, branch: &str, number: i32) -> Result<()> {
+    if repo.provider != "bitbucket" {
+        return Ok(());
+    }
+    let valid_name = |s: &str| !s.is_empty() && s != "." && s != ".." && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
+    let Some((ws, name)) = fork.split_once('/').filter(|(w, n)| valid_name(w) && valid_name(n)) else {
+        return Err(MantisError::Invalid(format!("unexpected fork name {fork:?}")));
+    };
+    if branch.is_empty() || branch.contains(':') || branch.starts_with('-') {
+        return Err(MantisError::Invalid(format!("unexpected fork branch {branch:?}")));
+    }
+    let origin = repo.clone_url.find("://").and_then(|i| repo.clone_url[i + 3..].find('/').map(|j| &repo.clone_url[..i + 3 + j]));
+    let Some(origin) = origin else { return Err(MantisError::Invalid("repository clone url has no host".into())) };
+    let git = sync_repo(state, repo).await?;
+    let lease = std::time::Duration::from_secs(30 * 60);
+    let _lock = state
+        .cache
+        .lock(&format!("repo-sync:{}", repo.id), lease, lease)
+        .await
+        .ok_or_else(|| MantisError::Timeout(format!("waiting for another sync of repository {}", repo.id)))?;
+    let auth = GitAuth::basic("x-token-auth", scm_token(state, repo).await?);
+    git.fetch_from(&format!("{origin}/{ws}/{name}.git"), &format!("+refs/heads/{branch}:refs/mantis/forks/{number}"), Some(&auth)).await
+}
+
 /// GitHub installation id for a repo, if it is GitHub-backed.
 pub async fn installation_id(state: &AppState, repo: &RepoRow) -> Result<Option<i64>> {
     let Some(iid) = repo.integration_id else { return Ok(None) };

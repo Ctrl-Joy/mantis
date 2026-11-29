@@ -36,6 +36,11 @@ pub async fn review_by_number(state: &AppState, p: jobs::ReviewByNumberPayload, 
     let repo = state.db.get_repo(p.repo_id).await?;
     let gh = provider_for(state, &repo).await?;
     let m = gh.get_pull_request(&rref(&repo), p.pr_number as u64).await?;
+    if let Some(fork) = &m.head_repo {
+        // Without the fork's commits the review cannot read the head; a token without
+        // access to the fork fails here with a clear error instead of later.
+        repo_access::fetch_fork_head(state, &repo, fork, &m.head_ref, p.pr_number).await?;
+    }
     let pr = state
         .db
         .upsert_pull_request(&UpsertPullRequest {
@@ -306,6 +311,12 @@ pub fn needs_catch_up(cfg: &mantis_core::ReviewConfig, pr: &mantis_integrations:
     }
 }
 
+/// Heads that count as reviewed for catch-up: a review that succeeded or is
+/// still queued/running. Failed and cancelled attempts must not block a retry.
+pub fn reviewed_heads(reviews: impl IntoIterator<Item = (String, String)>) -> Vec<String> {
+    reviews.into_iter().filter(|(_, status)| matches!(status.as_str(), "succeeded" | "queued" | "running")).map(|(h, _)| h).collect()
+}
+
 pub async fn catch_up(state: &AppState, repo_id: Uuid) -> Result<()> {
     let repo = state.db.get_repo(repo_id).await?;
     let org = state.db.get_org(repo.org_id).await?;
@@ -316,7 +327,7 @@ pub async fn catch_up(state: &AppState, repo_id: Uuid) -> Result<()> {
     let mut queued = 0;
     for pr in gh.list_open_pulls(&rref(&repo)).await? {
         let heads: Option<Vec<String>> = match state.db.find_pull_request(repo.id, pr.number as i32).await? {
-            Some(row) => Some(state.db.list_reviews_for_pr(row.id).await?.into_iter().map(|r| r.head_sha).collect()),
+            Some(row) => Some(reviewed_heads(state.db.list_reviews_for_pr(row.id).await?.into_iter().map(|r| (r.head_sha, r.status)))),
             None => None,
         };
         if needs_catch_up(&cfg, &pr, heads.as_deref()) {
@@ -332,7 +343,7 @@ pub async fn catch_up(state: &AppState, repo_id: Uuid) -> Result<()> {
 
 #[cfg(test)]
 mod catch_up_tests {
-    use super::needs_catch_up;
+    use super::{needs_catch_up, reviewed_heads};
     use mantis_core::ReviewConfig;
     use mantis_integrations::OpenPull;
 
@@ -349,5 +360,19 @@ mod catch_up_tests {
         assert!(!needs_catch_up(&no_updates, &pr(false), Some(&["h1".into()])));
         let off = ReviewConfig { auto_review: false, ..ReviewConfig::default() };
         assert!(!needs_catch_up(&off, &pr(false), None));
+    }
+
+    #[test]
+    fn failed_reviews_do_not_block_a_retry() {
+        let cfg = ReviewConfig::default();
+        let pr = OpenPull { number: 1, head_sha: "h2".into(), draft: false };
+        let failed = reviewed_heads([("h2".to_string(), "failed".to_string())]);
+        assert!(needs_catch_up(&cfg, &pr, Some(&failed)), "only review of this head failed");
+        let cancelled = reviewed_heads([("h1".into(), "succeeded".into()), ("h2".into(), "cancelled".into())]);
+        assert!(needs_catch_up(&cfg, &pr, Some(&cancelled)));
+        for status in ["succeeded", "queued", "running"] {
+            let heads = reviewed_heads([("h2".to_string(), status.to_string())]);
+            assert!(!needs_catch_up(&cfg, &pr, Some(&heads)), "{status} counts as reviewed (no duplicates)");
+        }
     }
 }

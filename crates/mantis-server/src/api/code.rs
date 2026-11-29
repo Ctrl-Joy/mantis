@@ -134,6 +134,10 @@ async fn connect_token_repo(state: &AppState, auth: &Auth, b: &CreateRepo) -> Ap
     }
     let ext = format!("{owner}/{name}");
     let base = if provider == "gitlab" { &state.cfg.gitlab.url } else { &state.cfg.bitbucket.api_url };
+    // The upsert below rewrites a matching row: refuse another organization's first.
+    if state.db.get_integration_by_external(provider, &ext).await?.is_some_and(|i| i.org_id != auth.org_id()) {
+        return Err(ApiError::conflict(format!("{ext} is connected by another organization")));
+    }
     let integration =
         state.db.upsert_integration(auth.org_id(), provider, &ext, Some(&owner), "active", &json!({"base_url": base})).await?;
     if integration.org_id != auth.org_id() {
@@ -174,12 +178,14 @@ pub async fn get_repo(State(state): State<AppState>, auth: Auth, Path(id): Path<
 pub async fn delete_repo(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
     auth.require(Role::Admin)?;
     let repo = repo_for(&state, &auth, id).await?;
-    state.db.delete_repo(id).await?;
-    state.search.remove(id);
-    // Token-connected repos own their integration (and its encrypted token).
+    // Token-connected repos own their integration (and its encrypted token). Delete it
+    // first: if that fails the repository is still there for a retry, and deleting the
+    // integration only clears the repository's reference to it (ON DELETE SET NULL).
     if let (Some(iid), "gitlab" | "bitbucket") = (repo.integration_id, repo.provider.as_str()) {
         state.db.delete_integration(iid).await?;
     }
+    state.db.delete_repo(id).await?;
+    state.search.remove(id);
     if repo.provider != "local" {
         let _ = tokio::fs::remove_dir_all(repo_access::clone_dir(&state, id)).await;
     }

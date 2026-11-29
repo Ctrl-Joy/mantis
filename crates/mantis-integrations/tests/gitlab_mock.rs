@@ -201,6 +201,25 @@ async fn merge_request_reads_and_pagination() {
 }
 
 #[tokio::test]
+async fn no_positions_from_another_head() {
+    let mock = Mock::default();
+    let base = start(mock.clone()).await;
+    let gl = client(&base);
+    // "h-gone" has no diff version and the MR's current diff_refs are for h0: no anchors.
+    let c = InlineComment { path: "src/a.rs".into(), line: 12, start_line: None, body: "x".into(), fingerprint: Some("fpA".into()) };
+    let posted = gl
+        .post_review(&RepoRef::new("acme", "app"), 7, &ReviewPost { commit_sha: "h-gone".into(), body: String::new(), comments: vec![c] })
+        .await
+        .unwrap();
+    assert!(posted.comment_ids.is_empty());
+    let reqs = mock.reqs.lock().unwrap().clone();
+    assert!(!reqs.iter().any(|r| r.method == "POST" && r.path.ends_with("/discussions")), "no discussion on h0's diff");
+    let notes: Vec<&Req> = reqs.iter().filter(|r| r.method == "POST" && r.path.ends_with("/notes")).collect();
+    assert!(notes[0].body["body"].as_str().unwrap().contains("`src/a.rs:12`"));
+    assert!(GitLabProvider::new("http://gitlab.example.com", "t").is_err(), "tokens never go over plain http");
+}
+
+#[tokio::test]
 async fn review_posts_note_and_positioned_discussions() {
     let mock = Mock::default();
     let base = start(mock.clone()).await;
@@ -242,7 +261,7 @@ async fn review_posts_note_and_positioned_discussions() {
     );
     let notes: Vec<&Req> = reqs.iter().filter(|r| r.method == "POST" && r.path.ends_with("/notes")).collect();
     assert_eq!(notes.len(), 2, "summary note + fallback note for the rejected anchor");
-    assert_eq!(notes[0].body, json!({"body": "MANTIS found 2 issue(s)"}));
+    assert_eq!(notes[0].body, json!({"body": "MANTIS found 2 issue(s)\n\n<!-- mantis:review-note:h0 -->"}), "marker for retries");
     let fallback = notes[1].body["body"].as_str().unwrap();
     assert!(fallback.contains("could not be anchored") && fallback.contains("`stale.rs:3`"), "{fallback}");
 }

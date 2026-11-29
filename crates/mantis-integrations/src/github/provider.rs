@@ -287,6 +287,7 @@ impl ScmProvider for GitHubProvider {
             merged: p.merged || p.merged_at.is_some(),
             base_ref: p.base.ref_name,
             base_sha: p.base.sha,
+            head_repo: None,
             head_ref: p.head.ref_name,
             head_sha: p.head.sha,
             url: p.html_url,
