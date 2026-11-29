@@ -2839,6 +2839,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "dtor",
+ "futures",
  "mantis-core",
  "mantis-db",
  "pgvector",
