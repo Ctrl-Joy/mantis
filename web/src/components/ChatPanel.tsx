@@ -142,7 +142,8 @@ function Composer({ draft, setDraft, placeholder, busy, sending, error, onSend }
           maxLength={2000}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) {
+            // Enter while an IME is composing confirms the candidate; it must not send.
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
               onSend();
             }
@@ -193,8 +194,16 @@ export function ChatPanel({ repoId, repoName, prId }: { repoId: string; repoName
       },
     );
   };
-  // Read the open conversation when the delete finishes, not when it started.
-  const remove = (id: string) => del.mutate(id, { onSuccess: () => activeRef.current === id && setActive(null) });
+  // Each delete clears its own selection when it finishes (per-call mutate callbacks are
+  // dropped when another delete starts), reading the open conversation at completion.
+  const remove = (id: string) => {
+    del
+      .mutateAsync(id)
+      .then(() => {
+        if (activeRef.current === id) setActive(null);
+      })
+      .catch(() => {});
+  };
   const suggestions = prId ? PR_SUGGESTIONS : REPO_SUGGESTIONS;
 
   return (

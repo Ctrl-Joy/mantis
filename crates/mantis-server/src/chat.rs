@@ -480,7 +480,7 @@ fn render_reply_with(cfg: &crate::config::AppConfig, repo: &RepoRow, a: &Answer)
             _ => raw.to_string(),
         }
     });
-    let short = &sha[..sha.len().min(7)];
+    let short: String = sha.chars().take(7).collect();
     format!(
         "{text}\n\n<sub>MANTIS · answered from the indexed code at `{short}` · ask a follow-up with `@{} ask …`</sub>",
         cfg.bot_handle.trim_start_matches('@')
@@ -577,6 +577,10 @@ mod tests {
         let body = render_reply_with(&state_cfg, &repo, &pinned);
         assert!(body.contains("/blob/fedcba9876543210/api/orders.py#L10-L12"), "{body}");
         assert!(body.contains("indexed code at `fedcba9`"), "{body}");
+        // Not indexed yet: the branch name is the fallback, and multi-byte names must not panic.
+        let unindexed = RepoRow { last_indexed_sha: None, default_branch: "fünf-ветка".into(), ..repo.clone() };
+        let body = render_reply_with(&state_cfg, &unindexed, &Answer { sha: None, ..pinned });
+        assert!(body.contains("indexed code at `fünf-ве`"), "{body}");
     }
 
     #[test]
