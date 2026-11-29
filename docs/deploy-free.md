@@ -44,8 +44,8 @@ GitHub → Settings → Developer settings → **New GitHub App**:
 - **Callback URL:** `https://<your-app>.vercel.app/api/auth/github/callback`.
 - **Webhook URL:** `https://<service>.onrender.com/api/webhooks/github`. Send webhooks straight to Render,
   not through Vercel. Set the **Webhook secret** to `openssl rand -hex 32`.
-- **Repository permissions:** Pull requests read & write; Contents read; Checks read & write; Issues read & write;
-  Metadata read.
+- **Repository permissions:** Pull requests read & write; Contents read (read & write to let `@mantis fix` push
+  fix commits); Checks read & write; Issues read & write; Metadata read.
 - **Events:** Pull request, Issue comment, Pull request review comment, Installation, Installation repositories, Push.
 
 Create it, then:

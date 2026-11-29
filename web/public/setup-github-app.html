@@ -107,7 +107,8 @@
       request_oauth_on_install: false,
       public: false,
       hook_attributes: { url: backend + "/api/webhooks/github", active: true },
-      default_permissions: { pull_requests: "write", contents: "read", issues: "write", checks: "write", metadata: "read" },
+      // Contents: write lets `@mantis fix` push fix commits (same-repository branches only).
+      default_permissions: { pull_requests: "write", contents: "write", issues: "write", checks: "write", metadata: "read" },
       default_events: ["pull_request", "issue_comment", "pull_request_review_comment", "push"]
     });
   });

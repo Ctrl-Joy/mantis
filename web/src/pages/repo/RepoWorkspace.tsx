@@ -85,7 +85,7 @@ export default function RepoWorkspace() {
             <Route path="search" element={<SearchTab repo={r} />} />
             <Route path="knowledge" element={<Page><KnowledgeBrowser repoId={r.id} /></Page>} />
             <Route path="pulls" element={<RepoPullsTab repo={r} onLocalReview={() => setLocalOpen(true)} />} />
-            <Route path="learning" element={<RepoLearningTab repo={r} />} />
+            <Route path="learning" element={<RepoLearningTab key={r.id} repo={r} />} />
             <Route path="settings" element={<RepoSettingsTab repo={r} />} />
             <Route path="*" element={<Navigate to="overview" replace />} />
           </Routes>

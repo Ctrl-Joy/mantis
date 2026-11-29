@@ -228,3 +228,22 @@ fn export_keeps_non_utf8_paths() {
     assert_eq!(std::fs::read(dest.join(raw)).unwrap(), b"fn raw() {}\n");
     assert_eq!(std::fs::read(dest.join("src-\u{fffd}.rs")).unwrap(), b"fn lookalike() {}\n");
 }
+
+#[cfg(unix)]
+#[test]
+fn file_modes() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    git(tmp.path(), &["init", "-q", "-b", "main"]);
+    write(tmp.path(), "run.sh", b"echo hi\n");
+    std::fs::set_permissions(tmp.path().join("run.sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    write(tmp.path(), "src/a.rs", b"fn a() {}\n");
+    git(tmp.path(), &["add", "-A"]);
+    git(tmp.path(), &["commit", "-qm", "modes"]);
+    let sha = git(tmp.path(), &["rev-parse", "HEAD"]);
+    let repo = GitRepo::open(tmp.path()).unwrap();
+    assert_eq!(repo.file_mode(&sha, "run.sh").unwrap(), Some("100755"));
+    assert_eq!(repo.file_mode(&sha, "src/a.rs").unwrap(), Some("100644"));
+    assert_eq!(repo.file_mode(&sha, "src").unwrap(), None, "a directory is not a file");
+    assert_eq!(repo.file_mode(&sha, "missing.rs").unwrap(), None);
+}

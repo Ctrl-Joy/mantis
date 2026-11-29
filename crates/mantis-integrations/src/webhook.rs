@@ -169,12 +169,22 @@ pub struct ReviewComment {
     #[serde(default)]
     pub body: String,
     pub user: Account,
+    /// GitHub's `author_association`, as on [`Comment`].
+    #[serde(default)]
+    pub author_association: Option<String>,
     #[serde(default)]
     pub in_reply_to_id: Option<i64>,
     #[serde(default)]
     pub path: Option<String>,
     #[serde(default)]
     pub line: Option<u32>,
+}
+
+impl ReviewComment {
+    /// See [`Comment::author_is_maintainer`].
+    pub fn author_is_maintainer(&self) -> bool {
+        matches!(self.author_association.as_deref(), Some("OWNER" | "MEMBER" | "COLLABORATOR"))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -305,6 +315,12 @@ pub enum MantisCommand {
     Help,
     /// `@mantis remember <rule>`: record a team rule for future reviews.
     Remember(String),
+    /// `@mantis fix` (as a reply on a MANTIS comment: that finding) or
+    /// `@mantis fix all` (every open Medium+ finding of the latest review):
+    /// commit the fix to the pull request's branch.
+    Fix {
+        all: bool,
+    },
     Unknown(String),
 }
 
@@ -336,6 +352,15 @@ pub fn parse_command(body: &str, handle: &str) -> Option<MantisCommand> {
             let text: String = trimmed[word.len()..].trim_start_matches([' ', '\t', ':', ',']).trim().chars().take(1000).collect();
             return Some(if text.is_empty() { MantisCommand::Help } else { MantisCommand::Remember(text) });
         }
+        if word == "fix" || word == "autofix" {
+            let next: String = trimmed[word.len()..]
+                .trim_start_matches([' ', '\t', ':', ','])
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric())
+                .collect::<String>()
+                .to_ascii_lowercase();
+            return Some(MantisCommand::Fix { all: next == "all" });
+        }
         return Some(match word.as_str() {
             "review" => MantisCommand::Review,
             "re-review" | "rereview" | "retry" => MantisCommand::ReReview,
@@ -357,6 +382,8 @@ pub fn help_text(handle: &str) -> String {
          | `@{handle} review` | Review the latest commit of this pull request |\n\
          | `@{handle} re-review` | Re-run the review even if this commit was already reviewed |\n\
          | `@{handle} remember <rule>` | Remember a team rule for future reviews (e.g. `@{handle} remember we don't enforce naming in tests`) |\n\
+         | `@{handle} fix` | Reply this on a MANTIS comment to commit its fix to this branch (GitHub, same-repository branches) |\n\
+         | `@{handle} fix all` | Commit fixes for every open Medium+ finding of the latest review |\n\
          | `@{handle} help` | Show this message |\n\n\
          React with :+1: / :-1: on MANTIS comments to tune which kinds of comments you get; \
          reply to a comment to say why."
@@ -403,6 +430,13 @@ mod tests {
     #[test]
     fn commands() {
         assert_eq!(parse_command("@mantis review", "mantis"), Some(MantisCommand::Review));
+        assert_eq!(parse_command("@mantis fix", "mantis"), Some(MantisCommand::Fix { all: false }));
+        assert_eq!(parse_command("please @mantis fix this one", "mantis"), Some(MantisCommand::Fix { all: false }));
+        assert_eq!(parse_command("@mantis fix all", "mantis"), Some(MantisCommand::Fix { all: true }));
+        assert_eq!(parse_command("@Mantis: Fix ALL please", "mantis"), Some(MantisCommand::Fix { all: true }));
+        assert_eq!(parse_command("@mantis autofix", "mantis"), Some(MantisCommand::Fix { all: false }));
+        assert_eq!(parse_command("@mantis fixall", "mantis"), Some(MantisCommand::Unknown("fixall".into())));
+        assert_eq!(parse_command("> @mantis fix all\nthanks", "mantis"), None, "quoted commands are ignored");
         assert_eq!(parse_command("hey @MANTIS: re-review please", "mantis"), Some(MantisCommand::ReReview));
         assert_eq!(parse_command("thanks @mantis", "mantis"), Some(MantisCommand::Help));
         assert_eq!(parse_command("@mantis help", "@mantis"), Some(MantisCommand::Help));

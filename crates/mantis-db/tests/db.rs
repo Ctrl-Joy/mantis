@@ -643,3 +643,35 @@ async fn embeddings_store_carry_over_and_semantic_search() {
     assert!(pending[0].1.contains("changed"));
     assert_eq!(db.all_chunks(repo.id).await.unwrap().len(), 2);
 }
+
+#[tokio::test]
+async fn token_connect_never_takes_over_another_orgs_integration() {
+    let db = db().await;
+    let a = db.create_org("A", &uniq("org-a")).await.unwrap();
+    let b = db.create_org("B", &uniq("org-b")).await.unwrap();
+    let ext = uniq("ws/app");
+    let cfg = serde_json::json!({"base_url": "https://gitlab.example.com"});
+    let mine = db.upsert_own_integration(a.id, "gitlab", &ext, Some("ws"), "active", &cfg).await.unwrap().expect("new row");
+    assert_eq!(mine.org_id, a.id);
+
+    // Another organization connecting the same external id gets nothing, and A's row is unchanged.
+    let other = serde_json::json!({"base_url": "https://evil.example.com"});
+    assert!(db.upsert_own_integration(b.id, "gitlab", &ext, Some("evil"), "disabled", &other).await.unwrap().is_none());
+    let row = db.get_integration_by_external("gitlab", &ext).await.unwrap().unwrap();
+    assert_eq!((row.org_id, row.account.as_deref(), row.status.as_str(), &row.config), (a.id, Some("ws"), "active", &cfg));
+
+    // The owner can update its own row.
+    let again = db.upsert_own_integration(a.id, "gitlab", &ext, None, "active", &cfg).await.unwrap().unwrap();
+    assert_eq!(again.id, mine.id);
+
+    // Racing: two organizations connect a fresh id at once; exactly one wins, the other gets nothing.
+    let ext2 = uniq("ws/race");
+    let (ra, rb) = tokio::join!(
+        db.upsert_own_integration(a.id, "bitbucket", &ext2, Some("ws"), "active", &cfg),
+        db.upsert_own_integration(b.id, "bitbucket", &ext2, Some("ws"), "active", &cfg),
+    );
+    let (ra, rb) = (ra.unwrap(), rb.unwrap());
+    assert_eq!(ra.is_some() as u8 + rb.is_some() as u8, 1, "exactly one organization owns it: {ra:?} {rb:?}");
+    let owner = db.get_integration_by_external("bitbucket", &ext2).await.unwrap().unwrap().org_id;
+    assert_eq!(owner, if ra.is_some() { a.id } else { b.id });
+}

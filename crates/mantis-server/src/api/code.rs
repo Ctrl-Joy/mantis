@@ -134,15 +134,12 @@ async fn connect_token_repo(state: &AppState, auth: &Auth, b: &CreateRepo) -> Ap
     }
     let ext = format!("{owner}/{name}");
     let base = if provider == "gitlab" { &state.cfg.gitlab.url } else { &state.cfg.bitbucket.api_url };
-    // The upsert below rewrites a matching row: refuse another organization's first.
-    if state.db.get_integration_by_external(provider, &ext).await?.is_some_and(|i| i.org_id != auth.org_id()) {
+    // Only this organization's own row is updated (checked in the same statement).
+    let Some(integration) =
+        state.db.upsert_own_integration(auth.org_id(), provider, &ext, Some(&owner), "active", &json!({"base_url": base})).await?
+    else {
         return Err(ApiError::conflict(format!("{ext} is connected by another organization")));
-    }
-    let integration =
-        state.db.upsert_integration(auth.org_id(), provider, &ext, Some(&owner), "active", &json!({"base_url": base})).await?;
-    if integration.org_id != auth.org_id() {
-        return Err(ApiError::conflict(format!("{ext} is connected by another organization")));
-    }
+    };
     let (ct, nonce) = state.crypto.encrypt(token.as_bytes())?;
     state.db.put_integration_credential(integration.id, auth.org_id(), &repo_access::token_credential_kind(provider), &ct, &nonce).await?;
     Ok(state

@@ -182,6 +182,7 @@ export function ReviewConfigForm({ value, overridden, onSave, saving, error, sav
                 ["includeDiagram", "Include diagram", "Mermaid diagram for multi-file flows."],
                 ["fixLinks", "Fix links", "Add “Fix in Cursor” and “Fix in MANTIS” links to inline comments, and “Fix all” to the summary."],
                 ["resolveFixedThreads", "Resolve fixed threads", "Resolve MANTIS comment threads on GitHub once a later push fixes the finding."],
+                ["autofix", "Allow @mantis fix", "Let maintainers ask MANTIS to commit a finding's fix to the PR branch (GitHub, same-repository branches)."],
                 ["runtimeValidation", "Runtime validation", "Run existing/generated tests in the sandbox to confirm High+ findings. Requires Docker on the worker."],
               ] as Array<[keyof ReviewConfig, string, string]>
             ).map(([k, label, hint]) => (

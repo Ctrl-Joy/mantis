@@ -5,6 +5,7 @@
 //! additive and update `docs/architecture.md` when you make one.
 
 pub mod agent;
+pub mod autofix;
 pub mod code;
 pub mod config;
 pub mod context;

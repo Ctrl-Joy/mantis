@@ -334,6 +334,7 @@ export interface ReviewConfig {
   rules: string[];
   /** Resolve MANTIS threads on the SCM once a later push fixes the finding. */
   resolveFixedThreads: boolean;
+  autofix: boolean;
   /** "Fix in Cursor" / "Fix in MANTIS" links on comments. */
   fixLinks: boolean;
   /** How "no related tests" is reported: one summary line (default), a comment per file, or not at all. */
@@ -381,6 +382,7 @@ export const DEFAULT_REVIEW_CONFIG: ReviewConfig = {
   runtimeValidation: false,
   rules: [],
   resolveFixedThreads: true,
+  autofix: true,
   fixLinks: true,
   missingTests: "summary",
   largePrLines: 500,

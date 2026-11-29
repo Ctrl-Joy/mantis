@@ -24,7 +24,7 @@ GitHub → Settings → Developer settings → GitHub Apps → New GitHub App:
 - **Homepage URL**: `MANTIS_PUBLIC_URL`
 - **Callback URL**: `MANTIS_PUBLIC_URL/api/auth/github/callback` (enable "Request user authorization (OAuth) during installation" only if you want it)
 - **Webhook URL**: `MANTIS_PUBLIC_URL/api/webhooks/github`; **Webhook secret**: `openssl rand -hex 32` → `GITHUB_WEBHOOK_SECRET`
-- **Repository permissions**: Pull requests — Read & write; Contents — Read; Checks — Read & write; Issues — Read & write (PR comments); Metadata — Read
+- **Repository permissions**: Pull requests — Read & write; Contents — Read (Read & write for `@mantis fix`, which pushes fix commits); Checks — Read & write; Issues — Read & write (PR comments); Metadata — Read
 - **Subscribe to events**: Pull request, Issue comment, Pull request review comment, Installation, Installation repositories, Push
 - Create → note **App ID** and **slug**; generate a **private key** → save as `deploy/secrets/github-app.pem` (never commit it); create an OAuth **client secret** → `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET`.
 - Install the App on the repositories to review, then `docker compose ... up -d` again to load the settings. Open a PR: MANTIS reacts 👀, reviews, posts a summary + inline comments.

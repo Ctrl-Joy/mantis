@@ -33,6 +33,26 @@ impl std::fmt::Debug for GitHubProvider {
 
 const MAX_PAGES: u32 = 30;
 
+/// A pull request's branch and the base repository's default branch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullHead {
+    /// `owner/name` the branch lives in (empty if the fork was deleted).
+    pub head_repo: String,
+    pub head_ref: String,
+    pub head_sha: String,
+    pub base_repo: String,
+    pub default_branch: String,
+}
+
+/// One file to write in [`GitHubProvider::commit_files`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileWrite {
+    pub path: String,
+    /// Git file mode, `100644` or `100755`.
+    pub mode: String,
+    pub content: Vec<u8>,
+}
+
 impl GitHubProvider {
     pub fn for_installation(app: Arc<GitHubApp>, installation_id: i64) -> Self {
         let api_base = app.config().api_base.clone();
@@ -187,6 +207,82 @@ impl GitHubProvider {
         }
         let items: Vec<P> = self.paginate(&format!("{}/pulls?state=open", Self::repo_path(repo))).await?;
         Ok(items.into_iter().map(|p| OpenPull { number: p.number, head_sha: p.head.sha, draft: p.draft.unwrap_or(false) }).collect())
+    }
+
+    /// Where a pull request's branch lives and the base repository's default
+    /// branch, for deciding whether MANTIS may push to it.
+    pub async fn pull_head(&self, repo: &RepoRef, number: u64) -> Result<PullHead> {
+        #[derive(Deserialize)]
+        struct R {
+            full_name: String,
+            #[serde(default)]
+            default_branch: String,
+        }
+        #[derive(Deserialize)]
+        struct End {
+            #[serde(rename = "ref")]
+            ref_name: String,
+            sha: String,
+            /// `null` when the fork was deleted.
+            repo: Option<R>,
+        }
+        #[derive(Deserialize)]
+        struct P {
+            head: End,
+            base: End,
+        }
+        let p: P = self.json(Method::GET, &format!("{}/pulls/{number}", Self::repo_path(repo)), None).await?;
+        Ok(PullHead {
+            head_repo: p.head.repo.map(|r| r.full_name).unwrap_or_default(),
+            head_ref: p.head.ref_name,
+            head_sha: p.head.sha,
+            base_repo: p.base.repo.as_ref().map(|r| r.full_name.clone()).unwrap_or_else(|| repo.full_name()),
+            default_branch: p.base.repo.map(|r| r.default_branch).unwrap_or_default(),
+        })
+    }
+
+    /// Commit `files` on top of `parent` and move `branch` to it, without
+    /// force: if the branch has moved since `parent`, GitHub refuses (422,
+    /// `Invalid`) and nothing changes. Uses the Git Data API (blobs, tree,
+    /// commit, ref), so it needs the *Contents: write* permission; without it
+    /// GitHub answers 403/404 (`Forbidden` / `NotFound`). Returns the new sha.
+    pub async fn commit_files(&self, repo: &RepoRef, branch: &str, parent: &str, files: &[FileWrite], message: &str) -> Result<String> {
+        use base64::Engine;
+        #[derive(Deserialize)]
+        struct Sha {
+            sha: String,
+        }
+        #[derive(Deserialize)]
+        struct Commit {
+            tree: Sha,
+        }
+        let base = Self::repo_path(repo);
+        let parent_commit: Commit = self.json(Method::GET, &format!("{base}/git/commits/{parent}"), None).await?;
+        let mut entries = Vec::new();
+        for f in files {
+            let blob: Sha = self
+                .json(
+                    Method::POST,
+                    &format!("{base}/git/blobs"),
+                    Some(&json!({"content": base64::engine::general_purpose::STANDARD.encode(&f.content), "encoding": "base64"})),
+                )
+                .await?;
+            entries.push(json!({"path": f.path, "mode": f.mode, "type": "blob", "sha": blob.sha}));
+        }
+        let tree: Sha = self
+            .json(Method::POST, &format!("{base}/git/trees"), Some(&json!({"base_tree": parent_commit.tree.sha, "tree": entries})))
+            .await?;
+        let commit: Sha = self
+            .json(Method::POST, &format!("{base}/git/commits"), Some(&json!({"message": message, "tree": tree.sha, "parents": [parent]})))
+            .await?;
+        let _: Value = self
+            .json(
+                Method::PATCH,
+                &format!("{base}/git/refs/heads/{}", branch.split('/').map(super::urlencode).collect::<Vec<_>>().join("/")),
+                Some(&json!({"sha": commit.sha, "force": false})),
+            )
+            .await?;
+        Ok(commit.sha)
     }
 
     fn repo_path(repo: &RepoRef) -> String {
@@ -452,6 +548,36 @@ impl ScmProvider for GitHubProvider {
     }
 
     /// Thread resolution exists only in GitHub's GraphQL API.
+    /// `user_id` is the GitHub login. Asks the collaborator-permission API:
+    /// `author_association` says MEMBER/COLLABORATOR for read- and triage-only
+    /// users too, so it cannot authorize changes. Write, maintain and admin
+    /// (or a custom role based on them) count; read, triage and none do not.
+    async fn user_can_write(&self, repo: &RepoRef, user_id: &str) -> Result<Option<bool>> {
+        #[derive(Deserialize)]
+        struct Perm {
+            #[serde(default)]
+            permission: String,
+            #[serde(default)]
+            role_name: Option<String>,
+        }
+        let login = user_id.trim();
+        if login.is_empty() || !login.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '[' || c == ']') {
+            return Ok(None);
+        }
+        let path = format!("{}/collaborators/{}/permission", Self::repo_path(repo), super::urlencode(login));
+        match self.json::<Perm>(Method::GET, &path, None).await {
+            // `role_name` is the precise role (`write`, `maintain`, `triage`...); older
+            // servers only send `permission`, where maintain shows as `write`.
+            Ok(p) => Ok(Some(match p.role_name.as_deref().filter(|r| !r.is_empty()) {
+                Some(role) => matches!(role, "admin" | "maintain" | "write"),
+                None => matches!(p.permission.as_str(), "admin" | "write"),
+            })),
+            Err(MantisError::NotFound(_)) => Ok(Some(false)),
+            Err(MantisError::Forbidden(_) | MantisError::Unauthorized(_)) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
     async fn resolve_comment_threads(&self, repo: &RepoRef, number: u64, comment_ids: &[String]) -> Result<u64> {
         if comment_ids.is_empty() {
             return Ok(0);

@@ -370,6 +370,40 @@ impl Db {
         .map_err(db_err)
     }
 
+    /// Like [`Db::upsert_integration`], but an existing row is only updated if
+    /// it belongs to `org_id`, in the same statement (no race between a check
+    /// and the write). `None`: the integration belongs to another organization,
+    /// and nothing was written.
+    pub async fn upsert_own_integration(
+        &self,
+        org_id: Uuid,
+        provider: &str,
+        external_id: &str,
+        account: Option<&str>,
+        status: &str,
+        config: &Value,
+    ) -> Result<Option<IntegrationRow>> {
+        sqlx::query_as::<_, IntegrationRow>(
+            "INSERT INTO integrations (id, org_id, provider, external_id, account, status, config)
+             VALUES ($1,$2,$3,$4,$5,$6,$7)
+             ON CONFLICT (provider, external_id) DO UPDATE SET
+               account = COALESCE(EXCLUDED.account, integrations.account),
+               status = EXCLUDED.status, config = EXCLUDED.config
+             WHERE integrations.org_id = EXCLUDED.org_id
+             RETURNING *",
+        )
+        .bind(Uuid::new_v4())
+        .bind(org_id)
+        .bind(provider)
+        .bind(external_id)
+        .bind(account)
+        .bind(status)
+        .bind(config)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(db_err)
+    }
+
     pub async fn list_integrations(&self, org_id: Uuid) -> Result<Vec<IntegrationRow>> {
         sqlx::query_as::<_, IntegrationRow>("SELECT * FROM integrations WHERE org_id=$1 ORDER BY created_at")
             .bind(org_id)

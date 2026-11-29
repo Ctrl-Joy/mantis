@@ -659,6 +659,7 @@ export const settings: Partial<ReviewConfig> = {
   largePrFiles: 10,
   skipReviewAboveLines: 0,
   resolveFixedThreads: true,
+  autofix: true,
 };
 
 // ───── feedback learning (GET /repos/:id) ─────

@@ -76,6 +76,36 @@ async fn handler(State(m): State<Mock>, method: Method, uri: Uri, headers: Heade
     let p = uri.path();
     let ok = |v: Value| (axum::http::StatusCode::OK, axum::Json(v)).into_response();
     match (method.as_str(), p) {
+        // Collaborator permissions: write is allowed; read and triage (MEMBER/COLLABORATOR
+        // by author_association) are not.
+        ("GET", "/repos/acme/app/collaborators/writer/permission") => ok(json!({"permission": "write", "role_name": "write"})),
+        ("GET", "/repos/acme/app/collaborators/maint/permission") => ok(json!({"permission": "write", "role_name": "maintain"})),
+        ("GET", "/repos/acme/app/collaborators/reader/permission") => ok(json!({"permission": "read", "role_name": "read"})),
+        ("GET", "/repos/acme/app/collaborators/triager/permission") => ok(json!({"permission": "read", "role_name": "triage"})),
+        ("GET", "/repos/acme/app/collaborators/oldadmin/permission") => ok(json!({"permission": "admin"})),
+        ("GET", "/repos/acme/app/collaborators/nobody/permission") => {
+            (axum::http::StatusCode::NOT_FOUND, axum::Json(json!({"message": "Not Found"}))).into_response()
+        }
+        ("GET", "/repos/acme/app/collaborators/hidden/permission") => {
+            (axum::http::StatusCode::FORBIDDEN, axum::Json(json!({"message": "Resource not accessible by integration"}))).into_response()
+        }
+        // Autofix: PR heads (same repository / fork) and the Git Data API.
+        ("GET", "/repos/acme/app/pulls/12") => ok(json!({
+            "head": {"ref": "feat/x", "sha": "p0", "repo": {"full_name": "acme/app", "default_branch": "main"}},
+            "base": {"ref": "main", "sha": "m0", "repo": {"full_name": "acme/app", "default_branch": "main"}}
+        })),
+        ("GET", "/repos/acme/app/pulls/13") => ok(json!({
+            "head": {"ref": "patch-1", "sha": "f0", "repo": {"full_name": "someone/app", "default_branch": "main"}},
+            "base": {"ref": "main", "sha": "m0", "repo": {"full_name": "acme/app", "default_branch": "main"}}
+        })),
+        ("GET", "/repos/acme/app/git/commits/p0" | "/repos/acme/locked/git/commits/p0") => ok(json!({"sha": "p0", "tree": {"sha": "t0"}})),
+        ("POST", "/repos/acme/app/git/blobs") => ok(json!({"sha": format!("b-{}", body_json["content"].as_str().unwrap_or("").len())})),
+        ("POST", "/repos/acme/app/git/trees") => ok(json!({"sha": "t1"})),
+        ("POST", "/repos/acme/app/git/commits") => ok(json!({"sha": "c1"})),
+        ("PATCH", "/repos/acme/app/git/refs/heads/feat/x") => ok(json!({"ref": "refs/heads/feat/x", "object": {"sha": "c1"}})),
+        ("POST", "/repos/acme/locked/git/blobs") => {
+            (axum::http::StatusCode::FORBIDDEN, axum::Json(json!({"message": "Resource not accessible by integration"}))).into_response()
+        }
         ("POST", "/app/installations/42/access_tokens") => ok(json!({"token": "ghs_test", "expires_at": *m.token_expiry.lock().unwrap()})),
         ("GET", "/app/installations/42") => ok(json!({"id": 42, "account": {"login": "acme", "type": "Organization"}})),
         ("GET", "/repos/acme/app/pulls/7") if h("accept") == "application/vnd.github.v3.diff" => "diff --git a/x b/x\n".into_response(),
@@ -388,4 +418,62 @@ async fn graphql_resolves_only_our_unresolved_threads_across_pages() {
     // GraphQL errors (HTTP 200 + `errors`) surface as integration errors.
     let err = gh.resolve_review_thread("T_bad").await.unwrap_err();
     assert!(err.to_string().contains("Resource not accessible"), "{err}");
+}
+
+#[tokio::test]
+async fn autofix_commits_through_the_git_data_api() {
+    use mantis_integrations::github::FileWrite;
+    let mock = Mock::default();
+    let base = start(mock.clone()).await;
+    let gh = mantis_integrations::GitHubProvider::with_token(base.clone(), "ghs_tok").unwrap();
+    let repo = RepoRef::new("acme", "app");
+
+    let head = gh.pull_head(&repo, 12).await.unwrap();
+    assert_eq!((head.head_repo.as_str(), head.head_ref.as_str(), head.head_sha.as_str()), ("acme/app", "feat/x", "p0"));
+    assert_eq!((head.base_repo.as_str(), head.default_branch.as_str()), ("acme/app", "main"));
+    assert_eq!(gh.pull_head(&repo, 13).await.unwrap().head_repo, "someone/app", "a fork's branch lives in the fork");
+
+    let files = vec![FileWrite { path: "src/a.rs".into(), mode: "100644".into(), content: b"fn a() {}\n".to_vec() }];
+    let sha = gh.commit_files(&repo, "feat/x", "p0", &files, "mantis: fix Off by one").await.unwrap();
+    assert_eq!(sha, "c1");
+    let reqs = mock.reqs.lock().unwrap().clone();
+    let find = |m: &str, path: &str| reqs.iter().find(|r| r.method == m && r.path == path).cloned().unwrap_or_else(|| panic!("{m} {path}"));
+    assert_eq!(find("POST", "/repos/acme/app/git/blobs").body, json!({"content": "Zm4gYSgpIHt9Cg==", "encoding": "base64"}));
+    assert_eq!(
+        find("POST", "/repos/acme/app/git/trees").body,
+        json!({"base_tree": "t0", "tree": [{"path": "src/a.rs", "mode": "100644", "type": "blob", "sha": "b-16"}]})
+    );
+    assert_eq!(
+        find("POST", "/repos/acme/app/git/commits").body,
+        json!({"message": "mantis: fix Off by one", "tree": "t1", "parents": ["p0"]})
+    );
+    assert_eq!(find("PATCH", "/repos/acme/app/git/refs/heads/feat/x").body, json!({"sha": "c1", "force": false}), "never a force push");
+
+    // Without the Contents: write permission GitHub refuses the first write; nothing else is attempted.
+    let locked = RepoRef::new("acme", "locked");
+    let err = gh.commit_files(&locked, "feat/x", "p0", &files, "m").await.unwrap_err();
+    assert!(matches!(err, mantis_core::MantisError::Forbidden(_) | mantis_core::MantisError::NotFound(_)), "{err:?}");
+    let reqs = mock.reqs.lock().unwrap().clone();
+    assert!(!reqs.iter().any(|r| r.path.starts_with("/repos/acme/locked/git/trees")), "stops at the refused write");
+}
+
+#[tokio::test]
+async fn only_write_maintain_and_admin_can_change_things() {
+    let mock = Mock::default();
+    let base = start(mock.clone()).await;
+    let gh = mantis_integrations::GitHubProvider::with_token(base.clone(), "ghs_tok").unwrap();
+    let repo = RepoRef::new("acme", "app");
+    for (login, want) in [
+        ("writer", Some(true)),
+        ("maint", Some(true)),
+        ("oldadmin", Some(true)),
+        ("reader", Some(false)),
+        ("triager", Some(false)),
+        ("nobody", Some(false)),
+        ("hidden", None),
+        ("", None),
+        ("../etc", None),
+    ] {
+        assert_eq!(gh.user_can_write(&repo, login).await.unwrap(), want, "{login}");
+    }
 }
