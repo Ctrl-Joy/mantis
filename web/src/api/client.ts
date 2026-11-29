@@ -1,6 +1,23 @@
 import type { ApiErrorBody } from "./types";
 
-export const API_BASE = "/api";
+/**
+ * Backend origin for split deployments, from the build-time `VITE_API_BASE_URL`
+ * (e.g. "https://mantis-api.example.com"). Empty (the default) means same origin:
+ * the Vite dev proxy, the Rust server serving dist/, or a Vercel rewrite of /api/*.
+ * Cross-origin mode needs CORS with credentials and a cookie the browser will send
+ * cross-origin; see web/README.md. The rewrite is the recommended setup.
+ */
+export const API_ORIGIN = normalizeOrigin(import.meta.env.VITE_API_BASE_URL);
+export const API_BASE = `${API_ORIGIN}/api`;
+
+export function normalizeOrigin(v: string | undefined | null): string {
+  return (v ?? "").trim().replace(/\/+$/, "");
+}
+
+/** Prefixes a root-relative URL (e.g. "/api/events") with API_ORIGIN; anything else is returned as is. */
+export function resolveApiUrl(url: string, origin: string = API_ORIGIN): string {
+  return origin && url.startsWith("/") && !url.startsWith("//") ? `${origin}${url}` : url;
+}
 
 /** Typed API error. `status` is the HTTP status (0 for network failure). */
 export class ApiError extends Error {

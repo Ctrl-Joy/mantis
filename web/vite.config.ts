@@ -29,5 +29,7 @@ export default defineConfig({
     environment: "jsdom",
     globals: true,
     include: ["src/**/*.test.{ts,tsx}"],
+    // Playwright specs live in e2e/ and run with `pnpm e2e`, never under vitest.
+    exclude: ["e2e/**", "node_modules/**", "dist/**"],
   },
 });

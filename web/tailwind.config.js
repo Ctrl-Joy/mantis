@@ -1,3 +1,5 @@
+import animate from "tailwindcss-animate";
+
 /** @type {import('tailwindcss').Config} */
 const v = (name) => `rgb(var(--${name}) / <alpha-value>)`;
 export default {
@@ -41,8 +43,21 @@ export default {
         del: v("diff-del"),
         "del-strong": v("diff-del-strong"),
         hunk: v("diff-hunk"),
+        // shadcn/ui semantic names, aliased onto the MANTIS tokens (see --background … in
+        // src/index.css) so components added with the shadcn CLI pick up the same palette.
+        // Note: `accent` and `muted` keep their MANTIS meaning (brand green / muted surface).
+        background: v("background"),
+        foreground: v("foreground"),
+        card: { DEFAULT: v("card"), foreground: v("card-foreground") },
+        popover: { DEFAULT: v("popover"), foreground: v("popover-foreground") },
+        primary: { DEFAULT: v("primary"), foreground: v("primary-foreground") },
+        secondary: { DEFAULT: v("secondary"), foreground: v("secondary-foreground") },
+        destructive: { DEFAULT: v("destructive"), foreground: v("destructive-foreground") },
+        "muted-foreground": v("muted-foreground"),
+        input: v("input"),
+        ring: v("ring"),
       },
     },
   },
-  plugins: [],
+  plugins: [animate],
 };
