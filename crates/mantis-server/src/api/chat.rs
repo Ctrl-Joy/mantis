@@ -45,31 +45,34 @@ pub async fn ask(
     if question.chars().count() < 2 {
         return Err(ApiError::invalid("ask a question"));
     }
-    let thread = match b.thread_id {
+    // Validate the target before counting the question against the limits.
+    let existing = match b.thread_id {
         Some(id) => {
             let t = state.db.get_chat_thread(id).await?;
             if t.org_id != auth.org_id() || t.repo_id != repo.id {
                 return Err(ApiError::not_found(format!("chat thread {id}")));
             }
-            t
+            Some(t)
         }
-        None => {
-            let pr_id = match b.pr_id {
-                Some(id) => {
-                    let (pr, r) = pr_for(&state, &auth, id).await?;
-                    if r.id != repo.id {
-                        return Err(ApiError::invalid("that pull request belongs to another repository"));
-                    }
-                    Some(pr.id)
-                }
-                None => None,
-            };
-            state.db.create_chat_thread(auth.org_id(), repo.id, pr_id, Some(auth.user.id), "dashboard", &question).await?
-        }
+        None => None,
     };
-    if let Some(reason) = crate::pipeline::limits::check_question(&state, &repo).await? {
+    let pr_id = match (&existing, b.pr_id) {
+        (None, Some(id)) => {
+            let (pr, r) = pr_for(&state, &auth, id).await?;
+            if r.id != repo.id {
+                return Err(ApiError::invalid("that pull request belongs to another repository"));
+            }
+            Some(pr.id)
+        }
+        _ => None,
+    };
+    if let Some(reason) = crate::pipeline::limits::admit_question(&state, &repo).await? {
         return Err(ApiError::forbidden(reason));
     }
+    let thread = match existing {
+        Some(t) => t,
+        None => state.db.create_chat_thread(auth.org_id(), repo.id, pr_id, Some(auth.user.id), "dashboard", &question).await?,
+    };
     let pr = match thread.pr_id {
         Some(id) => Some(state.db.get_pull_request(id).await?),
         None => None,

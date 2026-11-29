@@ -27,3 +27,17 @@ CREATE TABLE chat_messages (
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX chat_messages_thread_idx ON chat_messages (thread_id, created_at);
+
+-- A `@mantis ask` question is stored once per source comment, so a retried
+-- answer job reuses it instead of asking the model again.
+ALTER TABLE chat_messages ADD COLUMN external_key TEXT UNIQUE;
+
+-- One row per admitted question. Limits count these, so deleting a
+-- conversation never gives the allowance back.
+CREATE TABLE chat_usage (
+    id          UUID PRIMARY KEY,
+    org_id      UUID NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX chat_usage_org_idx ON chat_usage (org_id, created_at);
+CREATE INDEX chat_usage_created_idx ON chat_usage (created_at);

@@ -30,7 +30,16 @@ pub struct ChatMessageRow {
     pub providers: Vec<String>,
     pub status: String,
     pub error: Option<String>,
+    pub external_key: Option<String>,
     pub created_at: DateTime<Utc>,
+}
+
+/// Outcome of [`Db::admit_question`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Admission {
+    Admitted,
+    DailyLimit,
+    MonthlyLimit,
 }
 
 impl Db {
@@ -132,18 +141,88 @@ impl Db {
             .map_err(db_err)
     }
 
-    /// Answers (assistant messages, any status) since `since`, for one MANTIS
-    /// organization or the whole server.
-    pub async fn count_chat_answers(&self, since: DateTime<Utc>, org_id: Option<Uuid>) -> Result<i64> {
-        sqlx::query_scalar(
-            "SELECT count(*) FROM chat_messages m JOIN chat_threads t ON t.id = m.thread_id
-             WHERE m.role='assistant' AND m.created_at >= $1 AND ($2::uuid IS NULL OR t.org_id = $2)",
-        )
-        .bind(since)
-        .bind(org_id)
-        .fetch_one(&self.pool)
-        .await
-        .map_err(db_err)
+    /// Admit one question for `org_id`, or say which limit stops it. The counts
+    /// and the usage insert run under one server-wide advisory lock, so
+    /// concurrent questions cannot both take the last slot. `0` = unlimited.
+    pub async fn admit_question(
+        &self,
+        org_id: Uuid,
+        day_start: DateTime<Utc>,
+        daily_limit: i64,
+        month_start: DateTime<Utc>,
+        monthly_limit: i64,
+    ) -> Result<Admission> {
+        let mut tx = self.pool.begin().await.map_err(db_err)?;
+        sqlx::query("SELECT pg_advisory_xact_lock(7_340_811)").execute(&mut *tx).await.map_err(db_err)?;
+        if monthly_limit > 0 {
+            let n: i64 = sqlx::query_scalar("SELECT count(*) FROM chat_usage WHERE created_at >= $1")
+                .bind(month_start)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(db_err)?;
+            if n >= monthly_limit {
+                return Ok(Admission::MonthlyLimit);
+            }
+        }
+        if daily_limit > 0 {
+            let n: i64 = sqlx::query_scalar("SELECT count(*) FROM chat_usage WHERE org_id = $1 AND created_at >= $2")
+                .bind(org_id)
+                .bind(day_start)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(db_err)?;
+            if n >= daily_limit {
+                return Ok(Admission::DailyLimit);
+            }
+        }
+        sqlx::query("INSERT INTO chat_usage (id, org_id) VALUES ($1, $2)")
+            .bind(Uuid::new_v4())
+            .bind(org_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(db_err)?;
+        tx.commit().await.map_err(db_err)?;
+        Ok(Admission::Admitted)
+    }
+
+    /// Questions admitted since `since` (for one organization, or the server).
+    pub async fn count_chat_usage(&self, since: DateTime<Utc>, org_id: Option<Uuid>) -> Result<i64> {
+        sqlx::query_scalar("SELECT count(*) FROM chat_usage WHERE created_at >= $1 AND ($2::uuid IS NULL OR org_id = $2)")
+            .bind(since)
+            .bind(org_id)
+            .fetch_one(&self.pool)
+            .await
+            .map_err(db_err)
+    }
+
+    /// A question stored with `external_key` (e.g. the PR comment it came from).
+    pub async fn chat_message_by_key(&self, key: &str) -> Result<Option<ChatMessageRow>> {
+        sqlx::query_as::<_, ChatMessageRow>("SELECT * FROM chat_messages WHERE external_key = $1")
+            .bind(key)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(db_err)
+    }
+
+    pub async fn set_chat_message_key(&self, id: Uuid, key: &str) -> Result<()> {
+        sqlx::query("UPDATE chat_messages SET external_key = $2 WHERE id = $1")
+            .bind(id)
+            .bind(key)
+            .execute(&self.pool)
+            .await
+            .map_err(db_err)?;
+        Ok(())
+    }
+
+    /// The newest conversation of a pull request started from `origin` (e.g. its
+    /// `@mantis ask` thread on GitHub), so follow-ups keep their context.
+    pub async fn latest_pr_thread(&self, pr_id: Uuid, origin: &str) -> Result<Option<ChatThreadRow>> {
+        sqlx::query_as::<_, ChatThreadRow>("SELECT * FROM chat_threads WHERE pr_id = $1 AND origin = $2 ORDER BY updated_at DESC LIMIT 1")
+            .bind(pr_id)
+            .bind(origin)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(db_err)
     }
 
     /// Answers still pending after `older_than` (e.g. the server restarted mid-answer).

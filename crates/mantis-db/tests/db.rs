@@ -797,8 +797,19 @@ async fn chat_threads_messages_and_counts() {
     let t = db.create_chat_thread(org, repo.id, None, None, "dashboard", "Where is login handled?").await.unwrap();
     db.add_chat_message(t.id, "user", "Where is login handled?", "done").await.unwrap();
     let a = db.add_chat_message(t.id, "assistant", "", "pending").await.unwrap();
-    assert_eq!(db.count_chat_answers(since, Some(org)).await.unwrap(), 1);
-    assert_eq!(db.count_chat_answers(since, Some(Uuid::new_v4())).await.unwrap(), 0);
+    // Admission counts durable usage rows, atomically with the insert.
+    use mantis_db::chat::Admission;
+    let month = since - chrono::Duration::days(40);
+    assert_eq!(db.admit_question(org, since, 2, month, 0).await.unwrap(), Admission::Admitted);
+    assert_eq!(db.admit_question(org, since, 2, month, 0).await.unwrap(), Admission::Admitted);
+    assert_eq!(db.admit_question(org, since, 2, month, 0).await.unwrap(), Admission::DailyLimit);
+    assert_eq!(db.count_chat_usage(since, Some(org)).await.unwrap(), 2, "a refused question is not recorded");
+    let other = db.create_org("Other", &uniq("org")).await.unwrap().id;
+    assert_eq!(db.admit_question(other, since, 2, month, 0).await.unwrap(), Admission::Admitted, "daily is per organization");
+    // Concurrent admissions never exceed the limit.
+    let busy = db.create_org("Busy", &uniq("org")).await.unwrap().id;
+    let results = futures::future::join_all((0..8).map(|_| db.admit_question(busy, since, 3, month, 0))).await;
+    assert_eq!(results.iter().filter(|r| matches!(r, Ok(Admission::Admitted))).count(), 3);
     db.finish_chat_message(
         a.id,
         "done",
@@ -817,6 +828,9 @@ async fn chat_threads_messages_and_counts() {
     let b = db.add_chat_message(t.id, "assistant", "", "pending").await.unwrap();
     assert!(db.fail_stale_chat_answers(chrono::Utc::now() + chrono::Duration::seconds(1)).await.unwrap() >= 1);
     assert_eq!(db.chat_messages(t.id).await.unwrap().iter().find(|m| m.id == b.id).unwrap().status, "failed");
+    db.set_chat_message_key(msgs[0].id, "github:r:42").await.unwrap();
+    assert_eq!(db.chat_message_by_key("github:r:42").await.unwrap().map(|m| m.id), Some(msgs[0].id));
     db.delete_chat_thread(t.id).await.unwrap();
     assert!(db.chat_messages(t.id).await.unwrap().is_empty());
+    assert_eq!(db.count_chat_usage(since, Some(org)).await.unwrap(), 2, "deleting a conversation keeps its usage");
 }

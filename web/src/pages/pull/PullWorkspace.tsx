@@ -232,7 +232,7 @@ export default function PullWorkspace() {
             <TabsContent value="rejected" className="h-full overflow-y-auto">
               <RejectedTab review={r} rejected={rejected} />
             </TabsContent>
-            <TabsContent value="ask" className="h-full p-4">
+            <TabsContent value="ask" className="h-full overflow-y-auto p-4">
               {p && <ChatPanel key={p.id} repoId={p.repo_id} repoName={p.repo ? `${p.repo.owner}/${p.repo.name}` : "this repository"} prId={p.id} />}
             </TabsContent>
           </>

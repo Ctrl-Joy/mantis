@@ -205,6 +205,45 @@ pub fn citations(text: &str) -> Vec<(String, u32, u32)> {
     out
 }
 
+/// Rewrite every `[path:a-b]` citation in one left-to-right pass with `f(path,
+/// a, b, raw)`. A citation that is already a Markdown link (`[…](…)`) is kept
+/// as is, so rewriting twice never nests links.
+pub fn rewrite_citations(text: &str, mut f: impl FnMut(&str, u32, u32, &str) -> String) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open) = rest.find('[') {
+        out.push_str(&rest[..open]);
+        let after = &rest[open..];
+        let Some(close) = after.find(']') else {
+            out.push_str(after);
+            return out;
+        };
+        let raw = &after[..=close];
+        let linked = after[close + 1..].starts_with('(');
+        match (linked, citations(raw).into_iter().next()) {
+            (false, Some((path, a, b))) => out.push_str(&f(&path, a, b, raw)),
+            _ => out.push_str(raw),
+        }
+        rest = &after[close + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Keep only citations that point at retrieved code: an unsupported one becomes
+/// plain text marked as unverified, so it is never shown as a link.
+pub fn drop_unsupported_citations(text: &str, hits: &[SearchHit]) -> String {
+    rewrite_citations(text, |path, a, b, raw| {
+        let ok = hits.iter().any(|h| h.location.path == path && h.location.lines.start <= b && h.location.lines.end >= a);
+        if ok {
+            raw.to_string()
+        } else {
+            let lines = if a == b { a.to_string() } else { format!("{a}-{b}") };
+            format!("`{path}:{lines}` (not in the code MANTIS searched)")
+        }
+    })
+}
+
 /// Retrieved locations, marked `cited` when the answer cites an overlapping range.
 pub fn ground(hits: &[SearchHit], text: &str) -> Vec<Source> {
     let cited = citations(text);
@@ -285,7 +324,7 @@ pub async fn answer(
     }
     let text = resp.text.trim().to_string();
     let text = if search_requests(&text).is_empty() {
-        text
+        drop_unsupported_citations(&text, &ctx.hits)
     } else {
         "MANTIS could not find enough code to answer this. Try naming a function, file or error message.".to_string()
     };
@@ -307,40 +346,95 @@ pub async fn answer(
     repo: &RepoRow,
     pr: Option<&PullRequestRow>,
     question: &str,
-    _history: &[ChatMessageRow],
+    history: &[ChatMessageRow],
 ) -> Result<Answer> {
-    let ctx = gather(state, repo, pr, question).await?;
+    let ctx = gather(state, repo, pr, &search_query(question, history)).await?;
     let text = no_model_answer(&ctx);
     Ok(Answer { sources: ground(&ctx.hits, &text), text, providers: vec!["mock:deterministic".into()] })
 }
 
-/// `@mantis ask` on a pull request: answer, store the thread, reply on the PR.
+/// `@mantis ask` on a pull request: answer in the PR's conversation and reply.
+///
+/// The question is stored under a key from its source comment. A retried job
+/// finds it: a finished answer is only re-posted, and an unfinished one is
+/// written again without counting against the limits a second time.
 pub async fn answer_on_pull_request(state: &AppState, p: crate::jobs::AskPayload) -> Result<()> {
     let repo = state.db.get_repo(p.repo_id).await?;
     let reply = |body: String| {
         let body = if repo.provider == "github" { body } else { format!("{body}\n\n{}", crate::api::REPLY_MARKER) };
         crate::jobs::ReplyPayload { repo_id: repo.id, pr_number: p.pr_number, comment_id: Some(p.comment_id), body }
     };
-    if let Some(reason) = crate::pipeline::limits::check_question(state, &repo).await? {
-        crate::jobs::enqueue_reply(state, reply(reason)).await?;
-        return Ok(());
-    }
+    let key = format!("{}:{}:{}", repo.provider, repo.id, p.comment_id);
     let pr = state.db.find_pull_request(repo.id, p.pr_number).await?;
-    let thread = state.db.create_chat_thread(repo.org_id, repo.id, pr.as_ref().map(|x| x.id), None, &repo.provider, &p.question).await?;
-    state.db.add_chat_message(thread.id, "user", &p.question, "done").await?;
-    let pending = state.db.add_chat_message(thread.id, "assistant", "", "pending").await?;
-    let body = match answer(state, &repo, pr.as_ref(), &p.question, &[]).await {
+
+    let (thread_id, pending_id) = match state.db.chat_message_by_key(&key).await? {
+        Some(question) => {
+            let msgs = state.db.chat_messages(question.thread_id).await?;
+            let next = msgs.iter().skip_while(|m| m.id != question.id).nth(1).filter(|m| m.role == "assistant");
+            match next {
+                Some(done) if done.status == "done" => {
+                    let a = stored_answer(done);
+                    crate::jobs::enqueue_reply(state, reply(render_reply(state, &repo, &a))).await?;
+                    return Ok(());
+                }
+                Some(unfinished) => (question.thread_id, unfinished.id),
+                None => (question.thread_id, state.db.add_chat_message(question.thread_id, "assistant", "", "pending").await?.id),
+            }
+        }
+        None => {
+            if let Some(reason) = crate::pipeline::limits::admit_question(state, &repo).await? {
+                crate::jobs::enqueue_reply(state, reply(reason)).await?;
+                return Ok(());
+            }
+            // One conversation per pull request and code host, so follow-ups keep context.
+            let thread = match pr.as_ref() {
+                Some(x) => state.db.latest_pr_thread(x.id, &repo.provider).await?,
+                None => None,
+            };
+            let thread = match thread {
+                Some(t) => t,
+                None => {
+                    state.db.create_chat_thread(repo.org_id, repo.id, pr.as_ref().map(|x| x.id), None, &repo.provider, &p.question).await?
+                }
+            };
+            let q = state.db.add_chat_message(thread.id, "user", &p.question, "done").await?;
+            state.db.set_chat_message_key(q.id, &key).await?;
+            (thread.id, state.db.add_chat_message(thread.id, "assistant", "", "pending").await?.id)
+        }
+    };
+    // History: everything in the conversation before this question.
+    let history: Vec<ChatMessageRow> =
+        state.db.chat_messages(thread_id).await?.into_iter().take_while(|m| m.external_key.as_deref() != Some(key.as_str())).collect();
+    let body = match answer(state, &repo, pr.as_ref(), &p.question, &history).await {
         Ok(a) => {
-            state.db.finish_chat_message(pending.id, "done", &a.text, &sources_json(&a.sources), &a.providers, None).await?;
+            state.db.finish_chat_message(pending_id, "done", &a.text, &sources_json(&a.sources), &a.providers, None).await?;
             render_reply(state, &repo, &a)
         }
         Err(e) => {
-            state.db.finish_chat_message(pending.id, "failed", "", &json!([]), &[], Some(&e.to_string())).await?;
+            state.db.finish_chat_message(pending_id, "failed", "", &json!([]), &[], Some(&e.to_string())).await?;
             format!("MANTIS could not answer this question right now ({e}). Try again in a few minutes.")
         }
     };
     crate::jobs::enqueue_reply(state, reply(body)).await?;
     Ok(())
+}
+
+fn stored_answer(m: &ChatMessageRow) -> Answer {
+    let sources: Vec<Source> = m
+        .sources
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|s| {
+            Some(Source {
+                path: s["path"].as_str()?.to_string(),
+                start_line: s["start_line"].as_u64()? as u32,
+                end_line: s["end_line"].as_u64()? as u32,
+                cited: s["cited"].as_bool().unwrap_or(false),
+            })
+        })
+        .collect();
+    Answer { text: m.content.clone(), sources, providers: m.providers.clone() }
 }
 
 /// The answer as a PR comment: citations link to the indexed code on GitHub.
@@ -356,15 +450,13 @@ fn render_reply_with(cfg: &crate::config::AppConfig, repo: &RepoRow, a: &Answer)
             format!("{}/{}/{}/blob/{sha}/{path}#{lines}", cfg.github.web_base, repo.owner, repo.name)
         })
     };
-    let mut text = a.text.clone();
-    for (path, s, e) in citations(&a.text) {
-        if let Some(url) = link(&path, s, e) {
-            let label = if s == e { format!("{path}:{s}") } else { format!("{path}:{s}-{e}") };
-            for raw in [format!("[{label}]"), format!("[`{path}`:{}]", if s == e { s.to_string() } else { format!("{s}-{e}") })] {
-                text = text.replacen(&raw, &format!("[{label}]({url})"), 1);
-            }
+    let text = rewrite_citations(&a.text, |path, s, e, raw| {
+        let label = if s == e { format!("{path}:{s}") } else { format!("{path}:{s}-{e}") };
+        match link(path, s, e) {
+            Some(url) => format!("[{label}]({url})"),
+            None => raw.to_string(),
         }
-    }
+    });
     let short = &sha[..sha.len().min(7)];
     format!(
         "{text}\n\n<sub>MANTIS · answered from the indexed code at `{short}` · ask a follow-up with `@{} ask …`</sub>",
@@ -470,6 +562,7 @@ mod tests {
             providers: vec![],
             status: "done".into(),
             error: None,
+            external_key: None,
             created_at: chrono::Utc::now(),
         };
         assert_eq!(search_query("where is login?", &[]), "where is login?");
@@ -482,5 +575,22 @@ mod tests {
         assert_eq!(search_requests("SEARCH: skipped:limit\nsearch: `skip_for_limits`"), vec!["skipped:limit", "skip_for_limits"]);
         assert!(search_requests("The answer is X.\nSEARCH: y").is_empty());
         assert!(search_requests("").is_empty());
+    }
+
+    #[test]
+    fn repeated_citations_are_each_linked_once() {
+        let mut n = 0;
+        let out = rewrite_citations("[a.rs:1-2] then [a.rs:1-2] and [b.rs:3](http://x) [not one]", |p, a, b, _| {
+            n += 1;
+            format!("[{p}:{a}-{b}](u{n})")
+        });
+        assert_eq!(out, "[a.rs:1-2](u1) then [a.rs:1-2](u2) and [b.rs:3](http://x) [not one]");
+    }
+
+    #[test]
+    fn unsupported_citations_are_not_linked() {
+        let hits = vec![hit("src/auth.rs", 1, 40)];
+        let out = drop_unsupported_citations("Real [src/auth.rs:5-9], invented [src/made_up.rs:1-2].", &hits);
+        assert_eq!(out, "Real [src/auth.rs:5-9], invented `src/made_up.rs:1-2` (not in the code MANTIS searched).");
     }
 }

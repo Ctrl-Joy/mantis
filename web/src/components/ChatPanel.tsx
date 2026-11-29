@@ -68,6 +68,9 @@ export function ChatPanel({ repoId, repoName, prId }: { repoId: string; repoName
   const threads = useChatThreads(repoId, prId);
   const [active, setActive] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
+  // The conversation shown now, read when a request finishes (state in the callback would be stale).
+  const activeRef = useRef<string | null>(null);
+  activeRef.current = active;
   const thread = useChatThread(active);
   const ask = useAsk(repoId);
   const del = useDeleteChatThread(repoId);
@@ -82,17 +85,22 @@ export function ChatPanel({ repoId, repoName, prId }: { repoId: string; repoName
   const send = (question: string) => {
     const q = question.trim();
     if (q.length < 2 || ask.isPending || pending) return;
+    const startedIn = active;
     ask.mutate(
       { question: q, thread_id: active, pr_id: active ? null : prId ?? null },
       {
         onSuccess: (r) => {
-          setActive(r.thread_id);
-          setDraft("");
+          // Don't pull the user back if they opened another conversation meanwhile.
+          if (activeRef.current === startedIn) setActive(r.thread_id);
+          // Only clear the box if it still holds the question that was sent.
+          setDraft((d) => (d.trim() === q ? "" : d));
         },
       },
     );
   };
-  const lastQuestion = [...messages].reverse().find((m) => m.role === "user")?.content;
+  /** The question each answer replies to, so "Ask again" retries the right one. */
+  const questionFor = (i: number) => messages.slice(0, i).reverse().find((m) => m.role === "user")?.content;
+  const threadList = threads.data ?? [];
   const suggestions = prId ? PR_SUGGESTIONS : REPO_SUGGESTIONS;
 
   return (
@@ -121,6 +129,21 @@ export function ChatPanel({ repoId, repoName, prId }: { repoId: string; repoName
       </aside>
 
       <section className="flex min-w-0 flex-1 flex-col" aria-label="Ask MANTIS">
+        {/* Narrow screens: the conversation list is hidden, so offer a picker and a new-question button. */}
+        <div className="flex items-center gap-2 border-b border-border px-3 py-2 md:hidden">
+          <select
+            aria-label="Conversation"
+            className="h-8 min-w-0 flex-1 rounded border border-border bg-bg px-2 text-xs"
+            value={active ?? ""}
+            onChange={(e) => setActive(e.target.value || null)}
+          >
+            <option value="">New question</option>
+            {threadList.map((t) => (
+              <option key={t.id} value={t.id}>{t.title}</option>
+            ))}
+          </select>
+          <Button size="sm" icon={<MessageSquarePlus className="h-3.5 w-3.5" />} onClick={() => setActive(null)}>New</Button>
+        </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
           {!active ? (
             <EmptyState
@@ -141,11 +164,11 @@ export function ChatPanel({ repoId, repoName, prId }: { repoId: string; repoName
             <ErrorState error={thread.error} compact />
           ) : (
             <ol className="space-y-5">
-              {messages.map((m) => (
+              {messages.map((m, i) => (
                 <li key={m.id} className={cn("flex gap-3", m.role === "user" && "justify-end")}>
                   {m.role === "assistant" && <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-accent/15 text-accent"><Bot className="h-3.5 w-3.5" /></span>}
                   <div className={cn("min-w-0", m.role === "user" ? "max-w-[80%] rounded-lg bg-muted px-3 py-2 text-sm whitespace-pre-wrap" : "flex-1")}>
-                    {m.role === "user" ? m.content : <Answer m={m} repoId={repoId} onRetry={() => lastQuestion && send(lastQuestion)} />}
+                    {m.role === "user" ? m.content : <Answer m={m} repoId={repoId} onRetry={() => { const q = questionFor(i); if (q) send(q); }} />}
                   </div>
                 </li>
               ))}
