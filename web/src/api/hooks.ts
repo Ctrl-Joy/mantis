@@ -408,8 +408,10 @@ export function useUpdateSettings() {
 }
 export const useAiSettings = () =>
   useQuery({ queryKey: qk.aiSettings, queryFn: () => api.get<AiSettings>("/settings/ai"), staleTime: 5 * 60_000 });
+// Polled as well as refreshed on stream events: not every job kind (e.g. post_review)
+// publishes a lifecycle event, so without polling a finished job could stay listed.
 export const useJobs = (status?: string) =>
-  useQuery({ queryKey: qk.jobs(status), queryFn: () => api.list<Job>("/jobs", { status }) });
+  useQuery({ queryKey: qk.jobs(status), queryFn: () => api.list<Job>("/jobs", { status }), refetchInterval: 10_000 });
 export const useHealth = () =>
   useQuery({ queryKey: qk.health, queryFn: () => api.get<Health>("/health"), staleTime: 30_000 });
 export const useTestRun = (id: string | null, enabled = true) =>
