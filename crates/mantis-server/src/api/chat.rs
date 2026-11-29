@@ -78,8 +78,9 @@ pub async fn ask(
     let history = state.db.chat_messages(thread.id).await?;
     let admitted = crate::pipeline::limits::admit_and_ask(&state, &repo, thread.id, &question, None).await;
     if created && !matches!(admitted, Ok(Ok(_))) {
-        // Nothing was stored in a conversation created for this question: remove it.
-        if let Err(e) = state.db.delete_chat_thread(thread.id).await {
+        // Remove the conversation created for this question, unless another
+        // request has stored messages in it since.
+        if let Err(e) = state.db.delete_empty_chat_thread(thread.id).await {
             tracing::warn!(error = %e, "removing an empty chat thread failed");
         }
     }
@@ -104,10 +105,15 @@ pub(crate) async fn fill_answer(
 ) {
     let res = chat::answer(&state, &repo, pr.as_ref(), &question, &history).await;
     let stored = match res {
-        Ok(a) => state.db.finish_chat_message(message_id, "done", &a.text, &chat::sources_json(&a.sources), &a.providers, None).await,
+        Ok(a) => {
+            state
+                .db
+                .finish_chat_message(message_id, "done", &a.text, &chat::sources_json(&a.sources), &a.providers, None, a.sha.as_deref())
+                .await
+        }
         Err(e) => {
             tracing::warn!(repo = %repo.id, error = %e, "chat answer failed");
-            state.db.finish_chat_message(message_id, "failed", "", &json!([]), &[], Some(&e.to_string())).await
+            state.db.finish_chat_message(message_id, "failed", "", &json!([]), &[], Some(&e.to_string()), None).await
         }
     };
     if let Err(e) = stored {

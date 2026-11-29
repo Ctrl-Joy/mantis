@@ -34,6 +34,8 @@ ALTER TABLE chat_messages ADD COLUMN external_key TEXT UNIQUE;
 -- An answer points at the question it answers (conversations can interleave).
 ALTER TABLE chat_messages ADD COLUMN answer_to UUID REFERENCES chat_messages(id) ON DELETE CASCADE;
 CREATE UNIQUE INDEX chat_messages_answer_to_idx ON chat_messages (answer_to) WHERE answer_to IS NOT NULL;
+-- For an answer: the indexed commit it was answered from (citation links point there).
+ALTER TABLE chat_messages ADD COLUMN source_sha TEXT;
 
 -- One row per admitted question. Limits count these, so deleting a
 -- conversation never gives the allowance back.

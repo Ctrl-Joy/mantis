@@ -43,6 +43,8 @@ pub struct Answer {
     pub text: String,
     pub sources: Vec<Source>,
     pub providers: Vec<String>,
+    /// The indexed commit the answer was given from (citation links point there).
+    pub sha: Option<String>,
 }
 
 /// Context gathered for one question.
@@ -293,7 +295,12 @@ pub async fn answer(
     let client = crate::ai::router(state).client("chat");
     if client.is_mock() {
         let text = no_model_answer(&ctx);
-        return Ok(Answer { sources: ground(&ctx.hits, &text), text, providers: vec!["mock:deterministic".into()] });
+        return Ok(Answer {
+            sources: ground(&ctx.hits, &text),
+            text,
+            providers: vec!["mock:deterministic".into()],
+            sha: repo.last_indexed_sha.clone(),
+        });
     }
     let mut req = CompletionRequest::new("chat.answer", system_prompt(repo, pr.is_some()), String::new());
     req.max_tokens = 3_000;
@@ -331,7 +338,12 @@ pub async fn answer(
     } else {
         "MANTIS could not find enough code to answer this. Try naming a function, file or error message.".to_string()
     };
-    Ok(Answer { sources: ground(&ctx.hits, &text), providers: vec![format!("{}:{}", resp.provider, resp.model)], text })
+    Ok(Answer {
+        sources: ground(&ctx.hits, &text),
+        providers: vec![format!("{}:{}", resp.provider, resp.model)],
+        text,
+        sha: repo.last_indexed_sha.clone(),
+    })
 }
 
 /// `SEARCH: …` lines when a reply is only a request for more code.
@@ -353,7 +365,7 @@ pub async fn answer(
 ) -> Result<Answer> {
     let ctx = gather(state, repo, pr, &search_query(question, history)).await?;
     let text = no_model_answer(&ctx);
-    Ok(Answer { sources: ground(&ctx.hits, &text), text, providers: vec!["mock:deterministic".into()] })
+    Ok(Answer { sources: ground(&ctx.hits, &text), text, providers: vec!["mock:deterministic".into()], sha: repo.last_indexed_sha.clone() })
 }
 
 /// `@mantis ask` on a pull request: answer in the PR's conversation and reply.
@@ -396,8 +408,9 @@ pub async fn answer_on_pull_request(state: &AppState, p: crate::jobs::AskPayload
             };
             let admitted = crate::pipeline::limits::admit_and_ask(state, &repo, thread.id, &p.question, Some(&key)).await;
             if created && !matches!(admitted, Ok(Ok(_))) {
-                // Nothing was stored in a conversation created for this question: remove it.
-                if let Err(e) = state.db.delete_chat_thread(thread.id).await {
+                // Remove the conversation created for this question, unless another
+                // request has stored messages in it since.
+                if let Err(e) = state.db.delete_empty_chat_thread(thread.id).await {
                     tracing::warn!(error = %e, "removing an empty chat thread failed");
                 }
             }
@@ -414,11 +427,14 @@ pub async fn answer_on_pull_request(state: &AppState, p: crate::jobs::AskPayload
     let history: Vec<ChatMessageRow> = state.db.chat_messages(thread_id).await?.into_iter().take_while(|m| m.id != question_id).collect();
     let body = match answer(state, &repo, pr.as_ref(), &p.question, &history).await {
         Ok(a) => {
-            state.db.finish_chat_message(pending_id, "done", &a.text, &sources_json(&a.sources), &a.providers, None).await?;
+            state
+                .db
+                .finish_chat_message(pending_id, "done", &a.text, &sources_json(&a.sources), &a.providers, None, a.sha.as_deref())
+                .await?;
             render_reply(state, &repo, &a)
         }
         Err(e) => {
-            state.db.finish_chat_message(pending_id, "failed", "", &json!([]), &[], Some(&e.to_string())).await?;
+            state.db.finish_chat_message(pending_id, "failed", "", &json!([]), &[], Some(&e.to_string()), None).await?;
             format!("MANTIS could not answer this question right now ({e}). Try again in a few minutes.")
         }
     };
@@ -441,7 +457,7 @@ fn stored_answer(m: &ChatMessageRow) -> Answer {
             })
         })
         .collect();
-    Answer { text: m.content.clone(), sources, providers: m.providers.clone() }
+    Answer { text: m.content.clone(), sources, providers: m.providers.clone(), sha: m.source_sha.clone() }
 }
 
 /// The answer as a PR comment: citations link to the indexed code on GitHub.
@@ -450,7 +466,7 @@ pub fn render_reply(state: &AppState, repo: &RepoRow, a: &Answer) -> String {
 }
 
 fn render_reply_with(cfg: &crate::config::AppConfig, repo: &RepoRow, a: &Answer) -> String {
-    let sha = repo.last_indexed_sha.clone().unwrap_or_else(|| repo.default_branch.clone());
+    let sha = a.sha.clone().or_else(|| repo.last_indexed_sha.clone()).unwrap_or_else(|| repo.default_branch.clone());
     let link = |path: &str, s: u32, e: u32| -> Option<String> {
         (repo.provider == "github").then(|| {
             let lines = if s == e { format!("L{s}") } else { format!("L{s}-L{e}") };
@@ -551,11 +567,16 @@ mod tests {
             external_id: None,
             created_at: chrono::Utc::now(),
         };
-        let a = Answer { text: "It is in [api/orders.py:10-12].".into(), sources: vec![], providers: vec![] };
+        let a = Answer { text: "It is in [api/orders.py:10-12].".into(), sources: vec![], providers: vec![], sha: None };
         let body = render_reply_with(&state_cfg, &repo, &a);
         let want = format!("[api/orders.py:10-12]({}/acme/shop/blob/0123456789abcdef/api/orders.py#L10-L12)", state_cfg.github.web_base);
         assert!(body.contains(&want), "{body}");
         assert!(body.contains("indexed code at `0123456`"));
+        // A stored answer keeps pointing at the commit it was answered from after re-indexing.
+        let pinned = Answer { sha: Some("fedcba9876543210".into()), ..a };
+        let body = render_reply_with(&state_cfg, &repo, &pinned);
+        assert!(body.contains("/blob/fedcba9876543210/api/orders.py#L10-L12"), "{body}");
+        assert!(body.contains("indexed code at `fedcba9`"), "{body}");
     }
 
     #[test]
@@ -571,6 +592,7 @@ mod tests {
             error: None,
             external_key: None,
             answer_to: None,
+            source_sha: None,
             created_at: chrono::Utc::now(),
         };
         assert_eq!(search_query("where is login?", &[]), "where is login?");

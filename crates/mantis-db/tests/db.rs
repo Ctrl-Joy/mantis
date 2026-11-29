@@ -811,11 +811,18 @@ async fn chat_threads_messages_and_counts() {
         &serde_json::json!([{"path": "src/auth.rs"}]),
         &["anthropic:x".into()],
         None,
+        Some("abc1234"),
     )
     .await
     .unwrap();
     let msgs = db.chat_messages(t.id).await.unwrap();
     assert_eq!((msgs[1].status.as_str(), msgs[1].providers.clone()), ("done", vec!["anthropic:x".to_string()]));
+    assert_eq!(msgs[1].source_sha.as_deref(), Some("abc1234"));
+    // Cleanup after a refused question only removes a thread nobody has written to.
+    assert!(!db.delete_empty_chat_thread(t.id).await.unwrap(), "a thread with messages is kept");
+    let empty = db.create_chat_thread(org, repo.id, None, None, "dashboard", "empty").await.unwrap();
+    assert!(db.delete_empty_chat_thread(empty.id).await.unwrap());
+    assert!(db.get_chat_thread(empty.id).await.is_err());
     assert_eq!(db.list_chat_threads(repo.id, None, 10).await.unwrap().len(), 1);
     // Limits: the second question takes the last daily slot; a refused one leaves nothing behind.
     db.admit_and_ask(org, t.id, "second", None, since, 2, month, 0).await.unwrap().unwrap();

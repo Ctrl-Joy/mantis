@@ -33,6 +33,8 @@ pub struct ChatMessageRow {
     pub external_key: Option<String>,
     /// For an answer: the question it answers.
     pub answer_to: Option<Uuid>,
+    /// For an answer: the indexed commit it was answered from.
+    pub source_sha: Option<String>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -96,6 +98,19 @@ impl Db {
         Ok(())
     }
 
+    /// Delete a thread only while it holds no messages. Returns whether it was deleted.
+    /// Used to clean up after a refused question without touching a conversation
+    /// another request has written to in the meantime.
+    pub async fn delete_empty_chat_thread(&self, id: Uuid) -> Result<bool> {
+        let r =
+            sqlx::query("DELETE FROM chat_threads t WHERE t.id=$1 AND NOT EXISTS (SELECT 1 FROM chat_messages m WHERE m.thread_id=t.id)")
+                .bind(id)
+                .execute(&self.pool)
+                .await
+                .map_err(db_err)?;
+        Ok(r.rows_affected() > 0)
+    }
+
     pub async fn add_chat_message(&self, thread_id: Uuid, role: &str, content: &str, status: &str) -> Result<ChatMessageRow> {
         let row = sqlx::query_as::<_, ChatMessageRow>(
             "INSERT INTO chat_messages (id, thread_id, role, content, status, created_at) VALUES ($1,$2,$3,$4,$5, clock_timestamp()) RETURNING *",
@@ -113,6 +128,7 @@ impl Db {
     }
 
     /// Fill in a pending assistant message (`status` 'done' or 'failed').
+    #[allow(clippy::too_many_arguments)]
     pub async fn finish_chat_message(
         &self,
         id: Uuid,
@@ -121,14 +137,16 @@ impl Db {
         sources: &Value,
         providers: &[String],
         error: Option<&str>,
+        source_sha: Option<&str>,
     ) -> Result<()> {
-        sqlx::query("UPDATE chat_messages SET status=$2, content=$3, sources=$4, providers=$5, error=$6 WHERE id=$1")
+        sqlx::query("UPDATE chat_messages SET status=$2, content=$3, sources=$4, providers=$5, error=$6, source_sha=$7 WHERE id=$1")
             .bind(id)
             .bind(status)
             .bind(content)
             .bind(sources)
             .bind(providers)
             .bind(error)
+            .bind(source_sha)
             .execute(&self.pool)
             .await
             .map_err(db_err)?;
