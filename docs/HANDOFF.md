@@ -1,7 +1,7 @@
 # MANTIS — handoff
 
-State on 2026-11-29. Everything below is on branch `claude/ecstatic-noether-mxtawo` (PR
-[Ctrl-Joy/mantis#1](https://github.com/Ctrl-Joy/mantis/pull/1)) and deployed from it. Read `README.md`,
+State on 2026-11-29. Everything below is on branch `mantis-v1` (PR
+[Ctrl-Joy/mantis#2](https://github.com/Ctrl-Joy/mantis/pull/2)) and deployed from it. Read `README.md`,
 `docs/architecture.md` and `bench/README.md` first.
 
 ## What is built
@@ -37,7 +37,7 @@ State on 2026-11-29. Everything below is on branch `claude/ecstatic-noether-mxta
 | Part | Where | Notes |
 |---|---|---|
 | Frontend | Vercel project `mantis` → https://mantis-mauve.vercel.app | `/api/*` rewritten to Render (`web/vercel.json`). Deployment protection is off. |
-| Backend | Render service `mantis` → https://mantis-k0ex.onrender.com | Docker, free plan, auto-deploys from the PR branch; health `/api/health`. |
+| Backend | Render service `mantis` → https://mantis-k0ex.onrender.com | Docker, free plan, auto-deploys from `mantis-v1`; health `/api/health`. |
 | Database | Neon project `mantis` (aws-us-west-2) | Direct (non-pooled) connection string in Render's `DATABASE_URL`. |
 | GitHub App | `mantis-review-c8u5` (App ID 5977052) | Private key is the Render secret file `github-app.pem`. Client and webhook secrets are Render env vars. |
 | Model | Claude | `ANTHROPIC_API_KEY` is set in Render. |
@@ -47,8 +47,8 @@ repo. `web/public/setup-github-app.html` registers a new GitHub App from a manif
 
 ## Open items (owner actions)
 
-1. **Merge PR #1.** Then point Render's branch at `main`, and let Vercel deploy production from `main`.
-2. **Resolve the security threads on PR #1.** Every finding is fixed in code and replied to. The threads were
+1. **Merge PR #2.** Then point Render's branch at `main`, and let Vercel deploy production from `main`.
+2. **Resolve the security threads on PR #1 (closed; replaced by #2).** Every finding is fixed in code and replied to. The threads were
    deliberately left open for the maintainer.
 3. **Grant autofix's permission.** GitHub App settings → Permissions → Contents: **Read and write**, then accept
    the change on the installation. Until then `@mantis fix` replies asking for it.
