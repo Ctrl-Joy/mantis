@@ -220,22 +220,17 @@ pub(crate) fn already_posted<'a>(
 }
 
 /// Provider base URLs must be `https://`, except on loopback hosts (local
-/// instances and tests): tokens are sent with every request.
+/// instances and tests): tokens are sent with every request. The URL is parsed
+/// with the same WHATWG parser reqwest uses, so the host checked here is the
+/// host requests go to (`http://example.com\@localhost` is `example.com`).
 pub(crate) fn require_secure_url(url: &str, what: &str) -> Result<()> {
-    if url.starts_with("https://") {
-        return Ok(());
-    }
-    let Some(rest) = url.strip_prefix("http://") else {
-        return Err(mantis_core::MantisError::Invalid(format!("{what} must be https: {url}")));
-    };
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
-    let host =
-        if let Some(v6) = host.strip_prefix('[') { v6.split(']').next().unwrap_or("") } else { host.split(':').next().unwrap_or("") };
-    if matches!(host, "localhost" | "127.0.0.1" | "::1") {
-        Ok(())
-    } else {
-        Err(mantis_core::MantisError::Invalid(format!("{what} must be https (plain http is only allowed for localhost): {url}")))
+    let invalid = |why: &str| Err(mantis_core::MantisError::Invalid(format!("{what} {why}: {url}")));
+    let Ok(parsed) = reqwest::Url::parse(url) else { return invalid("is not a valid URL") };
+    match parsed.scheme() {
+        "https" => Ok(()),
+        "http" if matches!(parsed.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")) => Ok(()),
+        "http" => invalid("must be https (plain http is only allowed for localhost)"),
+        _ => invalid("must be https"),
     }
 }
 
@@ -245,10 +240,27 @@ mod helper_tests {
 
     #[test]
     fn secure_urls() {
-        for ok in ["https://gitlab.example.com", "http://127.0.0.1:9/2.0", "http://localhost:8080", "http://[::1]:3000/x"] {
+        for ok in [
+            "https://gitlab.example.com",
+            "HTTPS://gitlab.example.com",
+            "http://127.0.0.1:9/2.0",
+            "http://localhost:8080",
+            "HTTP://LOCALHOST:8080",
+            "http://[::1]:3000/x",
+        ] {
             assert!(require_secure_url(ok, "u").is_ok(), "{ok}");
         }
-        for bad in ["http://gitlab.example.com", "http://localhost.evil.com", "http://127.0.0.1.nip.io", "ftp://x", "gitlab.com"] {
+        for bad in [
+            "http://gitlab.example.com",
+            "http://localhost.evil.com",
+            "http://127.0.0.1.nip.io",
+            // reqwest connects to example.com here, not localhost.
+            "http://example.com\\@localhost",
+            "http://localhost@evil.com",
+            "http://localhost:80@evil.com/",
+            "ftp://x",
+            "gitlab.com",
+        ] {
             assert!(require_secure_url(bad, "u").is_err(), "{bad}");
         }
     }
