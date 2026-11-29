@@ -246,7 +246,11 @@ impl GitHubOAuth {
             ("redirect_uri", redirect_uri),
             ("state", state),
             ("scope", "read:user user:email"),
-            ("allow_signup", "false"),
+            // A public App: people without a GitHub account may create one on the way.
+            ("allow_signup", "true"),
+            // Always show GitHub's account picker. Without it GitHub signs the browser's
+            // current github.com account straight back in, even after a MANTIS sign-out.
+            ("prompt", "select_account"),
         ];
         let qs: Vec<String> = q.iter().map(|(k, v)| format!("{k}={}", urlencode(v))).collect();
         format!("{}/login/oauth/authorize?{}", self.cfg.web_base, qs.join("&"))

@@ -38,6 +38,9 @@ export function LoginPage() {
             <Github className="h-4 w-4" />
             Continue with GitHub
           </a>
+          <p className="text-2xs text-fg-subtle">
+            GitHub asks which account to use. To add another account, choose <i>Use a different account</i> there, or sign out of github.com first.
+          </p>
           <div className="flex items-center gap-3 text-2xs uppercase tracking-wide text-fg-subtle">
             <span className="h-px flex-1 bg-border" />
             or, for local development
