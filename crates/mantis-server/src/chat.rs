@@ -119,8 +119,8 @@ async fn cached_repo_facts(state: &AppState, repo: &RepoRow) -> Option<String> {
 
 /// Languages, top-level layout (directories with file counts) and the start of
 /// the README at the indexed commit.
-/// `Err` when the database or Git could not be read, so the caller does not
-/// cache a partial result.
+/// `Err` when the database could not be read, so the caller does not cache an
+/// empty result. A README that cannot be read is left out instead.
 async fn repo_facts(state: &AppState, repo: &RepoRow) -> std::result::Result<Option<String>, ()> {
     let files = state.db.list_files(repo.id).await.map_err(|e| tracing::warn!(error = %e, "repo facts: listing files failed"))?;
     let langs = state.db.language_counts(repo.id).await.map_err(|e| tracing::warn!(error = %e, "repo facts: language counts failed"))?;
@@ -135,7 +135,8 @@ async fn repo_facts(state: &AppState, repo: &RepoRow) -> std::result::Result<Opt
         s.push_str(&format!("Languages: {}.\n", langs.join(", ")));
     }
     s.push_str(&layout(files.iter().map(|f| f.path.as_str())));
-    if let Some(readme) = read_readme(state, repo, &files).await? {
+    // The README is optional: if Git can't be read, keep the database facts without it.
+    if let Some(readme) = read_readme(state, repo, &files).await.unwrap_or(None) {
         s.push_str("\nREADME (start):\n");
         s.push_str(&truncate(&readme, README_CHARS));
         s.push('\n');
