@@ -1,7 +1,9 @@
 import { Check, ChevronDown, ChevronRight, CircleSlash, Code2, FlaskConical, GitFork, RotateCcw, ScrollText, Sparkles, ThumbsDown, ThumbsUp } from "lucide-react";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import type { DiffLine, Evidence, FindingRecord } from "@/api/types";
 import { useFindingFeedback, useUpdateFinding } from "@/api/hooks";
+import { usePullWorkspaceStore } from "@/stores/pullWorkspace";
+import { FixMenu } from "../FixMenu";
 import { Markdown } from "../Markdown";
 import { PathLine, ProviderChip, SeverityBadge, SourceChip, StatusPill } from "../domain";
 import { Badge, Button, CopyButton, InlineError, Tooltip } from "../ui";
@@ -130,10 +132,14 @@ export function FindingThread({ finding: f, reviewId, originalCode = null, focus
   const fb = useFindingFeedback(reviewId);
   const [voted, setVoted] = useState<"upvote" | "downvote" | null>(f.feedback?.mine ?? null);
   const err = update.error ?? fb.error;
+  const autoOpenFix = usePullWorkspaceStore((s) => s.fixMenuFor === f.id);
+  const setFixMenuFor = usePullWorkspaceStore((s) => s.setFixMenuFor);
+  const clearAutoFix = useCallback(() => setFixMenuFor(null), [setFixMenuFor]);
 
   return (
     <div id={`finding-${f.id}`} data-finding={f.id} className={cn("my-1.5 max-w-[920px] rounded-md border bg-panel font-sans text-sm shadow-[0_1px_2px_rgba(0,0,0,0.04)] scroll-mt-24", focused ? "border-accent ring-2 ring-accent/25" : "border-border", "border-l-[3px]")} style={{ borderLeftColor: `rgb(var(--sev-${f.severity}))` }}>
-      <button className="flex w-full items-start gap-2 px-3 py-2 text-left" onClick={() => setOpen(!open)} aria-expanded={open}>
+      <div className="flex items-start">
+      <button className="flex min-w-0 flex-1 items-start gap-2 px-3 py-2 text-left" onClick={() => setOpen(!open)} aria-expanded={open}>
         {open ? <ChevronDown className="mt-0.5 h-4 w-4 shrink-0 text-fg-subtle" /> : <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-fg-subtle" />}
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -154,6 +160,12 @@ export function FindingThread({ finding: f, reviewId, originalCode = null, focus
           </div>
         </div>
       </button>
+      {f.status !== "rejected" && (
+        <div className="shrink-0 py-2 pr-3">
+          <FixMenu findingId={f.id} autoOpen={autoOpenFix} onAutoOpened={clearAutoFix} align="end" />
+        </div>
+      )}
+      </div>
       {open && (
         <div className="space-y-3 border-t border-border px-3 pb-3 pt-2.5 pl-9">
           <Markdown>{f.body}</Markdown>
@@ -183,13 +195,16 @@ export function FindingThread({ finding: f, reviewId, originalCode = null, focus
                 <Button size="sm" icon={<RotateCcw className="h-3.5 w-3.5" />} loading={update.isPending} onClick={() => update.mutate({ id: f.id, status: "open" })}>Reopen</Button>
               ) : null}
               <span className="mx-1 h-4 w-px bg-border" />
-              <Tooltip content="Helpful — teaches MANTIS to keep raising this kind of issue">
-                <Button size="sm" variant={voted === "upvote" ? "primary" : "ghost"} aria-pressed={voted === "upvote"} aria-label="Upvote" loading={fb.isPending && fb.variables?.kind === "upvote"} onClick={() => fb.mutate({ id: f.id, kind: "upvote" }, { onSuccess: () => setVoted("upvote") })}>
+              <Tooltip content="Teaches MANTIS: 👍 more like this · 👎 stop making these. Critical, logic and security findings are never suppressed.">
+                <span tabIndex={0} className="cursor-help text-2xs text-fg-subtle underline decoration-dotted underline-offset-2">Teach MANTIS</span>
+              </Tooltip>
+              <Tooltip content="Teaches MANTIS: 👍 more like this — similar findings get a lower confidence bar">
+                <Button size="sm" variant={voted === "upvote" ? "primary" : "ghost"} aria-pressed={voted === "upvote"} aria-label="Upvote: more like this" loading={fb.isPending && fb.variables?.kind === "upvote"} onClick={() => fb.mutate({ id: f.id, kind: "upvote" }, { onSuccess: () => setVoted("upvote") })}>
                   <ThumbsUp className="h-3.5 w-3.5" />{f.feedback ? <span className="tabular-nums">{f.feedback.upvotes + (voted === "upvote" && f.feedback.mine !== "upvote" ? 1 : 0)}</span> : null}
                 </Button>
               </Tooltip>
-              <Tooltip content="Not helpful — repeated downvotes suppress low-value categories (never logic or security)">
-                <Button size="sm" variant={voted === "downvote" ? "primary" : "ghost"} aria-pressed={voted === "downvote"} aria-label="Downvote" loading={fb.isPending && fb.variables?.kind === "downvote"} onClick={() => fb.mutate({ id: f.id, kind: "downvote" }, { onSuccess: () => setVoted("downvote") })}>
+              <Tooltip content="Teaches MANTIS: 👎 stop making these — similar findings are hidden; a category is muted once it is net downvoted (never Critical, logic or security)">
+                <Button size="sm" variant={voted === "downvote" ? "primary" : "ghost"} aria-pressed={voted === "downvote"} aria-label="Downvote: stop making these" loading={fb.isPending && fb.variables?.kind === "downvote"} onClick={() => fb.mutate({ id: f.id, kind: "downvote" }, { onSuccess: () => setVoted("downvote") })}>
                   <ThumbsDown className="h-3.5 w-3.5" />{f.feedback ? <span className="tabular-nums">{f.feedback.downvotes + (voted === "downvote" && f.feedback.mine !== "downvote" ? 1 : 0)}</span> : null}
                 </Button>
               </Tooltip>

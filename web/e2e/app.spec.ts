@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { expect, fx, test } from "./support";
 
 const pr = fx.ids.pr42;
@@ -177,6 +178,170 @@ test.describe("pull request review workspace", () => {
   });
 });
 
+test.describe("fix hand-off", () => {
+  test("Fix menu fetches lazily, links to Cursor, copies the prompt and downloads the patch", async ({ page, context, api }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    const fix = fx.findingFix(fx.ids.f1)!;
+    await page.goto(`/pulls/${pr}?tab=files&finding=${fx.ids.f1}`);
+    const thread = page.locator(`[data-finding="${fx.ids.f1}"]`);
+    await expect(thread.getByText("SQL injection: login interpolated into query string")).toBeVisible();
+    expect(api.find(`/api/findings/${fx.ids.f1}/fix`)).toHaveLength(0); // nothing fetched until the menu opens
+
+    await thread.getByRole("button", { name: "Fix", exact: true }).click();
+    const menu = page.getByRole("menu", { name: "Fix" });
+    const cursor = menu.getByRole("menuitem", { name: "Open in Cursor", exact: true });
+    await expect(cursor).toHaveAttribute("href", fix.cursor_url);
+    expect(fix.cursor_url).toMatch(/^cursor:\/\/anysphere\.cursor-deeplink\/prompt\?text=Fix%20this%20issue/);
+    await expect(menu.getByRole("menuitem", { name: "Open in Cursor on the web" })).toHaveAttribute("href", fix.cursor_web_url);
+    await expect(menu).toContainText("feat/user-lookup");
+    expect(api.find(`/api/findings/${fx.ids.f1}/fix`)).toHaveLength(1);
+
+    await menu.getByRole("menuitem", { name: "Copy prompt" }).click();
+    await expect(menu).toHaveCount(0);
+    await expect(thread.getByRole("status")).toHaveText("Prompt copied");
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(fix.prompt);
+    await expect(page.getByRole("menu")).toHaveCount(0);
+
+    await thread.getByRole("button", { name: "Fix", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Copy Claude Code command" }).click();
+    await expect(thread.getByRole("status")).toHaveText("Command copied");
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(fix.claude_code_command);
+    await expect(page.getByRole("menu")).toHaveCount(0); // let the close animation finish before reopening
+
+    await thread.getByRole("button", { name: "Fix", exact: true }).click();
+    const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("menuitem", { name: /Download patch/ }).click()]);
+    expect(download.suggestedFilename()).toBe(fix.patch_filename);
+    expect(await readFile((await download.path())!, "utf8")).toBe(fix.patch);
+    await expect(thread.getByRole("status")).toHaveText(`Saved ${fix.patch_filename}`);
+  });
+
+  test("findings without a concrete replacement offer no patch, and the summary table has a Fix menu", async ({ page }) => {
+    await page.goto(`/pulls/${pr}`);
+    const row = page.getByRole("row", { name: /Repeated identical query in a loop/ });
+    await row.getByRole("button", { name: "Fix" }).click();
+    const menu = page.getByRole("menu", { name: "Fix" });
+    await expect(menu.getByRole("menuitem", { name: "Copy prompt" })).toBeVisible();
+    await expect(menu.getByRole("menuitem", { name: /Download patch/ })).toHaveCount(0);
+    await expect(menu).toContainText("No patch: this finding has no concrete replacement.");
+    await page.keyboard.press("Escape");
+    // Using the menu does not trigger the row's navigation to the Files tab.
+    await expect(page).not.toHaveURL(/tab=files/);
+  });
+
+  test("GitHub deep link /reviews/:id?finding= focuses the finding and opens its Fix menu", async ({ page }) => {
+    await page.goto(`/reviews/${fx.ids.review}?finding=${fx.ids.f2}`);
+    await expect(page).toHaveURL(new RegExp(`/pulls/${pr}\\?review=${fx.ids.review}&tab=files&finding=${fx.ids.f2}$`));
+    await expect(page.getByRole("tab", { name: /Files/, selected: true })).toBeVisible();
+    const thread = page.locator(`[data-finding="${fx.ids.f2}"]`);
+    await expect(thread).toHaveClass(/ring-2/);
+    await expect(thread).toBeInViewport();
+    const menu = page.getByRole("menu", { name: "Fix" });
+    await expect(menu.getByRole("menuitem", { name: "Open in Cursor", exact: true })).toHaveAttribute("href", fx.findingFix(fx.ids.f2)!.cursor_url);
+    await expect(menu.getByRole("menuitem", { name: /Download patch/ })).toBeVisible();
+
+    // j/k navigation afterwards does not reopen the menu
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await page.keyboard.press("j");
+    await expect(page).not.toHaveURL(new RegExp(`finding=${fx.ids.f2}`));
+    await expect(page.getByRole("menu")).toHaveCount(0);
+  });
+
+  test("/reviews/:id without a finding opens the review summary", async ({ page }) => {
+    await page.goto(`/reviews/${fx.ids.reviewLarge}`);
+    await expect(page).toHaveURL(new RegExp(`/pulls/${fx.ids.pr44}\\?review=${fx.ids.reviewLarge}$`));
+    await expect(page.getByRole("tab", { name: "Summary", selected: true })).toBeVisible();
+  });
+});
+
+test.describe("pull request size", () => {
+  test("large PR shows the size badge, the small-PR callout and the suggested split", async ({ page, context }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.goto(`/pulls/${fx.ids.pr44}`);
+    await expect(page.getByRole("heading", { level: 1 })).toContainText("Move billing into its own module");
+    await expect(page.getByLabel("Size L: 688 lines · 13 files").first()).toBeVisible();
+
+    const callout = page.getByRole("region", { name: "Large pull request" });
+    await expect(callout).toContainText("Smaller PRs get faster, better reviews: under ~200 changed lines merge much faster, and ~50 is the sweet spot.");
+    await expect(callout).toContainText("Suggested split · 3 PRs, merge in this order");
+    const parts = callout.getByRole("listitem", { name: /^Part \d$/ });
+    await expect(parts).toHaveCount(3);
+    await expect(parts.nth(0)).toContainText("src/billing");
+    await expect(parts.nth(0)).toContainText("302 lines");
+    await expect(parts.nth(1)).toContainText("builds on #1");
+    await expect(parts.nth(2)).toContainText("builds on #1, #2");
+    await expect(parts.nth(0)).toContainText('gt split --by-file "src/billing/**" --by-file "tests/billing_test.rs"');
+    await expect(parts.nth(1)).toContainText('gt split --by-file "src/db/**" --by-file "migrations/0007_invoices.sql"');
+    await expect(parts.nth(2)).not.toContainText("gt split");
+
+    // files are collapsible
+    await expect(parts.nth(1).getByText("src/db/invoices.rs")).toHaveCount(0);
+    await parts.nth(1).getByRole("button", { name: "3 files" }).click();
+    await expect(parts.nth(1).getByText("src/db/invoices.rs")).toBeVisible();
+
+    await parts.nth(0).getByRole("button", { name: "Copy" }).click();
+    await expect(parts.nth(0).getByRole("button", { name: "Copied" })).toBeVisible();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('gt split --by-file "src/billing/**" --by-file "tests/billing_test.rs"');
+  });
+
+  test("small PR gets a badge but no callout; the PR list shows sizes", async ({ page }) => {
+    await page.goto(`/pulls/${pr}`);
+    await expect(page.getByLabel("Size XS: 15 lines · 3 files").first()).toBeVisible();
+    await expect(page.getByRole("tabpanel").getByText("(SQL injection, reproduced in sandbox)")).toBeVisible();
+    await expect(page.getByRole("region", { name: "Large pull request" })).toHaveCount(0);
+
+    await page.goto("/pulls");
+    await expect(page.getByRole("columnheader", { name: "Size" })).toBeVisible();
+    await expect(page.getByRole("row", { name: /Move billing into its own module/ }).getByLabel("Size L: 701 lines · 14 files (estimated)")).toBeVisible();
+    await expect(page.getByRole("row", { name: /Simplify user lookup/ }).getByLabel("Size XS: 15 lines · 3 files (estimated)")).toBeVisible();
+  });
+});
+
+test.describe("feedback learning", () => {
+  test("repository Learning tab explains what MANTIS learned", async ({ page }) => {
+    await page.goto(`/repos/${repoApi}/learning`);
+    const sections = page.getByRole("navigation", { name: "Repository sections" });
+    await expect(sections.getByRole("link", { name: "Learning" })).toHaveAttribute("aria-current", "page");
+    await expect(page.getByRole("heading", { name: "What MANTIS learned" })).toBeVisible();
+    const main = page.locator("main");
+
+    const suppressed = main.locator("section", { hasText: "Suppressed categories" }).last();
+    await expect(suppressed.getByText("Style", { exact: true })).toBeVisible();
+    await expect(suppressed).toContainText("net downvoted (4 👎 vs 0 👍) · ignored 8 of 9 times");
+    await expect(suppressed).toContainText("Missing tests");
+    await expect(suppressed).toContainText("ignored 3+ times (under 20% addressed) or net downvoted (2+ 👎 outnumbering 👍); critical and logic/security findings always surface.");
+
+    const rejected = main.locator("section", { hasText: "Comments your team rejected" });
+    await expect(rejected).toContainText("Prefer if let over match with a single arm");
+    await expect(rejected).toContainText("“We don't enforce this; rustfmt and clippy cover style.”");
+    await expect(rejected).toContainText("no reason given");
+    const endorsed = main.locator("section", { hasText: "Comments your team endorsed" });
+    await expect(endorsed).toContainText("Database error silently discarded");
+
+    const stats = main.locator("section", { hasText: "Per-category stats" });
+    await expect(stats.getByRole("row", { name: /Logic error/ })).toContainText("always reviewed");
+    await expect(stats.getByRole("row", { name: /^Style/ })).toContainText("suppressed");
+    await expect(stats.getByRole("row", { name: /Error handling/ })).toContainText("6 (75%)");
+  });
+
+  test("vote buttons explain what they teach, and learned rules are labelled", async ({ page }) => {
+    await page.goto(`/pulls/${pr}?tab=files&finding=${fx.ids.f1}`);
+    const thread = page.locator(`[data-finding="${fx.ids.f1}"]`);
+    await thread.getByRole("button", { name: "Upvote: more like this" }).hover();
+    await expect(page.getByRole("tooltip").filter({ hasText: "more like this" })).toContainText("Teaches MANTIS: 👍 more like this");
+    await page.mouse.move(700, 120, { steps: 8 }); // Radix closes tooltips on pointer movement outside its grace area
+    await expect(page.getByRole("tooltip")).toHaveCount(0);
+    await thread.getByRole("button", { name: "Downvote: stop making these" }).hover();
+    await expect(page.getByRole("tooltip").filter({ hasText: "stop making these" })).toContainText("Teaches MANTIS: 👎 stop making these");
+
+    await page.goto("/rules");
+    const row = page.getByRole("row", { name: /unwrap\(\) on configuration read at startup/ });
+    await expect(row.getByText("learned", { exact: true })).toBeVisible();
+    await row.getByText("learned", { exact: true }).hover();
+    await expect(page.getByRole("tooltip")).toContainText("@mantis remember");
+  });
+});
+
 test.describe("issues", () => {
   test("lists validated findings and filters through the API", async ({ page, api }) => {
     await page.goto("/issues");
@@ -200,7 +365,7 @@ test.describe("issues", () => {
 });
 
 test.describe("settings", () => {
-  test("review defaults form tracks unsaved changes", async ({ page }) => {
+  test("review defaults form tracks unsaved changes and saves the review profile", async ({ page, api }) => {
     await page.goto("/settings");
     await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
     const defaults = page.locator("section", { hasText: "Review defaults" });
@@ -217,6 +382,20 @@ test.describe("settings", () => {
     await defaults.getByRole("button", { name: "Revert" }).click();
     await expect(security).toHaveAttribute("aria-checked", "true");
     await expect(defaults.getByText(/unsaved change/)).toHaveCount(0);
+
+    // Review profile (CodeRabbit-style) saves through PATCH /settings with the camelCase key.
+    const profile = defaults.getByRole("radiogroup", { name: /Review profile/ });
+    await expect(profile.getByRole("radio", { name: "Chill" })).toHaveAttribute("aria-checked", "true");
+    await expect(profile).toContainText("Inline only Critical/High; everything else in a collapsed section");
+    await expect(profile).toContainText("Critical/High/Medium inline (default)");
+    await expect(profile).toContainText("Every severity inline");
+    await profile.getByRole("radio", { name: "Quiet" }).click();
+    await expect(profile.getByRole("radio", { name: "Quiet" })).toHaveAttribute("aria-checked", "true");
+    await expect(defaults.getByText("1 unsaved change(s)")).toBeVisible();
+    await defaults.getByRole("button", { name: "Save settings" }).click();
+    await expect.poll(() => api.find("/api/settings").find((r) => r.method === "PATCH")?.body).toEqual({ profile: "quiet" });
+    await expect(defaults.getByLabel("Large PR above (lines)")).toHaveValue("500");
+    await expect(defaults.getByLabel("Max inline comments")).toHaveValue("20");
 
     const providers = page.locator("section#ai");
     await expect(providers).toContainText("Mock only");

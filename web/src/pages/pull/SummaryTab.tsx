@@ -2,6 +2,8 @@ import { ArrowDown, ArrowUp, Play, Sparkles } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
 import type { FindingRecord, Review } from "@/api/types";
 import { Markdown } from "@/components/Markdown";
+import { FixMenu } from "@/components/FixMenu";
+import { LargePrCallout, PrSizeBadge } from "@/components/PrSize";
 import { PathLine, ProviderChip, SeverityBadge, SeverityCounts, SourceChip, StatusPill } from "@/components/domain";
 import { Badge, Button, EmptyState, Page, Panel, Skeleton } from "@/components/ui";
 import { formatCompact, formatDuration, formatNumber } from "@/lib/format";
@@ -34,8 +36,11 @@ export function SummaryTab({ review, loading, findings, onOpenFinding, onRun, ru
     </th>
   );
 
+  const size = review.size_report ?? null;
+
   return (
     <Page>
+      {size?.large && <LargePrCallout report={size} />}
       <div className="grid grid-cols-1 xl:grid-cols-[1fr_300px] gap-4 items-start">
         <div className="space-y-4 min-w-0">
           <Panel title="Summary" actions={review.providers.some(isMockProvider) ? <Badge tone="medium">template summary (mock)</Badge> : null}>
@@ -76,6 +81,7 @@ export function SummaryTab({ review, loading, findings, onOpenFinding, onRun, ru
             {([
               ["Status", <StatusPill key="s" status={review.status} />],
               ["Trigger", review.trigger],
+              ...(size ? [["Size", <PrSizeBadge key="sz" report={size} />] as [string, React.ReactNode]] : []),
               ["Files reviewed", formatNumber(s.files_reviewed)],
               ["Agent tasks", `${formatNumber(s.agent_tasks)}${s.tasks_failed ? ` (${s.tasks_failed} failed)` : ""}`],
               ["Candidates", formatNumber(s.candidates)],
@@ -112,6 +118,7 @@ export function SummaryTab({ review, loading, findings, onOpenFinding, onRun, ru
                 <th className="w-32">Category</th>
                 <SortHead k="confidence" label="Confidence" className="w-24" />
                 <th className="w-40">Source</th>
+                <th className="w-16"><span className="sr-only">Fix</span></th>
               </tr>
             </thead>
             <tbody>
@@ -125,6 +132,7 @@ export function SummaryTab({ review, loading, findings, onOpenFinding, onRun, ru
                   <td className="text-xs text-fg-muted">{categoryLabel(f.category)}</td>
                   <td className="tabular-nums text-xs">{Math.round(f.confidence * 100)}%</td>
                   <td><SourceChip source={f.source} /></td>
+                  <td className="text-right"><FixMenu findingId={f.id} compact /></td>
                 </tr>
               ))}
             </tbody>

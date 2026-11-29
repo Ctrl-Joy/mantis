@@ -22,6 +22,9 @@ export interface PullWorkspaceState {
   applyProgress: (reviewId: string, ev: ProgressEvent) => void;
   diffMode: DiffMode;
   setDiffMode: (m: DiffMode) => void;
+  /** Finding whose Fix menu opens once its thread renders (GitHub deep link `?finding=`). */
+  fixMenuFor: string | null;
+  setFixMenuFor: (findingId: string | null) => void;
 }
 
 export const readDiffMode = (): DiffMode => (readStorage(DIFF_MODE_KEY) === "split" ? "split" : "unified");
@@ -40,6 +43,8 @@ export function createPullWorkspaceStore(init: Partial<Pick<PullWorkspaceState, 
       set({ diffMode });
       writeStorage(DIFF_MODE_KEY, diffMode);
     },
+    fixMenuFor: null,
+    setFixMenuFor: (fixMenuFor) => set({ fixMenuFor }),
   }));
 }
 

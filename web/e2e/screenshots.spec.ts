@@ -34,6 +34,9 @@ const SHOTS: Shot[] = [
   { name: "17-team", url: "/team" },
   { name: "18-integrations", url: "/integrations" },
   { name: "19-knowledge", url: `/knowledge?repo=${repo}` },
+  { name: "21-pr-large-split", url: `/pulls/${fx.ids.pr44}`, prep: (p) => p.getByRole("region", { name: "Large pull request" }).getByRole("button", { name: /files$/ }).first().click() },
+  { name: "22-pr-fix-menu", url: `/reviews/${fx.ids.review}?finding=${fx.ids.f1}`, prep: (p) => p.getByRole("menu", { name: "Fix" }).getByRole("menuitem", { name: "Copy prompt" }).waitFor() },
+  { name: "23-repo-learning", url: `/repos/${repo}/learning` },
 ];
 
 test.skip(!process.env.MANTIS_SCREENSHOTS, "set MANTIS_SCREENSHOTS=1 (pnpm screenshots) to regenerate screenshots");
