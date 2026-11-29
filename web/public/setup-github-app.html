@@ -47,7 +47,7 @@
     app.innerHTML = "<h1>GitHub App created</h1>" +
       "<p><b>1.</b> In Render → mantis → Environment, add these two variables:</p><div id=s></div>" +
       "<p><b>2.</b> In Render → mantis → Environment → Secret Files, add a file named <b>github-app.pem</b> with the key below:</p><div id=k></div>" +
-      "<p><b>3.</b> Copy this line into the Claude chat (nothing secret in it):</p><div id=c></div>" +
+      "<p><b>3.</b> Keep this line for the server configuration (nothing secret in it):</p><div id=c></div>" +
       "<p>This page does not store anything; keep it open until you are done.</p>";
     var s = app.querySelector("#s");
     s.appendChild(row("GITHUB_CLIENT_SECRET", a.client_secret, true));
@@ -61,7 +61,7 @@
       var l = document.createElement("a"); l.href = u; l.download = "github-app.pem"; l.click(); URL.revokeObjectURL(u);
     };
     k.appendChild(dl);
-    app.querySelector("#c").appendChild(row("For Claude", "app id " + a.id + ", slug " + a.slug + ", client id " + a.client_id + ", owner " + (a.owner && a.owner.login), false));
+    app.querySelector("#c").appendChild(row("App details", "app id " + a.id + ", slug " + a.slug + ", client id " + a.client_id + ", owner " + (a.owner && a.owner.login), false));
   }
   // The backend that receives the App's webhooks. It is not derived from this
   // site: the frontend proxies /api, but webhooks must go straight to the backend.

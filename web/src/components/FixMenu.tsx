@@ -1,4 +1,4 @@
-import { ChevronDown, ClipboardCopy, Download, ExternalLink, Globe, Terminal, Wrench } from "lucide-react";
+import { ChevronDown, ClipboardCopy, Download, ExternalLink, Globe, Wrench } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useFindingFix } from "@/api/hooks";
 import type { FindingFix } from "@/api/types";
@@ -25,8 +25,7 @@ export interface FixMenuProps {
 }
 
 /**
- * "Fix" hand-off menu (Cursor Bugbot / Greptile style): open the prompt in Cursor, copy it
- * or a Claude Code command, or download a `git apply`-able patch. The fix is fetched lazily
+ * "Fix" hand-off menu: open the prompt in Cursor, copy it, or download a `git apply`-able patch. The fix is fetched lazily
  * the first time the menu opens.
  */
 export function FixMenu({ findingId, autoOpen, onAutoOpened, compact, align = "start", className }: FixMenuProps) {
@@ -102,10 +101,6 @@ export function FixMenu({ findingId, autoOpen, onAutoOpened, compact, align = "s
               <DropdownMenuItem onSelect={() => void copy(f.prompt, "Prompt")}>
                 <ClipboardCopy className="h-3.5 w-3.5 text-fg-subtle" />
                 Copy prompt
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => void copy(f.claude_code_command, "Command")}>
-                <Terminal className="h-3.5 w-3.5 text-fg-subtle" />
-                Copy Claude Code command
               </DropdownMenuItem>
               {f.patch !== null && (
                 <DropdownMenuItem

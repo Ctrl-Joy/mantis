@@ -398,7 +398,7 @@ impl Db {
             .map_err(db_err)
     }
 
-    /// Categories to suppress (Greptile-style learning), only among
+    /// Categories to suppress (learned from feedback), only among
     /// [`SUPPRESSIBLE_CATEGORIES`] (never logic/security):
     /// * ignored: made ≥ 3 with < 20% addressed and no net positive votes, or
     /// * explicitly rejected: ≥ 2 downvotes outnumbering upvotes.

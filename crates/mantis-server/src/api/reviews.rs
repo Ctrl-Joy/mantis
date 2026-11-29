@@ -286,8 +286,8 @@ pub async fn finding_feedback(
     Ok((StatusCode::CREATED, Json(with(rec, json!({"feedback_record": fb})))))
 }
 
-/// One-click fix hand-off (Cursor Bugbot / Greptile style): an agent-ready
-/// prompt, Cursor prompt deeplinks, a Claude Code command and — when the
+/// One-click fix hand-off: an agent-ready prompt, Cursor prompt deeplinks
+/// and — when the
 /// finding carries a concrete replacement — a `git apply`-able patch against
 /// the reviewed head revision.
 pub async fn finding_fix(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
@@ -327,7 +327,6 @@ pub async fn finding_fix(State(state): State<AppState>, auth: Auth, Path(id): Pa
         "prompt": prompt,
         "cursor_url": fix::cursor_app_link(&prompt),
         "cursor_web_url": fix::cursor_web_link(&prompt),
-        "claude_code_command": fix::claude_code_command(&prompt),
         "patch": patch,
         "patch_filename": format!("mantis-fix-{}.patch", &id.simple().to_string()[..8]),
         "branch": pr.head_ref,

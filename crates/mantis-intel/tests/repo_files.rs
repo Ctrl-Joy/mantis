@@ -18,7 +18,6 @@ fn discovers_instruction_files_and_loads_config() {
     assert!(discover_instruction_files(&repo, &sha0).unwrap().is_empty());
 
     write(dir, "AGENTS.md", "Run cargo test before pushing.\n");
-    write(dir, "web/CLAUDE.md", "Use pnpm.\n");
     write(dir, ".cursor/rules/style.mdc", "Prefer early returns.\n");
     write(dir, ".github/copilot-instructions.md", "No unwrap.\n");
     write(dir, "node_modules/pkg/AGENTS.md", "vendored, ignore\n");
@@ -28,10 +27,7 @@ fn discovers_instruction_files_and_loads_config() {
 
     let found = discover_instruction_files(&repo, &sha).unwrap();
     let paths: Vec<&str> = found.iter().map(|(p, _)| p.as_str()).collect();
-    assert_eq!(
-        paths,
-        vec!["AGENTS.md", ".github/copilot-instructions.md", "big/CONTRIBUTING.md", "web/CLAUDE.md", ".cursor/rules/style.mdc"]
-    );
+    assert_eq!(paths, vec!["AGENTS.md", ".github/copilot-instructions.md", "big/CONTRIBUTING.md", ".cursor/rules/style.mdc"]);
     assert_eq!(found[0].1, "Run cargo test before pushing.\n");
     assert!(found[2].1.ends_with("[truncated]"));
     assert!(found[2].1.len() < MAX_INSTRUCTION_BYTES + 20);

@@ -40,7 +40,7 @@ Agent tasks (9, all succeeded): logic, security, performance, architecture, qual
 4. Fixture bug: `node --test test/` is not a valid invocation on Node 22, so the demo suite never actually ran. MANTIS correctly refused to attribute that failure to any finding. Fixed to `node --test` (main 2/2 pass, head 0/2).
 
 ## Not yet verified
-- Real Claude / Gemini calls (adapters tested only against mocked HTTP) — Phase 9.
+- Real Anthropic / Gemini calls (adapters tested only against mocked HTTP) — Phase 9.
 - Posting to a real GitHub App installation (request shapes tested against a mock server only).
 - Large repositories / performance at scale.
 

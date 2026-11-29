@@ -70,7 +70,7 @@ fn dirname(path: &str) -> &str {
 pub(crate) fn is_instruction_file(path: &str) -> bool {
     let file = basename(path);
     let upper = file.to_ascii_uppercase();
-    matches!(upper.as_str(), "AGENTS.MD" | "CLAUDE.MD" | "CONTRIBUTING.MD")
+    matches!(upper.as_str(), "AGENTS.MD" | "CONTRIBUTING.MD")
         || file == ".cursorrules"
         || path == ".github/copilot-instructions.md"
         || path.ends_with("/.github/copilot-instructions.md")
@@ -91,7 +91,7 @@ fn truncate_utf8(s: &mut String, max: usize) -> bool {
 }
 
 /// Find agent / contributor instruction files at any directory level
-/// (AGENTS.md, CLAUDE.md, .cursorrules, .cursor/rules/**,
+/// (AGENTS.md, .cursorrules, .cursor/rules/**,
 /// .github/copilot-instructions.md, CONTRIBUTING.md). Root-level files come
 /// first; each is capped at [`MAX_INSTRUCTION_BYTES`].
 pub fn discover_instruction_files(git: &GitRepo, sha: &str) -> Result<Vec<(String, String)>> {
@@ -226,7 +226,7 @@ mod tests {
     fn instruction_file_patterns() {
         for p in [
             "AGENTS.md",
-            "sub/CLAUDE.md",
+            "sub/AGENTS.md",
             ".cursorrules",
             ".cursor/rules/style.mdc",
             "pkg/.cursor/rules/a/b.md",

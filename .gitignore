@@ -15,4 +15,3 @@ deploy/secrets/
 dump.rdb
 
 # Agent git worktrees (local scratch checkouts)
-.claude/worktrees/

@@ -3,8 +3,8 @@
 This directory holds the ground truth for MANTIS's public AI code review benchmark. It has
 **60 cases**: **50 "bug" cases**, each a small pull request with exactly one planted defect, and
 **10 "clean" cases**, which are correct changes used to measure false positives. The cases are
-plain TOML so any reviewer can be run against them: MANTIS, CodeRabbit, Greptile, Cursor Bugbot,
-Graphite or anything else that reviews a pull request. The runner and scorer live elsewhere in
+plain TOML so any reviewer can be run against them: MANTIS or any
+other tool that reviews a pull request. The runner and scorer live elsewhere in
 `bench/`. This directory contains only data.
 
 ## Case format

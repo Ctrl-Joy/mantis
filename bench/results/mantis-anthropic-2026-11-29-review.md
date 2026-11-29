@@ -1,4 +1,4 @@
-# Manual review of unmatched inline findings — Claude run 2026-11-29 (v1.0)
+# Manual review of unmatched inline findings — Anthropic run 2026-11-29 (v1.0)
 
 The scorer counts every finding that detects no planted bug as a false positive. This file reviews by hand the 18
 **Medium+** findings (what MANTIS posts inline) that the scorer marked unmatched. The published metrics are

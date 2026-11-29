@@ -504,7 +504,6 @@ async fn review_records_size_report_and_offers_fix_hand_off() {
     assert!(prompt.contains("db.py:") && prompt.contains("branch `feature`"), "{prompt}");
     assert!(fix["cursor_web_url"].as_str().unwrap().starts_with("https://cursor.com/link/prompt?text="));
     assert!(fix["cursor_url"].as_str().unwrap().starts_with("cursor://anysphere.cursor-deeplink/prompt?text="));
-    assert!(fix["claude_code_command"].as_str().unwrap().starts_with("claude '"));
     let (s, _, _) = t.req("GET", &format!("/api/findings/{}/fix", Uuid::new_v4()), Some(&user), None).await;
     assert_eq!(s, 404);
 }

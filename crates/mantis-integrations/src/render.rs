@@ -159,7 +159,7 @@ pub fn evidence_bullets(f: &Finding) -> Vec<String> {
 pub struct FixLinks {
     /// `https://cursor.com/link/prompt?text=…`
     pub cursor: Option<String>,
-    /// MANTIS finding page (copy prompt, Claude Code command, patch).
+    /// MANTIS finding page (copy prompt, patch).
     pub mantis: Option<String>,
 }
 
@@ -661,7 +661,7 @@ let u = find_user(id).ok_or(Error::NotFound)?;
 
     #[test]
     fn llm_source_label_real_provider() {
-        let mut f = sample(Severity::Low, 3, None, "anthropic:claude-x");
+        let mut f = sample(Severity::Low, 3, None, "anthropic:model-x");
         f.source = FindingSource::Llm;
         assert_eq!(source_label(&f), "model analysis");
         f.provider = Some("mock:deterministic".into());
@@ -805,7 +805,7 @@ let u = find_user(id).ok_or(Error::NotFound)?;
                 },
             ],
         };
-        let providers = vec!["anthropic:claude-opus-5-5".to_string()];
+        let providers = vec!["anthropic:secret-model-5".to_string()];
         let s = render_summary(&SummaryInput {
             summary: "x",
             merge_score: MergeScore(3),
@@ -830,7 +830,7 @@ let u = find_user(id).ok_or(Error::NotFound)?;
         assert!(s.contains("<summary>Minor notes (1)</summary>"));
         assert!(s.contains("[Fix all in Cursor](https://cursor.com/link/prompt?text=all)"));
         assert!(s.contains("🧠 2 comments hidden based on your team's 👍/👎 feedback"));
-        assert!(!s.contains("claude-opus") && !s.contains("providers:"), "model name must not be posted: {s}");
+        assert!(!s.contains("secret-model") && !s.contains("providers:"), "model name must not be posted: {s}");
         assert!(!s.contains("mock AI"));
     }
 }

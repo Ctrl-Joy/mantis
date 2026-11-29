@@ -35,7 +35,7 @@ pub struct ImpactedSymbol {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct RepoKnowledge {
     pub overview: String,
-    /// Contents of AGENTS.md / CLAUDE.md / .cursorrules etc., keyed by path.
+    /// Contents of AGENTS.md / CONTRIBUTING.md / .cursorrules etc., keyed by path.
     pub instruction_files: Vec<(String, String)>,
     pub conventions: Vec<String>,
     pub languages: Vec<(Language, u32)>,

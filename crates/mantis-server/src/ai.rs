@@ -94,7 +94,7 @@ pub fn status_json(state: &AppState) -> Value {
 #[cfg(feature = "review-pipeline")]
 fn display_name(id: &str) -> String {
     match id {
-        "anthropic" => "Anthropic Claude".into(),
+        "anthropic" => "Anthropic".into(),
         "gemini" => "Google Gemini".into(),
         x if x.starts_with("mock") => "Mock (deterministic)".into(),
         other => other.to_string(),

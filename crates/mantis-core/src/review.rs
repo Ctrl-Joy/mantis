@@ -154,7 +154,7 @@ pub struct Finding {
     pub suggested_fix: Option<SuggestedFix>,
     /// Agents that reported (or corroborated) this finding.
     pub agents: Vec<AgentKind>,
-    /// Model/provider id that contributed, e.g. "mock:deterministic", "anthropic:claude-...".
+    /// Model/provider id that contributed, e.g. "mock:deterministic", "anthropic:<model>".
     pub provider: Option<String>,
     pub rule_id: Option<String>,
     /// Stable hash for cross-run dedup and resolution tracking.

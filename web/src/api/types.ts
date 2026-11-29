@@ -432,8 +432,6 @@ export interface FindingFix {
   cursor_url: string;
   /** https://cursor.com/link/prompt?text=… */
   cursor_web_url: string;
-  /** claude '<prompt>' */
-  claude_code_command: string;
   /** `git apply`-able unified diff, when the finding has a concrete replacement. */
   patch: string | null;
   patch_filename: string;
