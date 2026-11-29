@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SplitPart } from "@/api/types";
-import { dependsLabel, estimateFromCounts, gtSplitCommand, inlineCodeSegments, shellDoubleQuote, sizeBucket, sizeSummary, splitCommands } from "./prSize";
+import { dependsLabel, estimateFromCounts, gtSplitCommand, inlineCodeSegments, shellSingleQuote, sizeBucket, sizeSummary, splitCommands } from "./prSize";
 
 const part = (pathspecs: string[], depends_on: number[] = []): SplitPart => ({ title: "t", files: [], lines: 10, depends_on, pathspecs });
 
@@ -16,17 +16,18 @@ describe("PR size helpers", () => {
   });
 
   it("builds a gt split command with one --by-file per pathspec", () => {
-    expect(gtSplitCommand(part(["src/billing/**", "tests/billing_test.rs"]))).toBe('gt split --by-file "src/billing/**" --by-file "tests/billing_test.rs"');
+    expect(gtSplitCommand(part(["src/billing/**", "tests/billing_test.rs"]))).toBe("gt split --by-file 'src/billing/**' --by-file 'tests/billing_test.rs'");
   });
 
-  it("escapes characters that are special inside double quotes", () => {
-    expect(shellDoubleQuote('a"b$c`d\\e')).toBe('"a\\"b\\$c\\`d\\\\e"');
-    expect(gtSplitCommand(part(["docs/$draft/**"]))).toBe('gt split --by-file "docs/\\$draft/**"');
+  it("single-quotes pathspecs so the shell expands nothing", () => {
+    expect(shellSingleQuote("it's")).toBe("'it'\\''s'");
+    expect(shellSingleQuote('a"b$c`d\\e')).toBe("'a\"b$c`d\\e'");
+    expect(gtSplitCommand(part(["$(touch x).rs"]))).toBe("gt split --by-file '$(touch x).rs'");
   });
 
   it("gives a command for every part except the last", () => {
     const split = [part(["a/**"]), part(["b/**"], [0]), part(["c/**"], [0, 1])];
-    expect(splitCommands(split)).toEqual(['gt split --by-file "a/**"', 'gt split --by-file "b/**"']);
+    expect(splitCommands(split)).toEqual(["gt split --by-file 'a/**'", "gt split --by-file 'b/**'"]);
     expect(splitCommands([part(["only/**"])])).toEqual([]);
     expect(splitCommands([])).toEqual([]);
   });
