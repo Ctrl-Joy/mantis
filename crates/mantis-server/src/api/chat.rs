@@ -1,0 +1,139 @@
+//! "Ask MANTIS" API: questions about a repository (or one of its pull requests).
+//!
+//! `POST /repos/:id/chat` stores the question and a pending answer, returns at
+//! once, and fills the answer in the background (so a slow model never hits the
+//! request timeout); the client polls `GET /chat/threads/:id`.
+
+use super::{pr_for, repo_for};
+use crate::{
+    auth::{Auth, Role},
+    chat,
+    error::{ApiError, ApiResult, JsonBody, Q},
+    state::AppState,
+};
+use axum::{
+    extract::{Path, State},
+    http::StatusCode,
+    Json,
+};
+use mantis_db::{PullRequestRow, RepoRow};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use uuid::Uuid;
+use validator::Validate;
+
+/// A pending answer older than this was interrupted (e.g. by a restart).
+const STALE_ANSWER_MINUTES: i64 = 5;
+
+#[derive(Deserialize, Validate)]
+pub struct AskBody {
+    #[validate(length(min = 2, max = 2000))]
+    question: String,
+    thread_id: Option<Uuid>,
+    pr_id: Option<Uuid>,
+}
+
+pub async fn ask(
+    State(state): State<AppState>,
+    auth: Auth,
+    Path(repo_id): Path<Uuid>,
+    JsonBody(b): JsonBody<AskBody>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    auth.require(Role::Member)?;
+    let repo = repo_for(&state, &auth, repo_id).await?;
+    let question = b.question.trim().to_string();
+    if question.chars().count() < 2 {
+        return Err(ApiError::invalid("ask a question"));
+    }
+    let thread = match b.thread_id {
+        Some(id) => {
+            let t = state.db.get_chat_thread(id).await?;
+            if t.org_id != auth.org_id() || t.repo_id != repo.id {
+                return Err(ApiError::not_found(format!("chat thread {id}")));
+            }
+            t
+        }
+        None => {
+            let pr_id = match b.pr_id {
+                Some(id) => {
+                    let (pr, r) = pr_for(&state, &auth, id).await?;
+                    if r.id != repo.id {
+                        return Err(ApiError::invalid("that pull request belongs to another repository"));
+                    }
+                    Some(pr.id)
+                }
+                None => None,
+            };
+            state.db.create_chat_thread(auth.org_id(), repo.id, pr_id, Some(auth.user.id), "dashboard", &question).await?
+        }
+    };
+    if let Some(reason) = crate::pipeline::limits::check_question(&state, &repo).await? {
+        return Err(ApiError::forbidden(reason));
+    }
+    let pr = match thread.pr_id {
+        Some(id) => Some(state.db.get_pull_request(id).await?),
+        None => None,
+    };
+    let history = state.db.chat_messages(thread.id).await?;
+    let user_msg = state.db.add_chat_message(thread.id, "user", &question, "done").await?;
+    let pending = state.db.add_chat_message(thread.id, "assistant", "", "pending").await?;
+    tokio::spawn(fill_answer(state.clone(), repo, pr, question, history, pending.id));
+    Ok((StatusCode::ACCEPTED, Json(json!({"thread_id": thread.id, "question_id": user_msg.id, "answer_id": pending.id}))))
+}
+
+/// Generate the answer for `message_id` and store it (or the error).
+pub(crate) async fn fill_answer(
+    state: AppState,
+    repo: RepoRow,
+    pr: Option<PullRequestRow>,
+    question: String,
+    history: Vec<mantis_db::chat::ChatMessageRow>,
+    message_id: Uuid,
+) {
+    let res = chat::answer(&state, &repo, pr.as_ref(), &question, &history).await;
+    let stored = match res {
+        Ok(a) => state.db.finish_chat_message(message_id, "done", &a.text, &chat::sources_json(&a.sources), &a.providers, None).await,
+        Err(e) => {
+            tracing::warn!(repo = %repo.id, error = %e, "chat answer failed");
+            state.db.finish_chat_message(message_id, "failed", "", &json!([]), &[], Some(&e.to_string())).await
+        }
+    };
+    if let Err(e) = stored {
+        tracing::error!(error = %e, "storing chat answer failed");
+    }
+}
+
+#[derive(Deserialize, Validate)]
+pub struct ThreadsQuery {
+    pr_id: Option<Uuid>,
+}
+
+pub async fn list_threads(
+    State(state): State<AppState>,
+    auth: Auth,
+    Path(repo_id): Path<Uuid>,
+    Q(q): Q<ThreadsQuery>,
+) -> ApiResult<Json<Value>> {
+    let repo = repo_for(&state, &auth, repo_id).await?;
+    Ok(Json(json!(state.db.list_chat_threads(repo.id, q.pr_id, 50).await?)))
+}
+
+pub async fn get_thread(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
+    let t = state.db.get_chat_thread(id).await?;
+    if t.org_id != auth.org_id() {
+        return Err(ApiError::not_found(format!("chat thread {id}")));
+    }
+    state.db.fail_stale_chat_answers(chrono::Utc::now() - chrono::Duration::minutes(STALE_ANSWER_MINUTES)).await?;
+    let messages = state.db.chat_messages(t.id).await?;
+    Ok(Json(json!({"thread": t, "messages": messages})))
+}
+
+pub async fn delete_thread(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
+    auth.require(Role::Member)?;
+    let t = state.db.get_chat_thread(id).await?;
+    if t.org_id != auth.org_id() {
+        return Err(ApiError::not_found(format!("chat thread {id}")));
+    }
+    state.db.delete_chat_thread(t.id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}

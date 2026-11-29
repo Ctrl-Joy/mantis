@@ -66,3 +66,8 @@ max_tokens = 4096
 [[roles.knowledge]]
 provider = "anthropic"
 model = "claude-haiku-5-5"
+
+[[roles.chat]]
+provider = "anthropic"
+model = "claude-sonnet-5-5"
+max_tokens = 3000

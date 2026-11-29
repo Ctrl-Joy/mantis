@@ -1,0 +1,29 @@
+-- "Ask MANTIS": questions about a repository (optionally about one pull request),
+-- answered from the indexed code. Threads are shared by the organization.
+CREATE TABLE chat_threads (
+    id          UUID PRIMARY KEY,
+    org_id      UUID NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+    repo_id     UUID NOT NULL REFERENCES repositories(id) ON DELETE CASCADE,
+    pr_id       UUID REFERENCES pull_requests(id) ON DELETE CASCADE,
+    user_id     UUID REFERENCES users(id) ON DELETE SET NULL,
+    -- 'dashboard' | 'github' (an `@mantis ask` comment)
+    origin      TEXT NOT NULL DEFAULT 'dashboard' CHECK (origin IN ('dashboard','github','gitlab','bitbucket')),
+    title       TEXT NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX chat_threads_repo_idx ON chat_threads (repo_id, updated_at DESC);
+
+CREATE TABLE chat_messages (
+    id          UUID PRIMARY KEY,
+    thread_id   UUID NOT NULL REFERENCES chat_threads(id) ON DELETE CASCADE,
+    role        TEXT NOT NULL CHECK (role IN ('user','assistant')),
+    content     TEXT NOT NULL DEFAULT '',
+    -- assistant: code locations the answer was grounded in [{path,start_line,end_line,cited}]
+    sources     JSONB NOT NULL DEFAULT '[]'::jsonb,
+    providers   TEXT[] NOT NULL DEFAULT '{}',
+    status      TEXT NOT NULL DEFAULT 'done' CHECK (status IN ('pending','done','failed')),
+    error       TEXT,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX chat_messages_thread_idx ON chat_messages (thread_id, created_at);

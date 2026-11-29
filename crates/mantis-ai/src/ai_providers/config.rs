@@ -20,8 +20,20 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 /// Model roles agents request clients for.
-pub const ROLES: [&str; 10] =
-    ["logic", "security", "performance", "architecture", "testing", "regression", "quality", "validator", "summary", "knowledge"];
+pub const ROLES: [&str; 11] = [
+    "logic",
+    "security",
+    "performance",
+    "architecture",
+    "testing",
+    "regression",
+    "quality",
+    "validator",
+    "summary",
+    "knowledge",
+    // "Ask MANTIS": answers questions about a repository from retrieved code.
+    "chat",
+];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]

@@ -16,12 +16,24 @@ pub const POLL_REACTIONS: &str = "poll_reactions";
 pub const REPLY_COMMAND: &str = "reply_command";
 /// `@mantis fix` / `@mantis fix all`: commit fixes to the PR branch.
 pub const AUTOFIX: &str = "autofix";
+/// `@mantis ask <question>`: answer in a reply on the pull request.
+pub const ANSWER_QUESTION: &str = "answer_question";
 /// Reconcile open PRs with reviews (catches webhooks missed while asleep/down).
 pub const CATCH_UP: &str = "catch_up_reviews";
 
 /// Every kind a worker claims. A kind missing here is enqueued but never run.
-pub const ALL_KINDS: [&str; 9] =
-    [INDEX_REPO, REVIEW_PR, POST_REVIEW, SYNC_INSTALLATION, REBUILD_KNOWLEDGE, POLL_REACTIONS, REPLY_COMMAND, AUTOFIX, CATCH_UP];
+pub const ALL_KINDS: [&str; 10] = [
+    INDEX_REPO,
+    REVIEW_PR,
+    POST_REVIEW,
+    SYNC_INSTALLATION,
+    REBUILD_KNOWLEDGE,
+    POLL_REACTIONS,
+    REPLY_COMMAND,
+    AUTOFIX,
+    ANSWER_QUESTION,
+    CATCH_UP,
+];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IndexPayload {
@@ -67,6 +79,20 @@ pub struct ReplyPayload {
     pub pr_number: i32,
     pub comment_id: Option<i64>,
     pub body: String,
+}
+
+/// `@mantis ask`: the question and the comment it came from.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AskPayload {
+    pub repo_id: Uuid,
+    pub pr_number: i32,
+    pub comment_id: i64,
+    pub question: String,
+}
+
+pub async fn enqueue_answer(state: &AppState, p: AskPayload) -> Result<(Job, bool)> {
+    let key = format!("ask:{}:{}", p.repo_id, p.comment_id);
+    enqueue(state, &NewJob::new(ANSWER_QUESTION, serde_json::to_value(p).expect("json")).dedupe(key).priority(7).max_attempts(2)).await
 }
 
 /// `@mantis fix`: which findings to fix and who asked.

@@ -788,3 +788,35 @@ async fn installation_takes_over_a_read_only_repo() {
     let j = db.upsert_integration(other, "github", &uniq("inst"), Some(&owner), "active", &serde_json::json!({})).await.unwrap();
     assert_eq!(db.upsert_repo(&new(other, Some(j.id))).await.unwrap().org_id, owner_org);
 }
+
+#[tokio::test]
+async fn chat_threads_messages_and_counts() {
+    let db = db().await;
+    let (org, repo) = org_repo(&db).await;
+    let since = chrono::Utc::now() - chrono::Duration::minutes(1);
+    let t = db.create_chat_thread(org, repo.id, None, None, "dashboard", "Where is login handled?").await.unwrap();
+    db.add_chat_message(t.id, "user", "Where is login handled?", "done").await.unwrap();
+    let a = db.add_chat_message(t.id, "assistant", "", "pending").await.unwrap();
+    assert_eq!(db.count_chat_answers(since, Some(org)).await.unwrap(), 1);
+    assert_eq!(db.count_chat_answers(since, Some(Uuid::new_v4())).await.unwrap(), 0);
+    db.finish_chat_message(
+        a.id,
+        "done",
+        "In [src/auth.rs:1-9].",
+        &serde_json::json!([{"path": "src/auth.rs"}]),
+        &["anthropic:x".into()],
+        None,
+    )
+    .await
+    .unwrap();
+    let msgs = db.chat_messages(t.id).await.unwrap();
+    assert_eq!(msgs.iter().map(|m| m.role.as_str()).collect::<Vec<_>>(), ["user", "assistant"]);
+    assert_eq!((msgs[1].status.as_str(), msgs[1].providers.clone()), ("done", vec!["anthropic:x".to_string()]));
+    assert_eq!(db.list_chat_threads(repo.id, None, 10).await.unwrap().len(), 1);
+    // A pending answer from before a restart is marked failed.
+    let b = db.add_chat_message(t.id, "assistant", "", "pending").await.unwrap();
+    assert!(db.fail_stale_chat_answers(chrono::Utc::now() + chrono::Duration::seconds(1)).await.unwrap() >= 1);
+    assert_eq!(db.chat_messages(t.id).await.unwrap().iter().find(|m| m.id == b.id).unwrap().status, "failed");
+    db.delete_chat_thread(t.id).await.unwrap();
+    assert!(db.chat_messages(t.id).await.unwrap().is_empty());
+}

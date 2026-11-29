@@ -6,6 +6,7 @@ import { qk, useCancelReview, useDiff, usePostReview, usePull, usePullReviews, u
 import type { AgentKind, FindingRecord, ProgressEvent, Review } from "@/api/types";
 import { AGENT_KINDS } from "@/api/types";
 import { MergeScoreBadge, MockBanner, Sha, StatusPill, TimeAgo } from "@/components/domain";
+import { ChatPanel } from "@/components/ChatPanel";
 import { Badge, Button, ErrorState, InlineError, Page, Select, Skeleton, TabsContent, TabsList, TabsRoot, Tooltip } from "@/components/ui";
 import { useEventStream } from "@/hooks/useEventStream";
 import { cn, formatDuration, relativeTime } from "@/lib/format";
@@ -204,6 +205,7 @@ export default function PullWorkspace() {
             { value: "agents", label: "Agents", count: r?.tasks?.length },
             { value: "tests", label: "Tests" },
             { value: "rejected", label: "Rejected", count: rejected.length || null, hint: "Findings removed by validation" },
+            { value: "ask", label: "Ask", hint: "Ask MANTIS about this pull request" },
           ]}
         />
       </div>
@@ -229,6 +231,9 @@ export default function PullWorkspace() {
             </TabsContent>
             <TabsContent value="rejected" className="h-full overflow-y-auto">
               <RejectedTab review={r} rejected={rejected} />
+            </TabsContent>
+            <TabsContent value="ask" className="h-full p-4">
+              {p && <ChatPanel key={p.id} repoId={p.repo_id} repoName={p.repo ? `${p.repo.owner}/${p.repo.name}` : "this repository"} prId={p.id} />}
             </TabsContent>
           </>
         )}

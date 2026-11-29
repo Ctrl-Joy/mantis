@@ -6,6 +6,7 @@
 //! `mantis_core::Result`, mapping sqlx errors into `MantisError`.
 
 pub mod analytics;
+pub mod chat;
 pub mod findings;
 pub mod index;
 pub mod jobs;

@@ -80,6 +80,15 @@ and results stay in the dashboard. When the owner later installs the App, the re
 organization. `GITHUB_PUBLIC_TOKEN` (optional) raises GitHub's rate limit for read-only repositories;
 `MANTIS_MAX_PUBLIC_REPO_MB` (default 300) caps their size.
 
+**Ask MANTIS (codebase chat).** Every repository and pull request has an **Ask** tab. MANTIS searches the indexed
+code (hybrid search, wider excerpts of the best files, the repository overview and, for a pull request, its review
+and findings), may run one extra search when the excerpts are not enough, and answers with `[path:lines]` citations
+that link to the Files tab; it says so when the code does not contain the answer. On GitHub, comment
+`@mantis ask <question>` on a pull request for an answer in a reply, with links to the cited lines. Answers use the
+`chat` model role and count against `MANTIS_DAILY_QUESTIONS_PER_ACCOUNT` (default 30 per organization per 24 hours)
+and `MANTIS_MONTHLY_QUESTION_LIMIT` (default 1000 per month, whole server). Without a model configured, MANTIS lists
+the most relevant code instead of writing an answer.
+
 Per-repo configuration: `mantis.json` or `.mantis/config.json` (camelCase `ReviewConfig` + `rules`), layered
 over org settings and repo settings from the UI.
 

@@ -768,6 +768,36 @@ export function findingFix(id: string): FindingFix | null {
   };
 }
 
+const chatThread = {
+  id: uuid(70),
+  org_id: ids.org,
+  repo_id: ids.repoApi,
+  pr_id: null,
+  user_id: ids.user,
+  origin: "dashboard",
+  title: "Where is login handled?",
+  created_at: ago(5),
+  updated_at: ago(4),
+};
+const chatMessages = [
+  { id: uuid(71), thread_id: uuid(70), role: "user", content: "Where is login handled?", sources: [], providers: [], status: "done", error: null, created_at: ago(5) },
+  {
+    id: uuid(72),
+    thread_id: uuid(70),
+    role: "assistant",
+    content: "Login goes through `find_by_login`, which looks the user up by login name [src/db/users.rs:4-9]. The HTTP handler calls it from [src/api/handlers.rs:12-20].",
+    sources: [
+      { path: "src/db/users.rs", start_line: 4, end_line: 9, cited: true },
+      { path: "src/api/handlers.rs", start_line: 12, end_line: 20, cited: true },
+      { path: "src/lib.rs", start_line: 1, end_line: 8, cited: false },
+    ],
+    providers: ["mock:deterministic"],
+    status: "done",
+    error: null,
+    created_at: ago(4),
+  },
+];
+
 /** Resolves a fake API response for the Playwright suite. Returns null for unknown routes. */
 export function resolveFixture(method: string, pathname: string, search: URLSearchParams): { status: number; body: unknown } | null {
   const p = pathname.replace(/^\/api/, "");
@@ -778,6 +808,7 @@ export function resolveFixture(method: string, pathname: string, search: URLSear
       const scope = search.get("scope") ?? "feedback";
       return ok({ scope, removed: { feedback: scope === "rules" ? 0 : 23, stats: scope === "rules" ? 0 : 6, rules: scope === "feedback" ? 0 : 1 } });
     }
+    if (/^\/repos\/[^/]+\/chat$/.test(p)) return { status: 202, body: { thread_id: uuid(70), question_id: uuid(71), answer_id: uuid(72) } };
     return ok({ ok: true, id: uuid(999) });
   }
   const m = (re: RegExp) => p.match(re);
@@ -791,6 +822,8 @@ export function resolveFixture(method: string, pathname: string, search: URLSear
   if (p === "/rules") return ok(rules);
   if (p === "/org/members") return ok(members);
   if (p === "/integrations") return ok(integrations);
+  if (m(/^\/repos\/[^/]+\/chat\/threads$/)) return ok(search.get("pr_id") ? [] : [chatThread]);
+  if (p === `/chat/threads/${uuid(70)}`) return ok({ thread: chatThread, messages: chatMessages });
   if (p === "/github/repos")
     return ok({
       login: "fixture-dev",

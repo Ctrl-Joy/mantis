@@ -251,6 +251,14 @@ async fn handle(state: &AppState, ev: WebhookEvent) -> ApiResult<(&'static str, 
                     .await?;
                     Ok(("processed", "autofix requested".into()))
                 }
+                MantisCommand::Ask(question) => {
+                    jobs::enqueue_answer(
+                        state,
+                        jobs::AskPayload { repo_id: repo.id, pr_number: number, comment_id: e.comment.id, question },
+                    )
+                    .await?;
+                    Ok(("processed", "question queued".into()))
+                }
                 MantisCommand::Help | MantisCommand::Unknown(_) => {
                     let body = webhook::help_text(&state.cfg.bot_handle);
                     jobs::enqueue_reply(

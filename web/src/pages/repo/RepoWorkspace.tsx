@@ -5,6 +5,7 @@ import { useReindex, useRepo } from "@/api/hooks";
 import { Sha, StatusPill, TimeAgo } from "@/components/domain";
 import { Badge, Button, ErrorState, InlineError, Page, Skeleton } from "@/components/ui";
 import { KnowledgeBrowser } from "@/components/KnowledgeBrowser";
+import { ChatPanel } from "@/components/ChatPanel";
 import { cn } from "@/lib/format";
 import { RepoOverviewTab } from "./RepoOverviewTab";
 import { FilesTab } from "./FilesTab";
@@ -24,6 +25,7 @@ const TABS = [
   ["search", "Search"],
   ["knowledge", "Knowledge"],
   ["pulls", "Pull requests"],
+  ["ask", "Ask"],
   ["learning", "Learning"],
   ["settings", "Settings"],
 ] as const;
@@ -85,6 +87,7 @@ export default function RepoWorkspace() {
             <Route path="search" element={<SearchTab repo={r} />} />
             <Route path="knowledge" element={<Page><KnowledgeBrowser repoId={r.id} /></Page>} />
             <Route path="pulls" element={<RepoPullsTab repo={r} onLocalReview={() => setLocalOpen(true)} />} />
+            <Route path="ask" element={<Page><div className="h-[calc(100vh-220px)]"><ChatPanel key={r.id} repoId={r.id} repoName={`${r.owner}/${r.name}`} /></div></Page>} />
             <Route path="learning" element={<RepoLearningTab key={r.id} repo={r} />} />
             <Route path="settings" element={<RepoSettingsTab repo={r} />} />
             <Route path="*" element={<Navigate to="overview" replace />} />

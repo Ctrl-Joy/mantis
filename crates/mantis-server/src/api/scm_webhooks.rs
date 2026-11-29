@@ -195,6 +195,10 @@ async fn command(
             jobs::enqueue_reply(state, jobs::ReplyPayload { repo_id: repo.id, pr_number, comment_id: Some(comment_id), body }).await?;
             Ok(("ignored", "autofix is GitHub-only".into()))
         }
+        MantisCommand::Ask(question) => {
+            jobs::enqueue_answer(state, jobs::AskPayload { repo_id: repo.id, pr_number, comment_id, question }).await?;
+            Ok(("processed", "question queued".into()))
+        }
         MantisCommand::Help | MantisCommand::Unknown(_) => {
             let body = format!("{}\n\n{REPLY_MARKER}", webhook::help_text(&state.cfg.bot_handle));
             jobs::enqueue_reply(state, jobs::ReplyPayload { repo_id: repo.id, pr_number, comment_id: Some(comment_id), body }).await?;

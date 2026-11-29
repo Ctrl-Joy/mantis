@@ -572,3 +572,59 @@ async fn reset_learning_is_admin_only_and_clears_by_scope() {
     let (s, _, _) = t.req("DELETE", &format!("/api/repos/{id}"), Some(&admin), None).await;
     assert_eq!(s, 204);
 }
+
+#[tokio::test]
+async fn ask_mantis_answers_from_indexed_code_and_keeps_the_thread() {
+    let t = setup().await;
+    let user = t.login(&uniq("asker")).await;
+    let d = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        assert!(std::process::Command::new("git").args(args).current_dir(d.path()).output().unwrap().status.success(), "{args:?}")
+    };
+    run(&["init", "-q", "-b", "main"]);
+    std::fs::create_dir_all(d.path().join("src")).unwrap();
+    std::fs::write(d.path().join("src/auth.py"), "def check_password(user, password):\n    return hash(password) == user.password_hash\n")
+        .unwrap();
+    run(&["add", "-A"]);
+    run(&["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init"]);
+    let (s, repo, _) =
+        t.req("POST", "/api/repos", Some(&user), Some(json!({"provider": "local", "path": d.path(), "name": uniq("ask")}))).await;
+    assert_eq!(s, 201, "{repo}");
+    let id: Uuid = repo["id"].as_str().unwrap().parse().unwrap();
+    mantis_server::pipeline::index::run(&t.state, id, Some("full"), &tokio_util::sync::CancellationToken::new()).await.unwrap();
+
+    let (s, e, _) = t.req("POST", &format!("/api/repos/{id}/chat"), Some(&user), Some(json!({"question": "x"}))).await;
+    assert_eq!(s, 400, "too short: {e}");
+    let (s, r, _) =
+        t.req("POST", &format!("/api/repos/{id}/chat"), Some(&user), Some(json!({"question": "Where is check_password defined?"}))).await;
+    assert_eq!(s, 202, "{r}");
+    let thread = r["thread_id"].as_str().unwrap().to_string();
+    // The answer is written in the background; no model is configured in tests,
+    // so it lists the relevant code (and says so) instead of inventing text.
+    let mut answer = Value::Null;
+    for _ in 0..100 {
+        let (_, th, _) = t.req("GET", &format!("/api/chat/threads/{thread}"), Some(&user), None).await;
+        answer = th["messages"][1].clone();
+        if answer["status"] != "pending" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(answer["status"], "done", "{answer}");
+    assert!(answer["content"].as_str().unwrap().starts_with("No AI model is configured"), "{answer}");
+    assert!(answer["content"].as_str().unwrap().contains("[src/auth.py:1-"), "{answer}");
+    assert_eq!(answer["sources"][0]["path"], "src/auth.py");
+    assert_eq!(answer["sources"][0]["cited"], true);
+    let (_, threads, _) = t.req("GET", &format!("/api/repos/{id}/chat/threads"), Some(&user), None).await;
+    assert_eq!(threads[0]["title"], "Where is check_password defined?");
+    // Another organization cannot read the thread.
+    let other = t.login(&uniq("outsider")).await;
+    sqlx::query(
+        "DELETE FROM memberships WHERE user_id = (SELECT id FROM users WHERE login LIKE 'outsider-%' ORDER BY created_at DESC LIMIT 1)",
+    )
+    .execute(&t.state.db.pool)
+    .await
+    .unwrap();
+    let (s, _, _) = t.req("GET", &format!("/api/chat/threads/{thread}"), Some(&other), None).await;
+    assert!(s == 403 || s == 404, "{s}");
+}

@@ -614,6 +614,39 @@ export interface GithubUserReposResponse {
   repositories: GithubUserRepo[];
 }
 
+/** "Ask MANTIS": a code location an answer was grounded in. */
+export interface ChatSource {
+  path: string;
+  start_line: number;
+  end_line: number;
+  /** The answer cites it (otherwise it was retrieved only). */
+  cited: boolean;
+}
+
+export interface ChatThread {
+  id: Uuid;
+  org_id: Uuid;
+  repo_id: Uuid;
+  pr_id: Uuid | null;
+  user_id: Uuid | null;
+  origin: "dashboard" | "github" | "gitlab" | "bitbucket";
+  title: string;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface ChatMessage {
+  id: Uuid;
+  thread_id: Uuid;
+  role: "user" | "assistant";
+  content: string;
+  sources: ChatSource[];
+  providers: string[];
+  status: "pending" | "done" | "failed";
+  error: string | null;
+  created_at: Timestamp;
+}
+
 /** GET /repos/:id/github-pulls */
 export interface GithubOpenPull {
   number: number;

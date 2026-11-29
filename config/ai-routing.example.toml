@@ -116,6 +116,15 @@ max_tokens = 2048
 provider = "gemini"
 model = "gemini-3.8-flash"
 
+# "Ask MANTIS" (dashboard chat and `@mantis ask`): answers from retrieved code.
+[[roles.chat]]
+provider = "anthropic"
+model = "claude-sonnet-5-5"
+max_tokens = 3000
+[[roles.chat]]
+provider = "gemini"
+model = "gemini-3.8-flash"
+
 [[roles.knowledge]]
 provider = "gemini"
 model = "gemini-3.8-flash"

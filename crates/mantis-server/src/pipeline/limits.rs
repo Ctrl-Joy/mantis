@@ -60,6 +60,38 @@ pub async fn check(state: &AppState, repo: &RepoRow, review_id: Uuid) -> Result<
     Ok(decide(l, &repo.owner, &org.slug, daily, monthly))
 }
 
+/// Why another "Ask MANTIS" answer may not be generated now (same allowlist and
+/// unlimited accounts as reviews; separate daily and monthly counts).
+pub fn decide_question(l: &UsageLimits, owner: &str, org: &str, daily_used: i64, monthly_used: i64) -> Option<String> {
+    let listed = |list: &Vec<String>| list.contains(&owner.to_ascii_lowercase()) || list.contains(&org.to_ascii_lowercase());
+    if !l.allowed_accounts.is_empty() && !listed(&l.allowed_accounts) {
+        return Some(format!("This MANTIS server only answers questions for approved accounts, and `{owner}` is not one of them."));
+    }
+    if l.monthly_questions > 0 && monthly_used >= i64::from(l.monthly_questions) {
+        return Some(format!(
+            "This MANTIS server has answered its {} questions for this month. Questions resume on the 1st (UTC).",
+            l.monthly_questions
+        ));
+    }
+    if l.daily_questions > 0 && !listed(&l.unlimited_accounts) && daily_used >= i64::from(l.daily_questions) {
+        return Some(format!(
+            "You have asked {} questions in the last 24 hours, the limit on this MANTIS server. Try again later.",
+            l.daily_questions
+        ));
+    }
+    None
+}
+
+pub async fn check_question(state: &AppState, repo: &RepoRow) -> Result<Option<String>> {
+    let l = &state.cfg.limits;
+    let now = Utc::now();
+    let month_start = Utc.with_ymd_and_hms(now.year(), now.month(), 1, 0, 0, 0).single().unwrap_or(now);
+    let daily = if l.daily_questions > 0 { state.db.count_chat_answers(now - Duration::hours(24), Some(repo.org_id)).await? } else { 0 };
+    let monthly = if l.monthly_questions > 0 { state.db.count_chat_answers(month_start, None).await? } else { 0 };
+    let org = state.db.get_org(repo.org_id).await?;
+    Ok(decide_question(l, &repo.owner, &org.slug, daily, monthly))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -70,6 +102,8 @@ mod tests {
             unlimited_accounts: unlimited.iter().map(|s| s.to_string()).collect(),
             daily_per_account: daily,
             monthly,
+            daily_questions: daily,
+            monthly_questions: monthly,
         }
     }
 
@@ -93,5 +127,14 @@ mod tests {
         assert!(decide(&l, "alice", "alice", 10, 5).unwrap().contains("last 24 hours"));
         assert_eq!(decide(&l, "Ctrl-Joy", "ctrl-joy", 50, 5), None, "unlimited accounts skip the daily limit");
         assert!(decide(&l, "Ctrl-Joy", "ctrl-joy", 0, 300).unwrap().contains("this month"), "the monthly cap applies to everyone");
+    }
+
+    #[test]
+    fn question_limits() {
+        let l = limits(&[], &["ctrl-joy"], 2, 5);
+        assert_eq!(decide_question(&l, "alice", "alice", 1, 1), None);
+        assert!(decide_question(&l, "alice", "alice", 2, 1).unwrap().contains("last 24 hours"));
+        assert_eq!(decide_question(&l, "facebook", "ctrl-joy", 9, 1), None, "unlimited org");
+        assert!(decide_question(&l, "facebook", "ctrl-joy", 0, 5).unwrap().contains("this month"));
     }
 }
