@@ -175,7 +175,7 @@ pub async fn integrations(State(state): State<AppState>, auth: Auth) -> ApiResul
         },
         "webhook_url": format!("{}/api/webhooks/github", state.cfg.public_url),
         "webhook_secret_configured": !state.cfg.github.webhook_secret.is_empty(),
-        "local": {"supported": true, "allowed_roots": state.cfg.local_repo_roots},
+        "local": {"supported": !state.cfg.local_repo_roots.is_empty(), "allowed_roots": state.cfg.local_repo_roots},
         "gitlab": {
             "supported": true,
             "url": state.cfg.gitlab.url,

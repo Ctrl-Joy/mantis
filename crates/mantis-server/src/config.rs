@@ -202,6 +202,9 @@ impl AppConfig {
         };
         let local_repo_roots = match var("MANTIS_LOCAL_REPO_ROOTS") {
             Some(v) => v.split([':', ',']).filter(|s| !s.trim().is_empty()).map(|s| PathBuf::from(s.trim())).collect(),
+            // With GitHub login anyone with a GitHub account can sign in, so reading
+            // folders on the server is opt-in (set MANTIS_LOCAL_REPO_ROOTS).
+            None if auth_mode == AuthMode::Github => Vec::new(),
             None => default_local_roots(),
         };
         let log_format = match var("MANTIS_LOG_FORMAT").as_deref() {

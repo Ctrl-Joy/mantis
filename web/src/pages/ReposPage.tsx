@@ -174,12 +174,20 @@ export function ConnectRepoDialog({ open, onOpenChange }: { open: boolean; onOpe
   };
 
   const gh = integrations.data?.github;
+  // Servers with GitHub login don't read folders on the server unless the operator allows it.
+  const localSupported = integrations.data?.local?.supported !== false;
+  useEffect(() => {
+    if (open && !localSupported) setTab("github");
+  }, [open, localSupported]);
   const ghRepos = (gh?.installations ?? []).flatMap((i) => (i.repositories ?? []).map((r) => ({ ...r, account: i.account })));
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange} title="Connect repository" description="MANTIS will clone (or read) the repository and build its code graph." width="w-[560px]">
       <TabsRoot value={tab} onValueChange={setTab}>
-        <TabsList className="!px-0 border-b border-border mb-4" tabs={[{ value: "local", label: <span className="inline-flex items-center gap-1.5"><HardDrive className="h-3.5 w-3.5" />Local path</span> }, { value: "github", label: <span className="inline-flex items-center gap-1.5"><Github className="h-3.5 w-3.5" />GitHub</span> }]} />
+        <TabsList className="!px-0 border-b border-border mb-4" tabs={[
+            ...(localSupported ? [{ value: "local", label: <span className="inline-flex items-center gap-1.5"><HardDrive className="h-3.5 w-3.5" />Local path</span> }] : []),
+            { value: "github", label: <span className="inline-flex items-center gap-1.5"><Github className="h-3.5 w-3.5" />GitHub</span> },
+          ]} />
         <TabsContent value="local">
           <form
             className="space-y-3"
@@ -229,6 +237,15 @@ export function ConnectRepoDialog({ open, onOpenChange }: { open: boolean; onOpe
                 ))}
               </ul>
               <InlineError error={connect.error} />
+              {gh.install_url && (
+                <p className="text-xs text-fg-muted">
+                  Missing a repository?{" "}
+                  <a className="text-accent hover:underline" href={gh.install_url} target="_blank" rel="noreferrer">
+                    Add repositories or another account on GitHub
+                  </a>
+                  ; they appear here within a minute.
+                </p>
+              )}
             </div>
           )}
         </TabsContent>

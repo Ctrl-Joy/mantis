@@ -877,6 +877,7 @@ export interface IntegrationsResponse {
   };
   webhook_url: string;
   webhook_secret_configured?: boolean;
+  local?: { supported: boolean; allowed_roots?: string[] };
 }
 
 export interface AiProviderStatus {
