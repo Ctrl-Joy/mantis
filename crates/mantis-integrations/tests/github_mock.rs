@@ -374,6 +374,7 @@ async fn oauth_code_exchange() {
     let url = oauth.authorize_url("st@te", "http://localhost:8080/api/auth/github/callback");
     assert!(url.starts_with(&format!("{base}/login/oauth/authorize?client_id=cid")));
     assert!(url.contains("state=st%40te"));
+    assert!(url.contains("prompt=select_account"), "the account picker lets people switch GitHub accounts: {url}");
     assert!(url.contains("redirect_uri=http%3A%2F%2Flocalhost%3A8080%2Fapi%2Fauth%2Fgithub%2Fcallback"));
     let token = oauth.exchange_code("good", "http://cb").await.unwrap();
     assert_eq!(token, "gho_user");
