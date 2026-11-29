@@ -66,12 +66,31 @@ pub struct PrSizeReport {
 }
 
 impl PrSizeReport {
-    /// `gt split` command for a part (`gt split --by-file "a/**" --by-file "b.rs"`).
+    /// `gt split` command for a part (`gt split --by-file 'a/**' --by-file 'b.rs'`).
+    /// Each pathspec is POSIX single-quoted, so file names cannot trigger shell
+    /// expansion when the command is pasted.
     pub fn gt_command(part: &SplitPart) -> String {
         let mut s = String::from("gt split");
         for p in &part.pathspecs {
-            s.push_str(&format!(" --by-file \"{p}\""));
+            s.push_str(&format!(" --by-file '{}'", p.replace('\'', "'\\''")));
         }
         s
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gt_command_single_quotes_pathspecs() {
+        let part = SplitPart {
+            title: "t".into(),
+            files: vec![],
+            lines: 0,
+            depends_on: vec![],
+            pathspecs: vec!["src/**".into(), "$(touch x)'s.rs".into()],
+        };
+        assert_eq!(PrSizeReport::gt_command(&part), r#"gt split --by-file 'src/**' --by-file '$(touch x)'\''s.rs'"#);
     }
 }

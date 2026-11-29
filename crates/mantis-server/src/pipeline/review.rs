@@ -42,14 +42,14 @@ pub fn change_set(git: &GitRepo, base_sha: &str, head_sha: &str, ignore: &[Strin
 pub fn change_set_counted(git: &GitRepo, base_sha: &str, head_sha: &str, ignore: &[String]) -> Result<(ChangeSet, u32)> {
     let base = git.merge_base(base_sha, head_sha).unwrap_or_else(|_| base_sha.to_string());
     let mut cs = git.diff(&base, head_sha)?;
-    let mut patterns = ignore.to_vec();
-    if let Ok(Some(bytes)) = git.read_file(head_sha, ".gitattributes") {
-        patterns.extend(mantis_intel::pr_size::linguist_generated_patterns(&String::from_utf8_lossy(&bytes)));
-    }
+    let generated = match git.read_file(head_sha, ".gitattributes") {
+        Ok(Some(bytes)) => mantis_intel::pr_size::LinguistGenerated::parse(&String::from_utf8_lossy(&bytes)),
+        _ => mantis_intel::pr_size::LinguistGenerated::parse(""),
+    };
     let before = cs.files.len();
-    if !patterns.is_empty() {
-        let m = PathMatcher::new(&patterns);
-        cs.files.retain(|f| !m.is_match(&f.path));
+    if !ignore.is_empty() || !generated.is_empty() {
+        let m = PathMatcher::new(ignore);
+        cs.files.retain(|f| !m.is_match(&f.path) && !generated.is_generated(&f.path));
     }
     let excluded = (before - cs.files.len()) as u32;
     Ok((cs, excluded))
@@ -162,7 +162,9 @@ pub async fn prepare(state: &AppState, review_id: Uuid, cancel: &CancellationTok
 
 /// Persist an outcome: findings (rejected kept with status `rejected`), resolution of
 /// previous fingerprints, the review row, then enqueue posting for SCM-backed repos.
-pub async fn persist(state: &AppState, p: &Prepared, outcome: &ReviewOutcome, providers: &[String]) -> Result<()> {
+/// `analyzed` is false for a skipped review: it saw no code, so earlier findings
+/// must not be marked resolved by it.
+pub async fn persist(state: &AppState, p: &Prepared, outcome: &ReviewOutcome, providers: &[String], analyzed: bool) -> Result<()> {
     let mut all = outcome.findings.clone();
     for f in &outcome.rejected {
         let mut f = f.clone();
@@ -173,8 +175,10 @@ pub async fn persist(state: &AppState, p: &Prepared, outcome: &ReviewOutcome, pr
         f.status = FindingStatus::Open;
     }
     state.db.insert_findings(p.review.id, p.pr.id, p.repo.id, &all).await?;
-    let present: Vec<String> = outcome.findings.iter().map(|f| f.fingerprint.clone()).collect();
-    state.db.resolve_missing_fingerprints(p.pr.id, p.review.id, &present).await?;
+    if analyzed {
+        let present: Vec<String> = outcome.findings.iter().map(|f| f.fingerprint.clone()).collect();
+        state.db.resolve_missing_fingerprints(p.pr.id, p.review.id, &present).await?;
+    }
     state.db.complete_review(p.review.id, outcome, providers).await?;
     if repo_access::can_post(state, &p.repo) && p.pr.number > 0 {
         jobs::enqueue_post(state, p.review.id).await?;
@@ -227,12 +231,12 @@ async fn run_inner(state: &AppState, review_id: Uuid, cancel: CancellationToken)
             rejected: vec![],
             stats: Default::default(),
         };
-        persist(state, &p, &outcome, &["skipped:too-large".to_string()]).await?;
+        persist(state, &p, &outcome, &["skipped:too-large".to_string()], false).await?;
         return Ok(outcome.summary);
     }
     let sink = Arc::new(DbSink { state: state.clone(), review_id, org_id: p.repo.org_id });
     let (outcome, providers) = orchestrate(state, &p, sink, cancel).await?;
-    persist(state, &p, &outcome, &providers).await?;
+    persist(state, &p, &outcome, &providers, true).await?;
     Ok(outcome.summary.clone())
 }
 

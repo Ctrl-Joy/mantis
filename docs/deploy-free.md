@@ -34,7 +34,9 @@ step to run without Redis.
 2. Fill in the variables Render asks for: `DATABASE_URL` (Neon), `REDIS_URL` (Upstash, or leave it empty),
    `ANTHROPIC_API_KEY` (optional), and for now `MANTIS_PUBLIC_URL` / `MANTIS_WEB_ORIGIN` set to
    `https://<service>.onrender.com`. You'll change them to the Vercel URL in step 5. `MANTIS_SECRET_KEY` is generated.
-3. Deploy, then open `https://<service>.onrender.com/api/health`. It should report `"db": true`.
+3. Create the service, but don't expect it to come up yet: with `MANTIS_AUTH_MODE=github` the server refuses
+   to start until the GitHub OAuth credentials and the App's private key from step 4 are in place. Don't
+   switch to dev login to get past this; on a public host it lets anyone in.
 
 ## 4. GitHub App
 GitHub → Settings → Developer settings → **New GitHub App**:
@@ -52,11 +54,12 @@ Create it, then:
 3. Create a client secret.
 4. Set `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_WEBHOOK_SECRET`, `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`
    in Render, and redeploy.
+5. Open `https://<service>.onrender.com/api/health`. It should report `"db": true`.
 
 `MANTIS_AUTH_MODE=github` is required on a public host: dev login would let anyone in.
 
 ## 5. Vercel (frontend)
-1. In `web/vercel.json`, replace `https://mantis-api.example.com` with `https://<service>.onrender.com`, then commit.
+1. In `web/vercel.json`, set the `/api/:path*` rewrite destination to `https://<service>.onrender.com/api/:path*`, then commit.
 2. In Vercel, choose **New Project**, pick this repository and set **Root Directory** to `web`. Deploy.
 3. In Render, set `MANTIS_PUBLIC_URL` and `MANTIS_WEB_ORIGIN` to `https://<your-app>.vercel.app` and redeploy. Because the
    browser only talks to Vercel, the session cookie and the OAuth callback stay on one domain.

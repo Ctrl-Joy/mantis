@@ -113,7 +113,8 @@ impl Agent for RegressionAgent {
                     let first = text.lines().next().unwrap_or("").to_string();
                     context.push_str(&format!("- {} at {}:{}: {}\n", e.from, site.path, site.lines.start, first.trim()));
                     if call_shape_matches(&first, &name, cs.symbol.kind, cs.symbol.parent.is_some()) {
-                        if let Some(args) = call_args(&first, &name) {
+                        // Parse the whole snippet so calls whose arguments span lines are seen.
+                        if let Some(args) = call_args(&text, &name) {
                             for (i, old, new) in &renamed {
                                 if let Some(arg) = args.get(*i).filter(|a| names_old_param(a, old, new)) {
                                     stale.push((
@@ -395,9 +396,22 @@ fn names_old_param(arg: &str, old: &str, new: &str) -> bool {
     if !plain {
         return false;
     }
-    let parts: Vec<String> = arg.split(['.', '_']).map(|p| p.to_ascii_lowercase()).collect();
+    let arg = arg.to_ascii_lowercase();
     let (old, new) = (old.to_ascii_lowercase(), new.to_ascii_lowercase());
-    parts.contains(&old) && !parts.contains(&new)
+    mentions(&arg, &old) && !mentions(&arg, &new)
+}
+
+/// Whether a field path names `param` as a whole run of `_`-separated words in
+/// one of its segments: `price_cents` mentions `cents` and `price_cents`, but not
+/// `price_c`.
+fn mentions(path: &str, param: &str) -> bool {
+    !param.is_empty()
+        && path.split('.').any(|seg| {
+            seg == param
+                || seg.starts_with(&format!("{param}_"))
+                || seg.ends_with(&format!("_{param}"))
+                || seg.contains(&format!("_{param}_"))
+        })
 }
 
 /// Does the call on `line` have a shape compatible with the changed symbol?
@@ -447,6 +461,13 @@ mod shape_tests {
         assert!(!names_old_param("Decimal(line.cents) / 100", "cents", "amount"), "converted value");
         assert!(!names_old_param("amount_cents", "cents", "amount"), "already mentions the new name");
         assert!(!names_old_param("total", "cents", "amount"));
+        // Compound parameter names match as whole word runs.
+        assert!(!names_old_param("item.amount_cents", "cents", "amount_cents"), "already the new name");
+        assert!(names_old_param("item.price_cents", "price_cents", "amount_cents"));
+        assert!(!names_old_param("item.price_c", "price_cents", "amount_cents"));
+        // Arguments spread over several lines.
+        let args = call_args("label = format_price(\n    item.price_cents,\n    cart.currency,\n)", "format_price").unwrap();
+        assert_eq!(args[0], "item.price_cents");
     }
 
     #[test]

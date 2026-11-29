@@ -210,6 +210,8 @@ impl GitRepo {
     }
 
     /// All regular-file entries (blobs; no symlinks or submodules) of a tree.
+    /// Paths that are not valid UTF-8 are skipped: a lossy conversion could
+    /// alias two distinct git paths to one name.
     pub(crate) fn walk_blobs(tree: &gix::Tree<'_>) -> Result<Vec<BlobEntry>> {
         let mut recorder = gix::traverse::tree::Recorder::default();
         tree.traverse().breadthfirst(&mut recorder).map_err(git_err)?;
@@ -217,7 +219,10 @@ impl GitRepo {
             .records
             .into_iter()
             .filter(|e| e.mode.is_blob())
-            .map(|e| BlobEntry { path: e.filepath.to_str_lossy().into_owned(), id: e.oid, executable: e.mode.is_executable() })
+            .filter_map(|e| {
+                let path = std::str::from_utf8(e.filepath.as_ref()).ok()?.to_owned();
+                Some(BlobEntry { path, id: e.oid, executable: e.mode.is_executable() })
+            })
             .collect())
     }
 

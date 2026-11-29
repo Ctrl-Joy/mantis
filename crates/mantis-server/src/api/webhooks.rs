@@ -172,6 +172,18 @@ async fn handle(state: &AppState, ev: WebhookEvent) -> ApiResult<(&'static str, 
                     .await?;
                     Ok(("processed", "review requested".into()))
                 }
+                MantisCommand::Remember(_) if !e.comment.author_is_maintainer() => {
+                    let body = format!(
+                        "Only repository owners, members and collaborators can add team rules with `@{} remember`.",
+                        state.cfg.bot_handle.trim_start_matches('@')
+                    );
+                    jobs::enqueue_reply(
+                        state,
+                        jobs::ReplyPayload { repo_id: repo.id, pr_number: number, comment_id: Some(e.comment.id), body },
+                    )
+                    .await?;
+                    Ok(("ignored", "remember: author is not a maintainer".into()))
+                }
                 MantisCommand::Remember(text) => {
                     let body = remember(state, &repo, &text).await?;
                     jobs::enqueue_reply(

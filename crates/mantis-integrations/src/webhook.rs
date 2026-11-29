@@ -138,6 +138,18 @@ pub struct Comment {
     #[serde(default)]
     pub body: String,
     pub user: Account,
+    /// GitHub's `author_association` (`OWNER`, `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`...).
+    #[serde(default)]
+    pub author_association: Option<String>,
+}
+
+impl Comment {
+    /// Whether the author belongs to the repository (owner, org member or
+    /// collaborator) rather than being an outside contributor. A valid webhook
+    /// signature authenticates GitHub, not the author's right to change settings.
+    pub fn author_is_maintainer(&self) -> bool {
+        matches!(self.author_association.as_deref(), Some("OWNER" | "MEMBER" | "COLLABORATOR"))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -354,6 +366,23 @@ pub fn help_text(handle: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_repository_members_are_maintainers() {
+        let c = |assoc: Option<&str>| -> Comment {
+            let mut v = serde_json::json!({"id": 1, "body": "@mantis remember x", "user": {"login": "u"}});
+            if let Some(a) = assoc {
+                v["author_association"] = a.into();
+            }
+            serde_json::from_value(v).unwrap()
+        };
+        for a in ["OWNER", "MEMBER", "COLLABORATOR"] {
+            assert!(c(Some(a)).author_is_maintainer(), "{a}");
+        }
+        for a in [Some("CONTRIBUTOR"), Some("FIRST_TIME_CONTRIBUTOR"), Some("NONE"), None] {
+            assert!(!c(a).author_is_maintainer(), "{a:?}");
+        }
+    }
 
     #[test]
     fn signature_vectors() {
