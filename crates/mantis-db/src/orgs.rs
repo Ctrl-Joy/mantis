@@ -244,6 +244,64 @@ impl Db {
         Ok(sqlx::query("DELETE FROM sessions WHERE expires_at <= now()").execute(&self.pool).await.map_err(db_err)?.rows_affected())
     }
 
+    // ───── service API tokens ─────
+    /// `token_hash` is sha256(token) hex; the raw token is never stored.
+    pub async fn create_api_token(
+        &self,
+        org_id: Uuid,
+        user_id: Uuid,
+        name: &str,
+        token_hash: &str,
+        role: &str,
+        expires_at: Option<DateTime<Utc>>,
+    ) -> Result<ApiTokenRow> {
+        sqlx::query_as::<_, ApiTokenRow>(
+            "INSERT INTO api_tokens (id, org_id, user_id, name, token_hash, role, expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *",
+        )
+        .bind(Uuid::new_v4())
+        .bind(org_id)
+        .bind(user_id)
+        .bind(name)
+        .bind(token_hash)
+        .bind(role)
+        .bind(expires_at)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(db_err)
+    }
+
+    /// A live (not revoked, not expired) token by hash; records its use.
+    pub async fn use_api_token(&self, token_hash: &str) -> Result<Option<ApiTokenRow>> {
+        sqlx::query_as::<_, ApiTokenRow>(
+            "UPDATE api_tokens SET last_used_at = now() WHERE token_hash=$1 AND revoked_at IS NULL \
+             AND (expires_at IS NULL OR expires_at > now()) RETURNING *",
+        )
+        .bind(token_hash)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(db_err)
+    }
+
+    pub async fn list_api_tokens(&self, org_id: Uuid) -> Result<Vec<ApiTokenRow>> {
+        sqlx::query_as::<_, ApiTokenRow>("SELECT * FROM api_tokens WHERE org_id=$1 ORDER BY created_at DESC")
+            .bind(org_id)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(db_err)
+    }
+
+    /// Revokes a token of `org_id`; false when there is no such live token.
+    pub async fn revoke_api_token(&self, org_id: Uuid, id: Uuid) -> Result<bool> {
+        Ok(sqlx::query("UPDATE api_tokens SET revoked_at = now() WHERE id=$1 AND org_id=$2 AND revoked_at IS NULL")
+            .bind(id)
+            .bind(org_id)
+            .execute(&self.pool)
+            .await
+            .map_err(db_err)?
+            .rows_affected()
+            > 0)
+    }
+
     // ───── credentials (ciphertext only; encryption happens in the server) ─────
     pub async fn put_credential(
         &self,
