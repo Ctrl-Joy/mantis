@@ -100,7 +100,9 @@ impl FromRequestParts<AppState> for Auth {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
-        if let Some(bearer) = bearer_token(&parts.headers) {
+        // Only MANTIS tokens take the token path: a foreign bearer (e.g. injected by a proxy in front of MANTIS)
+        // must not override the session cookie.
+        if let Some(bearer) = bearer_token(&parts.headers).filter(|b| b.starts_with(API_TOKEN_PREFIX)) {
             return token_auth(state, &bearer).await;
         }
         let token = cookie_value(&parts.headers, SESSION_COOKIE).ok_or_else(|| ApiError::unauthorized("not logged in"))?;

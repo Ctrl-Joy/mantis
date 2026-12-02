@@ -674,6 +674,17 @@ async fn service_api_tokens() {
     // but a token cannot manage tokens, even with an admin creator
     let (s, _) = bearer(&t, "POST", "/api/org/api-tokens", &token, Some(json!({"name": "y"}))).await;
     assert_eq!(s, 403);
+    // nor list them
+    let (s, _) = bearer(&t, "GET", "/api/org/api-tokens", &token, None).await;
+    assert_eq!(s, 403);
+    // a foreign (non-MANTIS) bearer next to a valid session cookie does not override the cookie
+    let req = Request::builder()
+        .uri("/api/auth/me")
+        .header("cookie", &c)
+        .header("authorization", "Bearer some-proxy-token")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(t.app.clone().oneshot(req).await.unwrap().status().as_u16(), 200);
     // last_used_at recorded
     let (_, list, _) = t.req("GET", "/api/org/api-tokens", Some(&c), None).await;
     assert!(!list.as_array().unwrap().iter().find(|r| r["id"] == tok["id"]).unwrap()["last_used_at"].is_null());
