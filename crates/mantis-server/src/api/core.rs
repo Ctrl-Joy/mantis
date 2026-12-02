@@ -251,3 +251,68 @@ async fn member_json(state: &AppState, org: Uuid, user: Uuid) -> ApiResult<Value
     let m = state.db.list_members(org).await?.into_iter().find(|m| m.user_id == user).ok_or_else(|| ApiError::not_found("member"))?;
     Ok(serde_json::to_value(m).unwrap_or_default())
 }
+
+// ───── service API tokens (admin+, from a signed-in browser session only) ─────
+
+fn require_session(auth: &Auth) -> ApiResult<()> {
+    if auth.session_hash.is_empty() {
+        return Err(ApiError::forbidden("API tokens are managed from a signed-in session, not with an API token"));
+    }
+    Ok(())
+}
+
+pub async fn list_api_tokens(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<Value>> {
+    auth.require(Role::Admin)?;
+    Ok(Json(serde_json::to_value(state.db.list_api_tokens(auth.org_id()).await?).unwrap_or_default()))
+}
+
+#[derive(Deserialize, Validate)]
+pub struct NewApiToken {
+    #[validate(length(min = 1, max = 100))]
+    name: String,
+    #[validate(custom(function = "crate::validation::role"))]
+    role: Option<String>,
+    #[validate(range(min = 1, max = 3650))]
+    expires_in_days: Option<i64>,
+}
+
+/// Creates a token; its value is returned once and only its hash is stored.
+pub async fn create_api_token(
+    State(state): State<AppState>,
+    auth: Auth,
+    JsonBody(b): JsonBody<NewApiToken>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    auth.require(Role::Admin)?;
+    require_session(&auth)?;
+    let name = b.name.trim();
+    if name.is_empty() {
+        return Err(ApiError::invalid("name is required"));
+    }
+    let role = Role::parse(b.role.as_deref().unwrap_or("member")).ok_or_else(|| ApiError::invalid("unknown role"))?;
+    if role == Role::Owner {
+        return Err(ApiError::invalid("API tokens can be admin, member or viewer"));
+    }
+    let token = format!("{}{}", crate::auth::API_TOKEN_PREFIX, crate::crypto::random_token());
+    let expires_at = b.expires_in_days.map(|d| chrono::Utc::now() + chrono::Duration::days(d));
+    let row = state
+        .db
+        .create_api_token(auth.org_id(), auth.user.id, name, &crate::crypto::sha256_hex(&token), role.as_str(), expires_at)
+        .await?;
+    state
+        .db
+        .audit(Some(auth.org_id()), Some(auth.user.id), "api_token.create", Some(&row.id.to_string()), Some(json!({"name": name, "role": role})))
+        .await?;
+    let mut v = serde_json::to_value(&row).unwrap_or_default();
+    v["token"] = json!(token);
+    Ok((StatusCode::CREATED, Json(v)))
+}
+
+pub async fn revoke_api_token(State(state): State<AppState>, auth: Auth, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
+    auth.require(Role::Admin)?;
+    require_session(&auth)?;
+    if !state.db.revoke_api_token(auth.org_id(), id).await? {
+        return Err(ApiError::not_found(format!("API token {id}")));
+    }
+    state.db.audit(Some(auth.org_id()), Some(auth.user.id), "api_token.revoke", Some(&id.to_string()), None).await?;
+    Ok(StatusCode::NO_CONTENT)
+}

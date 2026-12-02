@@ -627,3 +627,71 @@ async fn ask_mantis_answers_from_indexed_code_and_keeps_the_thread() {
     let (s, _, _) = t.req("GET", &format!("/api/chat/threads/{thread}"), Some(&other), None).await;
     assert!(s == 403 || s == 404, "{s}");
 }
+
+async fn bearer(t: &T, method: &str, path: &str, token: &str, body: Option<Value>) -> (u16, Value) {
+    let mut b = Request::builder().method(method).uri(path).header("content-type", "application/json");
+    b = b.header("authorization", format!("Bearer {token}"));
+    let body = body.map(|v| Body::from(v.to_string())).unwrap_or_else(Body::empty);
+    let resp = t.app.clone().oneshot(b.body(body).unwrap()).await.unwrap();
+    let status = resp.status().as_u16();
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+#[tokio::test]
+async fn service_api_tokens() {
+    let t = setup().await;
+    let login = uniq("tok");
+    let c = t.login(&login).await;
+    sqlx::query("UPDATE memberships SET role = 'admin' WHERE user_id = (SELECT id FROM users WHERE login = $1)")
+        .bind(&login)
+        .execute(&t.state.db.pool)
+        .await
+        .unwrap();
+
+    // create: the value is returned once, never listed
+    let (s, tok, _) = t.req("POST", "/api/org/api-tokens", Some(&c), Some(json!({"name": "gryfyn", "role": "member"}))).await;
+    assert_eq!(s, 201, "{tok}");
+    let token = tok["token"].as_str().unwrap().to_string();
+    assert!(token.starts_with("mantis_") && token.len() == 7 + 64);
+    assert!(tok.get("token_hash").is_none());
+    let (s, list, _) = t.req("GET", "/api/org/api-tokens", Some(&c), None).await;
+    assert_eq!(s, 200);
+    assert!(list.as_array().unwrap().iter().any(|r| r["id"] == tok["id"] && r.get("token").is_none() && r.get("token_hash").is_none()));
+    // owner tokens are refused
+    let (s, _, _) = t.req("POST", "/api/org/api-tokens", Some(&c), Some(json!({"name": "x", "role": "owner"}))).await;
+    assert_eq!(s, 400);
+
+    // the token authenticates as its creator, with the token's role
+    let (s, me) = bearer(&t, "GET", "/api/auth/me", &token, None).await;
+    assert_eq!(s, 200, "{me}");
+    assert_eq!(me["user"]["login"], login.as_str());
+    assert_eq!(me["role"], "member");
+    // member can register a repo (mutation) without a cookie or Origin
+    let repo_dir = git_repo();
+    let (s, repo) = bearer(&t, "POST", "/api/repos", &token, Some(json!({"provider": "local", "path": repo_dir.path()}))).await;
+    assert_eq!(s, 201, "{repo}");
+    // but a token cannot manage tokens, even with an admin creator
+    let (s, _) = bearer(&t, "POST", "/api/org/api-tokens", &token, Some(json!({"name": "y"}))).await;
+    assert_eq!(s, 403);
+    // last_used_at recorded
+    let (_, list, _) = t.req("GET", "/api/org/api-tokens", Some(&c), None).await;
+    assert!(!list.as_array().unwrap().iter().find(|r| r["id"] == tok["id"]).unwrap()["last_used_at"].is_null());
+
+    // a viewer token cannot mutate
+    let (_, vt, _) = t.req("POST", "/api/org/api-tokens", Some(&c), Some(json!({"name": "ro", "role": "viewer"}))).await;
+    let (s, _) = bearer(&t, "POST", "/api/repos", vt["token"].as_str().unwrap(), Some(json!({"provider": "local", "path": "/nope"}))).await;
+    assert_eq!(s, 403);
+
+    // garbage and unknown tokens are rejected
+    assert_eq!(bearer(&t, "GET", "/api/auth/me", "nope", None).await.0, 401);
+    assert_eq!(bearer(&t, "GET", "/api/auth/me", &format!("mantis_{}", "0".repeat(64)), None).await.0, 401);
+
+    // revoke → 401; revoking twice → 404
+    let id = tok["id"].as_str().unwrap();
+    let (s, _, _) = t.req("DELETE", &format!("/api/org/api-tokens/{id}"), Some(&c), None).await;
+    assert_eq!(s, 204);
+    assert_eq!(bearer(&t, "GET", "/api/auth/me", &token, None).await.0, 401);
+    let (s, _, _) = t.req("DELETE", &format!("/api/org/api-tokens/{id}"), Some(&c), None).await;
+    assert_eq!(s, 404);
+}

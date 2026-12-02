@@ -32,6 +32,8 @@ pub fn router() -> Router<AppState> {
         .route("/org", get(core::get_org).patch(core::patch_org))
         .route("/org/members", get(core::list_members).post(core::add_member))
         .route("/org/members/{user_id}", patch(core::update_member).delete(core::remove_member))
+        .route("/org/api-tokens", get(core::list_api_tokens).post(core::create_api_token))
+        .route("/org/api-tokens/{id}", delete(core::revoke_api_token))
         // repositories & code
         .route("/repos", get(code::list_repos).post(code::create_repo))
         .route("/repos/{id}", get(code::get_repo).delete(code::delete_repo))

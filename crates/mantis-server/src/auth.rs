@@ -100,6 +100,9 @@ impl FromRequestParts<AppState> for Auth {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
+        if let Some(bearer) = bearer_token(&parts.headers) {
+            return token_auth(state, &bearer).await;
+        }
         let token = cookie_value(&parts.headers, SESSION_COOKIE).ok_or_else(|| ApiError::unauthorized("not logged in"))?;
         let hash = sha256_hex(&token);
         let session = state.db.get_session(&hash).await?.ok_or_else(|| ApiError::unauthorized("session expired"))?;
@@ -113,6 +116,40 @@ impl FromRequestParts<AppState> for Auth {
         let role = Role::parse(&role).unwrap_or(Role::Viewer);
         Ok(Auth { user, org, role, session_hash: hash })
     }
+}
+
+/// Prefix of service API tokens (`Authorization: Bearer mantis_<64 hex>`).
+pub const API_TOKEN_PREFIX: &str = "mantis_";
+
+/// The bearer credential of an `Authorization` header, if any.
+pub fn bearer_token(headers: &HeaderMap) -> Option<String> {
+    let v = headers.get(header::AUTHORIZATION)?.to_str().ok()?.trim();
+    let (scheme, rest) = v.split_once(' ')?;
+    scheme.eq_ignore_ascii_case("bearer").then(|| rest.trim().to_string()).filter(|t| !t.is_empty())
+}
+
+/// Authenticates a service API token. It acts as its creator in its org, with the
+/// lower of the token's role and the creator's current role there (so removing or
+/// demoting the creator also limits their tokens).
+async fn token_auth(state: &AppState, token: &str) -> ApiResult<Auth> {
+    if !token.starts_with(API_TOKEN_PREFIX) {
+        return Err(ApiError::unauthorized("invalid API token"));
+    }
+    let hash = sha256_hex(token);
+    let row = state.db.use_api_token(&hash).await?.ok_or_else(|| ApiError::unauthorized("invalid, expired or revoked API token"))?;
+    let member = state.db.get_role(row.org_id, row.user_id).await?.and_then(|r| Role::parse(&r));
+    let member = member.ok_or_else(|| ApiError::unauthorized("the API token's creator is no longer a member of its organization"))?;
+    let role = Role::parse(&row.role).unwrap_or(Role::Viewer).min(member);
+    let user = state.db.get_user(row.user_id).await?;
+    let org = state
+        .db
+        .user_orgs(row.user_id)
+        .await?
+        .into_iter()
+        .map(|(o, _)| o)
+        .find(|o| o.id == row.org_id)
+        .ok_or_else(|| ApiError::unauthorized("the API token's organization no longer exists"))?;
+    Ok(Auth { user, org, role, session_hash: String::new() })
 }
 
 /// Reject cross-origin mutating requests (defence in depth on top of SameSite=Lax).
@@ -305,6 +342,17 @@ mod tests {
         assert!(Role::Owner > Role::Admin && Role::Admin > Role::Member && Role::Member > Role::Viewer);
         assert_eq!(Role::parse("admin"), Some(Role::Admin));
         assert_eq!(Role::parse("root"), None);
+    }
+    #[test]
+    fn parses_bearer_tokens() {
+        let mut h = HeaderMap::new();
+        assert_eq!(bearer_token(&h), None);
+        h.insert(header::AUTHORIZATION, HeaderValue::from_static("Bearer mantis_abc"));
+        assert_eq!(bearer_token(&h).as_deref(), Some("mantis_abc"));
+        h.insert(header::AUTHORIZATION, HeaderValue::from_static("bearer   mantis_x "));
+        assert_eq!(bearer_token(&h).as_deref(), Some("mantis_x"));
+        h.insert(header::AUTHORIZATION, HeaderValue::from_static("Basic abc"));
+        assert_eq!(bearer_token(&h), None);
     }
     #[test]
     fn parses_cookies() {

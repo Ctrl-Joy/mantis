@@ -50,6 +50,22 @@ pub struct SessionRow {
     pub created_at: DateTime<Utc>,
 }
 
+/// Service API token. `token_hash` is never serialized.
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct ApiTokenRow {
+    pub id: Uuid,
+    pub org_id: Uuid,
+    pub user_id: Uuid,
+    pub name: String,
+    #[serde(skip_serializing)]
+    pub token_hash: String,
+    pub role: String,
+    pub created_at: DateTime<Utc>,
+    pub last_used_at: Option<DateTime<Utc>>,
+    pub expires_at: Option<DateTime<Utc>>,
+    pub revoked_at: Option<DateTime<Utc>>,
+}
+
 /// Encrypted secret. Deliberately not `Serialize`.
 #[derive(Clone, FromRow)]
 pub struct CredentialRow {
